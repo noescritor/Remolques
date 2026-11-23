@@ -3,6 +3,21 @@
 Bitácora obligatoria para cualquier cambio hecho con Antigravity o Claude Code.
 Formato: entradas nuevas **arriba**.
 
+## 2026-11-23 - Bloque E2: Seguimiento de cobranza y cartera vencida
+**Herramienta:** Antigravity  
+**Tipo:** feat (migración idempotente `20261124_01_cobranza_e2.sql` con `cobranza_seguimientos`, vistas `v_cartera_parcialidades` y `v_cartera_cotizacion` sobre E1 y RPCs `registrar_seguimiento_cobranza` / `anular_seguimiento_cobranza`; motor `motor/cartera.ts` y rutas `/cartera`, `/cartera/cliente/:clienteId`, `/cobranza/seguimientos`; limpieza menor E1 §5; utilidades `cartera.ts`; vista `CarteraVencidaView`, `ClienteCarteraSheet`, `RegistrarSeguimientoModal`, exportación Excel e insignia no bloqueante en `ModernLayout`)  
+**Rama:** `cobranza-e2-2026-11-23`  
+**Referencia auditoría:** `COORDINACION/REPORTES/COBRANZA_E2_REPORTE_ANTY.md`  
+**Archivos tocados:**  
+- `supabase/migrations/20261124_01_cobranza_e2.sql`, `docs/cobranza/verificacion_E2.sql`, `docs/cobranza/contrato_esquema_real_E2.sql`, `docs/cobranza/prueba_diferencial_cartera_E2.mjs`.
+- `src/app/utils/cartera.ts`, `supabase/functions/make-server-feea4382/motor/cartera_utils.test.ts`.
+- `supabase/functions/make-server-feea4382/motor/cartera.ts`, `motor/cartera.test.ts`, `motor/cobros.ts`, `index.ts`.
+- `src/app/components/Cobros/carteraApi.ts`, `CarteraVencidaView.tsx`, `ClienteCarteraSheet.tsx`, `RegistrarSeguimientoModal.tsx`, `Finanzas/CuentasPorCobrar.tsx`, `Cotizaciones/CotizacionDetalle.tsx`, `ModernLayout.tsx`.
+- `COORDINACION/EVIDENCIA/cobranza_e2_01..05_*.png` y `COORDINACION/REPORTES/COBRANZA_E2_REPORTE_ANTY.md`.
+**Acciones manuales pendientes:**  
+- Ejecutar `supabase/migrations/20261124_01_cobranza_e2.sql` en el SQL Editor de Supabase (tras aprobación de Claude).
+- Rebuild de `remolques-api` y después `remolques-web` en EasyPanel.
+
 ## 2026-11-23 - Bloque E1 (Ronda 2: D1-D5, contrato real y observaciones 1-2)
 **Herramienta:** Antigravity  
 **Tipo:** fix (D1 columna `notas` en `equipo_valor_cobranza` + trigger org + `contrato_esquema_real_E1.sql`; D2 aceptación de `Cheque`, pre-validación UUID/duplicados en RPC y alineación de errores en `motor/cobros.ts` y `traducirErrorCobros`; D3 `hoyMexicoIso()` en front; D4 `guardar_plan_pago` atómico + índices únicos parciales; D5 pruebas M1/M4/M7/M8/M11/M12; Obs 1 botón en `Enviada` y Obs 2 confirmación al eliminar plan; Obs 6 desempate `.order("id")` en `listarPagosPaginados`)  

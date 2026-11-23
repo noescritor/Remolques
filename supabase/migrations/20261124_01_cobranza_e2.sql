@@ -190,7 +190,20 @@ FROM base;
 
 CREATE OR REPLACE VIEW v_cartera_cotizacion
 WITH (security_invoker = true) AS
-WITH parcs_con_recorte AS (
+WITH cob_cot AS MATERIALIZED (
+  SELECT
+    cc.cotizacion_id,
+    cc.organizacion_id,
+    cc.cliente_id,
+    cc.folio,
+    cc.estado,
+    cc.total,
+    cc.cobrado,
+    cc.saldo
+  FROM v_cobranza_cotizacion cc
+  WHERE cc.saldo > 0.005
+),
+parcs_con_recorte AS (
   SELECT
     cp.parcialidad_id,
     cp.organizacion_id,
@@ -206,10 +219,9 @@ WITH parcs_con_recorte AS (
       ROWS BETWEEN UNBOUNDED PRECEDING AND 1 PRECEDING
     ), 0.00) AS acum_previo
   FROM v_cartera_parcialidades cp
-  JOIN v_cobranza_cotizacion cc
+  JOIN cob_cot cc
     ON cc.cotizacion_id = cp.cotizacion_id
     AND cc.organizacion_id = cp.organizacion_id
-  WHERE cc.saldo > 0.005
 ),
 parcs_efectivas AS (
   SELECT
@@ -258,12 +270,11 @@ SELECT
   GREATEST(0, ((NOW() AT TIME ZONE 'America/Mexico_City')::date - COALESCE((c.firma_fecha AT TIME ZONE 'America/Mexico_City')::date, c.fecha))::INT) AS dias_desde_aprobacion,
   (COALESCE(ap.suma_plan_pendiente, 0.00) > cc.saldo + 0.005) AS anomalia_plan_excede_saldo,
   'cotizacion'::TEXT AS origen
-FROM v_cobranza_cotizacion cc
+FROM cob_cot cc
 JOIN cotizaciones c
   ON c.id = cc.cotizacion_id AND c.organizacion_id = cc.organizacion_id
 LEFT JOIN agg_parcs ap
-  ON ap.cotizacion_id = cc.cotizacion_id AND ap.organizacion_id = cc.organizacion_id
-WHERE cc.saldo > 0.005;
+  ON ap.cotizacion_id = cc.cotizacion_id AND ap.organizacion_id = cc.organizacion_id;
 
 GRANT SELECT ON v_cartera_parcialidades TO authenticated;
 GRANT SELECT ON v_cartera_cotizacion TO authenticated;
