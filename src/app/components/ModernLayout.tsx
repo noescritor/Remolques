@@ -1,4 +1,4 @@
-import { ReactNode, useState } from 'react';
+import { ReactNode, useEffect, useState } from 'react';
 import {
   LayoutDashboard,
   Factory,
@@ -23,6 +23,7 @@ import { Label } from './ui/label';
 import { toast } from 'sonner';
 import { Button } from './ui/button';
 import { supabase } from '../utils/supabase/client';
+import { carteraApi } from './Cobros/carteraApi';
 
 interface ModernLayoutProps {
   session?: any;
@@ -69,6 +70,25 @@ function ModernSideNav({ currentPage, onNavigate, session, organizacion, loading
     inventario: true,
     notas: true
   });
+
+  const [clientesConVencido, setClientesConVencido] = useState<number | null>(null);
+
+  useEffect(() => {
+    let activo = true;
+    carteraApi
+      .obtenerCartera({ solo_vencidos: true })
+      .then((res) => {
+        if (!activo) return;
+        const n = Number(res?.resumen?.clientes_con_vencido);
+        if (Number.isFinite(n)) setClientesConVencido(n);
+      })
+      .catch(() => {
+        if (activo) setClientesConVencido(null);
+      });
+    return () => {
+      activo = false;
+    };
+  }, []);
 
   const navItems = [
     { id: 'dashboard',    label: 'Dashboard',     icon: LayoutDashboard, isActive: currentPage === 'dashboard' },
@@ -125,7 +145,15 @@ function ModernSideNav({ currentPage, onNavigate, session, organizacion, loading
                 `}
               >
                 <Icon className={`w-5 h-5 ${item.isActive ? 'text-accent-blue' : 'text-muted-foreground'}`} />
-                {item.label}
+                <span className="flex-1 truncate">{item.label}</span>
+                {item.id === 'cxc' && clientesConVencido !== null && clientesConVencido > 0 && (
+                  <span
+                    className="ml-auto inline-flex items-center justify-center rounded-full bg-destructive text-destructive-foreground text-[11px] font-mono font-bold px-1.5 min-w-[20px] h-5"
+                    title={`${clientesConVencido} cliente(s) con saldo vencido`}
+                  >
+                    {clientesConVencido}
+                  </span>
+                )}
               </button>
             );
           })}
