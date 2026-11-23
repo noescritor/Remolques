@@ -313,17 +313,31 @@ export async function registrarCobro(
     permitir_saldo_a_favor?: boolean;
   },
 ) {
+  const montoNum = Number(payload.monto);
+  if (!Number.isFinite(montoNum) || montoNum <= 0) {
+    throw new CobrosError(400, "monto_invalido", "El monto del cobro debe ser un número mayor a cero.");
+  }
+  const appsSanitizadas = Array.isArray(payload.aplicaciones)
+    ? payload.aplicaciones.map((a) => {
+        const m = Number(a?.monto);
+        if (!Number.isFinite(m) || m <= 0) {
+          throw new CobrosError(400, "aplicacion_monto_invalido", "Cada monto aplicado a equipo debe ser un número mayor a cero.");
+        }
+        return { orden_trabajo_id: a.orden_trabajo_id, monto: redondear2(m) };
+      })
+    : [];
+
   const fecha = payload.fecha || hoyMexicoIso();
   const { data, error } = await serviceClient.rpc("registrar_cobro", {
     p_org_id: orgId,
     p_cotizacion_id: payload.cotizacion_id,
-    p_monto: Number(payload.monto),
+    p_monto: redondear2(montoNum),
     p_fecha: fecha,
     p_tipo_pago: payload.tipo_pago,
     p_referencia: payload.referencia ?? null,
     p_notas: payload.notas ?? null,
     p_descripcion_especie: payload.descripcion_especie ?? null,
-    p_aplicaciones: payload.aplicaciones ?? [],
+    p_aplicaciones: appsSanitizadas,
     p_permitir_saldo_a_favor: Boolean(payload.permitir_saldo_a_favor),
     p_usuario_id: userId ?? null,
   });
@@ -620,34 +634,20 @@ export async function guardarValorEquipo(
     throw new CobrosError(400, "valor_invalido", "El valor pactado del equipo debe ser mayor a cero.");
   }
 
-  const { data: existente } = await supabase
+  const { data, error } = await supabase
     .from("equipo_valor_cobranza")
-    .select("orden_trabajo_id")
-    .eq("orden_trabajo_id", ordenId)
-    .eq("organizacion_id", orgId)
-    .maybeSingle();
-
-  const payloadValor = {
-    organizacion_id: orgId,
-    orden_trabajo_id: ordenId,
-    valor_pactado: val,
-    notas: notas ?? null,
-    updated_at: new Date().toISOString(),
-  };
-
-  const { data, error } = existente
-    ? await supabase
-        .from("equipo_valor_cobranza")
-        .update(payloadValor)
-        .eq("orden_trabajo_id", ordenId)
-        .eq("organizacion_id", orgId)
-        .select()
-        .single()
-    : await supabase
-        .from("equipo_valor_cobranza")
-        .insert(payloadValor)
-        .select()
-        .single();
+    .upsert(
+      {
+        organizacion_id: orgId,
+        orden_trabajo_id: ordenId,
+        valor_pactado: val,
+        notas: notas ?? null,
+        updated_at: new Date().toISOString(),
+      },
+      { onConflict: "orden_trabajo_id" },
+    )
+    .select()
+    .single();
   if (error) throw error;
   return data;
 }
@@ -791,7 +791,18 @@ export async function actualizarPlanPago(
     .eq("organizacion_id", orgId)
     .select()
     .single();
-  if (updErr) throw updErr;
+  if (updErr) {
+    const code = (updErr as { code?: string })?.code;
+    const msg = String((updErr as { message?: string })?.message || "");
+    if (code === "23505" || msg.includes("uq_planes_pago_activo")) {
+      throw new CobrosError(
+        409,
+        "plan_activo_existente",
+        "Ya existe otro plan de pagos activo para esta cotización o equipo.",
+      );
+    }
+    throw updErr;
+  }
   return updated;
 }
 

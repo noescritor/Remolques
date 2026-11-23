@@ -188,32 +188,36 @@ export function CotizacionDetalle({
     return errores;
   };
 
-  const manejarCrearPago = () => {
+  const manejarCrearPago = async () => {
     const erroresValidacion = validarPago();
     if (erroresValidacion.length > 0) {
       setErroresPago(erroresValidacion);
       return;
     }
-    
+
     setErroresPago([]);
-    
-    onCrearPago({
-      cotizacion_id: cotizacion.id,
-      tipo_pago: formPago.tipo_pago,
-      referencia: formPago.referencia,
-      descripcion_especie: formPago.tipo_pago === 'Especie' ? formPago.descripcion_especie.trim() : null,
-      monto: formPago.monto,
-      fecha: formPago.fecha,
-    });
-    
-    // Limpiar formulario
-    setFormPago({
-      tipo_pago: '' as any,
-      referencia: '',
-      descripcion_especie: '',
-      monto: 0,
-      fecha: hoyMexicoIso()
-    });
+
+    try {
+      await Promise.resolve(
+        onCrearPago({
+          cotizacion_id: cotizacion.id,
+          tipo_pago: formPago.tipo_pago,
+          referencia: formPago.referencia,
+          descripcion_especie: formPago.tipo_pago === 'Especie' ? formPago.descripcion_especie.trim() : null,
+          monto: formPago.monto,
+          fecha: formPago.fecha,
+        }),
+      );
+      setFormPago({
+        tipo_pago: '' as any,
+        referencia: '',
+        descripcion_especie: '',
+        monto: 0,
+        fecha: hoyMexicoIso()
+      });
+    } catch (err: any) {
+      setErroresPago([err?.message || 'No se pudo registrar el pago.']);
+    }
   };
 
   const puedeMarcarComoPagada = Math.abs(saldoPendiente) < 0.01 && cotizacion.estado !== 'Pagada';
