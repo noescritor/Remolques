@@ -34,8 +34,15 @@ export function CuentasPorPagarMain(props: CuentasPorPagarMainProps) {
     ['resumen', 'facturas', 'pagos', 'conciliacion', 'reporte', 'compras'].includes(tabUrl) ? tabUrl : 'resumen'
   );
 
-  // Filtro de proveedor
-  const [proveedorFiltro, setProveedorFiltro] = useState<string>('');
+  // Filtro de proveedor (sincronizado con ?proveedor= en URL)
+  const [proveedorFiltro, setProveedorFiltro] = useState<string>(() => searchParams.get('proveedor') || 'todos');
+  const [estadoFiltro, setEstadoFiltro] = useState<string>('todas');
+  const [monedaFiltro, setMonedaFiltro] = useState<string>('todas');
+  const [soloVencidas, setSoloVencidas] = useState<boolean>(false);
+  const [busquedaFacturas, setBusquedaFacturas] = useState<string>('');
+  const [ordenFacturas, setOrdenFacturas] = useState<'recientes' | 'vencimiento'>('recientes');
+  const [pageFacturas, setPageFacturas] = useState<number>(1);
+  const pageSizeFacturas = 50;
 
   // Estados de Resumen y Tipo de Cambio
   const [fechaCorte, setFechaCorte] = useState<string>(() => fechaLocalISO());
@@ -46,13 +53,20 @@ export function CuentasPorPagarMain(props: CuentasPorPagarMainProps) {
 
   // Estados de Facturas
   const [facturas, setFacturas] = useState<any[]>([]);
+  const [totalFacturas, setTotalFacturas] = useState<number>(0);
+  const [totalPagesFacturas, setTotalPagesFacturas] = useState<number>(1);
   const [cargandoFacturas, setCargandoFacturas] = useState(false);
-  const [truncadoFacturas, setTruncadoFacturas] = useState(false);
+  const [facturaRecienCreadaId, setFacturaRecienCreadaId] = useState<string | null>(null);
 
   useEffect(() => {
     const tabFromUrl = searchParams.get('tab');
     if (tabFromUrl && ['resumen', 'facturas', 'pagos', 'conciliacion', 'reporte', 'compras'].includes(tabFromUrl)) {
       setActiveTab(tabFromUrl);
+    }
+    const provFromUrl = searchParams.get('proveedor');
+    if (provFromUrl && provFromUrl !== proveedorFiltro) {
+      setProveedorFiltro(provFromUrl);
+      setPageFacturas(1);
     }
   }, [searchParams]);
 
@@ -99,29 +113,42 @@ export function CuentasPorPagarMain(props: CuentasPorPagarMainProps) {
     }
   }, [fechaCorte, tipoCambioInput]);
 
-  // Cargar Facturas
-  const fetchFacturas = useCallback(async () => {
+  // Cargar Facturas (filtros, búsqueda, orden y paginación en el servidor)
+  const fetchFacturas = useCallback(async (override?: { page?: number; orden?: 'recientes' | 'vencimiento' }) => {
     setCargandoFacturas(true);
     try {
       const token = await getAuthToken();
-      const res = await fetch(`${BASE_URL}/cxp/facturas?corte=${fechaCorte}`, {
+      const params = new URLSearchParams();
+      params.set('corte', fechaCorte);
+      params.set('page', String(override?.page ?? pageFacturas));
+      params.set('page_size', String(pageSizeFacturas));
+      params.set('orden', override?.orden ?? ordenFacturas);
+      if (proveedorFiltro && proveedorFiltro !== 'todos') params.set('proveedor_id', proveedorFiltro);
+      if (estadoFiltro && estadoFiltro !== 'todas') params.set('estado', estadoFiltro);
+      if (monedaFiltro && monedaFiltro !== 'todas') params.set('moneda', monedaFiltro);
+      if (soloVencidas) params.set('vencidas', '1');
+      if (busquedaFacturas.trim()) params.set('busqueda', busquedaFacturas.trim());
+
+      const res = await fetch(`${BASE_URL}/cxp/facturas?${params.toString()}`, {
         headers: { Authorization: `Bearer ${token}` },
       });
 
       if (!res.ok) {
-        throw new Error(`Error ${res.status}: ${res.statusText}`);
+        const errData = await res.json().catch(() => ({}));
+        throw new Error(errData.error || `Error ${res.status}: ${res.statusText}`);
       }
 
       const data = await res.json();
       setFacturas(data.facturas || []);
-      setTruncadoFacturas(!!data.truncado);
+      setTotalFacturas(typeof data.total === 'number' ? data.total : (data.facturas || []).length);
+      setTotalPagesFacturas(typeof data.total_pages === 'number' ? data.total_pages : 1);
     } catch (err: any) {
       console.error('Error al cargar facturas CXP:', err);
       toast.error(`Error al cargar facturas: ${err.message}`);
     } finally {
       setCargandoFacturas(false);
     }
-  }, [fechaCorte]);
+  }, [fechaCorte, pageFacturas, pageSizeFacturas, ordenFacturas, proveedorFiltro, estadoFiltro, monedaFiltro, soloVencidas, busquedaFacturas]);
 
   useEffect(() => {
     fetchResumen();
@@ -184,13 +211,24 @@ export function CuentasPorPagarMain(props: CuentasPorPagarMainProps) {
       body: JSON.stringify(payload),
     });
 
-    const data = await res.json();
+    const data = await res.json().catch(() => ({}));
     if (!res.ok) {
-      throw new Error(data.error || 'Error al crear factura');
+      const err: any = new Error(data.error || 'Error al crear factura');
+      err.status = res.status;
+      err.codigo = data.codigo;
+      err.coincidencias = data.coincidencias;
+      throw err;
     }
 
+    const nuevaId = data?.factura?.id || data?.factura?.factura_id || null;
+    if (nuevaId) {
+      setFacturaRecienCreadaId(nuevaId);
+    }
+    setOrdenFacturas('recientes');
+    setPageFacturas(1);
+
     toast.success(`Factura ${payload.folio} registrada`);
-    await Promise.all([fetchFacturas(), fetchResumen()]);
+    await Promise.all([fetchFacturas({ page: 1, orden: 'recientes' }), fetchResumen()]);
   };
 
   const handleActualizarFactura = async (id: string, payload: any) => {
@@ -357,11 +395,36 @@ export function CuentasPorPagarMain(props: CuentasPorPagarMainProps) {
         <TabsContent value="facturas" className="mt-0 focus-visible:outline-none focus-visible:ring-0">
           <CxpFacturasTab
             facturas={facturas}
+            totalFacturas={totalFacturas}
+            page={pageFacturas}
+            pageSize={pageSizeFacturas}
+            totalPages={totalPagesFacturas}
+            onCambiarPage={setPageFacturas}
+            orden={ordenFacturas}
+            onCambiarOrden={(nuevoOrden) => {
+              setOrdenFacturas(nuevoOrden);
+              setPageFacturas(1);
+            }}
+            estadoFiltro={estadoFiltro}
+            onCambiarEstadoFiltro={(v) => { setEstadoFiltro(v); setPageFacturas(1); }}
+            monedaFiltro={monedaFiltro}
+            onCambiarMonedaFiltro={(v) => { setMonedaFiltro(v); setPageFacturas(1); }}
+            soloVencidas={soloVencidas}
+            onCambiarSoloVencidas={(v) => { setSoloVencidas(v); setPageFacturas(1); }}
+            busqueda={busquedaFacturas}
+            onCambiarBusqueda={(v) => { setBusquedaFacturas(v); setPageFacturas(1); }}
+            facturaRecienCreadaId={facturaRecienCreadaId}
             proveedores={props.proveedores || []}
             cargando={cargandoFacturas}
-            truncado={truncadoFacturas}
             proveedorFiltro={proveedorFiltro}
-            onCambiarProveedorFiltro={setProveedorFiltro}
+            onCambiarProveedorFiltro={(pId) => {
+              setProveedorFiltro(pId);
+              setPageFacturas(1);
+              const params = new URLSearchParams(searchParams);
+              if (pId && pId !== 'todos') params.set('proveedor', pId);
+              else params.delete('proveedor');
+              setSearchParams(params, { replace: true });
+            }}
             tipoCambioActual={resumenData?.tc || (tipoCambioInput ? Number(tipoCambioInput) : null)}
             onCrearFactura={handleCrearFactura}
             onActualizarFactura={handleActualizarFactura}
@@ -369,7 +432,7 @@ export function CuentasPorPagarMain(props: CuentasPorPagarMainProps) {
             onRegistrarPago={handleRegistrarPago}
             onAnularPago={handleAnularPago}
             getAuthToken={getAuthToken}
-            onRecargarFacturas={fetchFacturas}
+            onRecargarFacturas={() => fetchFacturas()}
             onRecargarProductos={props.onRecargarProductos}
           />
         </TabsContent>

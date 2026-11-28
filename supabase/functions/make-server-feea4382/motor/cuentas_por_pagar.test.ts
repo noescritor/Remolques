@@ -755,7 +755,7 @@ Deno.test("motor/cuentas_por_pagar - 10. formatearErrorRespuesta enmascara error
   assertEquals(res409.body.error, "Excede el saldo de la factura");
 });
 
-Deno.test("motor/cuentas_por_pagar - 11. Paginación y truncado: listarFacturas (500) y listarPagos (200) marcan truncado: true", async () => {
+Deno.test("motor/cuentas_por_pagar - 11. Paginación real: listarFacturas y listarPagos devuelven página, total y truncado: false", async () => {
   // Crear 505 facturas
   const facturas505 = Array.from({ length: 505 }, (_, i) => ({
     id: `fact-${i + 1}`,
@@ -766,6 +766,8 @@ Deno.test("motor/cuentas_por_pagar - 11. Paginación y truncado: listarFacturas 
     fecha_vencimiento: "2026-10-31",
     moneda: "MXN",
     importe: 100,
+    pagado: 0,
+    saldo: 100,
     estado: "abierta",
     pagos: [],
   }));
@@ -788,20 +790,24 @@ Deno.test("motor/cuentas_por_pagar - 11. Paginación y truncado: listarFacturas 
 
   const fake = createFakeClient({
     tables: {
+      v_facturas_proveedor_saldo: facturas505,
       facturas_proveedor: facturas505,
       pagos_factura: pagos205,
     },
   });
 
-  // listarFacturas con límite 500
-  const resFacturas = await listarFacturas(fake, ORG_A, {}, 500);
-  assertEquals(resFacturas.truncado, true);
-  assertEquals(resFacturas.facturas.length, 500);
+  // listarFacturas paginado (page 1, page_size 50)
+  const resFacturas = await listarFacturas(fake, ORG_A, { page: 1, page_size: 50 });
+  assertEquals(resFacturas.truncado, false);
+  assertEquals(resFacturas.facturas.length, 50);
+  assertEquals(resFacturas.page, 1);
+  assertEquals(resFacturas.page_size, 50);
 
-  // listarPagos con límite 200
-  const resPagos = await listarPagos(fake, ORG_A, 200);
-  assertEquals(resPagos.truncado, true);
-  assertEquals(resPagos.pagos.length, 200);
+  // listarPagos paginado (page 1, page_size 50)
+  const resPagos = await listarPagos(fake, ORG_A, { page: 1, page_size: 50 });
+  assertEquals(resPagos.truncado, false);
+  assertEquals(resPagos.pagos.length, 50);
+  assertEquals(resPagos.page, 1);
 });
 
 Deno.test("motor/cuentas_por_pagar - 12. Pagos por partida: validaciones de asignaciones (suma descuadrada, monto inválido) y pasaje de p_asignaciones", async () => {

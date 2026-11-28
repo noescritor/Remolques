@@ -24,7 +24,11 @@ import {
   CreditCard,
   ExternalLink,
   Search,
+  Power,
+  RotateCcw,
+  Loader2,
 } from 'lucide-react';
+import { toast } from 'sonner';
 import { Proveedor, Producto } from '../../types';
 import { formatearMonedaDe } from '../../utils/cuentasPorPagar';
 
@@ -32,9 +36,9 @@ interface ProveedoresListProps {
   proveedores: Proveedor[];
   productos: Producto[];
   loading: boolean;
-  onCrearProveedor: (proveedor: Omit<Proveedor, 'id' | 'organizacion_id'>) => void;
-  onActualizarProveedor: (id: string, proveedor: Partial<Proveedor>) => void;
-  onEliminarProveedor: (id: string) => void;
+  onCrearProveedor: (proveedor: Omit<Proveedor, 'id' | 'organizacion_id'>) => Promise<any> | void;
+  onActualizarProveedor: (id: string, proveedor: Partial<Proveedor>) => Promise<any> | void;
+  onEliminarProveedor: (id: string) => Promise<any> | void;
 }
 
 export function ProveedoresList({
@@ -48,8 +52,12 @@ export function ProveedoresList({
   const navigate = useNavigate();
   const [modalOpen, setModalOpen] = useState(false);
   const [proveedorEditando, setProveedorEditando] = useState<Proveedor | null>(null);
-  const [proveedorAEliminar, setProveedorAEliminar] = useState<string | null>(null);
+  const [proveedorAEliminar, setProveedorAEliminar] = useState<Proveedor | null>(null);
   const [busqueda, setBusqueda] = useState('');
+  const [mostrarInactivos, setMostrarInactivos] = useState(false);
+  const [guardando, setGuardando] = useState(false);
+  const [eliminando, setEliminando] = useState(false);
+  const [cambiandoEstadoId, setCambiandoEstadoId] = useState<string | null>(null);
 
   const [formData, setFormData] = useState({
     nombre: '',
@@ -84,18 +92,26 @@ export function ProveedoresList({
     return counts;
   }, [proveedores]);
 
-  // Filtrado por búsqueda
+  // Filtrado por estado activo y búsqueda
   const proveedoresFiltrados = useMemo(() => {
-    if (!busqueda.trim()) return proveedores;
+    const base = mostrarInactivos
+      ? proveedores
+      : proveedores.filter((p) => p.activo !== false);
+    if (!busqueda.trim()) return base;
     const q = busqueda.toLowerCase();
-    return proveedores.filter((p) => {
+    return base.filter((p) => {
       const nom = (p.nombre || '').toLowerCase();
       const rz = (p.razon_social || '').toLowerCase();
       const rfc = (p.rfc || '').toLowerCase();
       const cont = (p.contacto || '').toLowerCase();
       return nom.includes(q) || rz.includes(q) || rfc.includes(q) || cont.includes(q);
     });
-  }, [proveedores, busqueda]);
+  }, [proveedores, busqueda, mostrarInactivos]);
+
+  const cantidadInactivos = useMemo(
+    () => proveedores.filter((p) => p.activo === false).length,
+    [proveedores]
+  );
 
   const handleAbrirNuevo = () => {
     setProveedorEditando(null);
@@ -133,8 +149,12 @@ export function ProveedoresList({
     setModalOpen(true);
   };
 
-  const handleGuardar = () => {
-    if (!formData.nombre.trim()) return;
+  const handleGuardar = async () => {
+    if (!formData.nombre.trim()) {
+      toast.error('El nombre del proveedor es obligatorio');
+      return;
+    }
+    if (guardando) return;
 
     const payload: any = {
       ...formData,
@@ -146,12 +166,55 @@ export function ProveedoresList({
       tiempo_entrega_dias: Number(formData.tiempo_entrega_dias) || 0,
     };
 
-    if (proveedorEditando) {
-      onActualizarProveedor(proveedorEditando.id, payload);
-    } else {
-      onCrearProveedor(payload);
+    setGuardando(true);
+    try {
+      if (proveedorEditando) {
+        await onActualizarProveedor(proveedorEditando.id, payload);
+        toast.success('Proveedor actualizado');
+      } else {
+        await onCrearProveedor(payload);
+        toast.success('Proveedor creado');
+      }
+      setModalOpen(false);
+    } catch (err: any) {
+      toast.error('No se pudo guardar el proveedor', {
+        description: err?.detalle || (err instanceof Error ? err.message : String(err)),
+      });
+    } finally {
+      setGuardando(false);
     }
-    setModalOpen(false);
+  };
+
+  const handleAlternarActivo = async (p: Proveedor) => {
+    if (cambiandoEstadoId) return;
+    const nuevoEstado = p.activo === false;
+    setCambiandoEstadoId(p.id);
+    try {
+      await onActualizarProveedor(p.id, { activo: nuevoEstado });
+      toast.success(nuevoEstado ? `Proveedor "${p.nombre}" reactivado` : `Proveedor "${p.nombre}" desactivado`);
+    } catch (err: any) {
+      toast.error('No se pudo cambiar el estado del proveedor', {
+        description: err?.detalle || (err instanceof Error ? err.message : String(err)),
+      });
+    } finally {
+      setCambiandoEstadoId(null);
+    }
+  };
+
+  const handleConfirmarEliminar = async () => {
+    if (!proveedorAEliminar || eliminando) return;
+    setEliminando(true);
+    try {
+      await onEliminarProveedor(proveedorAEliminar.id);
+      toast.success(`Proveedor "${proveedorAEliminar.nombre}" eliminado`);
+      setProveedorAEliminar(null);
+    } catch (err: any) {
+      toast.error('No se pudo eliminar el proveedor', {
+        description: err?.detalle || (err instanceof Error ? err.message : String(err)),
+      });
+    } finally {
+      setEliminando(false);
+    }
   };
 
   if (loading) {
@@ -170,7 +233,7 @@ export function ProveedoresList({
         </div>
         <div className="flex items-center gap-2">
           <Button
-            onClick={() => navigate('/cuentas-por-pagar?tab=facturas')}
+            onClick={() => navigate('/cxp?tab=facturas')}
             variant="outline"
             className="text-xs"
           >
@@ -185,16 +248,27 @@ export function ProveedoresList({
         </div>
       </div>
 
-      {/* Buscador */}
-      <div className="relative max-w-md">
-        <Search className="w-4 h-4 absolute left-3 top-1/2 -translate-y-1/2 text-muted-foreground" />
-        <Input
-          type="text"
-          placeholder="Buscar por nombre, razón social o RFC..."
-          value={busqueda}
-          onChange={(e) => setBusqueda(e.target.value)}
-          className="pl-9 text-xs h-9 bg-background"
-        />
+      {/* Buscador y filtro de inactivos */}
+      <div className="flex flex-col sm:flex-row sm:items-center gap-3">
+        <div className="relative max-w-md flex-1">
+          <Search className="w-4 h-4 absolute left-3 top-1/2 -translate-y-1/2 text-muted-foreground" />
+          <Input
+            type="text"
+            placeholder="Buscar por nombre, razón social o RFC..."
+            value={busqueda}
+            onChange={(e) => setBusqueda(e.target.value)}
+            className="pl-9 text-xs h-9 bg-background"
+          />
+        </div>
+        <label className="flex items-center gap-2 text-xs text-foreground cursor-pointer select-none">
+          <input
+            type="checkbox"
+            checked={mostrarInactivos}
+            onChange={(e) => setMostrarInactivos(e.target.checked)}
+            className="rounded border-border"
+          />
+          <span>Mostrar inactivos{cantidadInactivos > 0 ? ` (${cantidadInactivos})` : ''}</span>
+        </label>
       </div>
 
       {/* Lista de Proveedores */}
@@ -214,7 +288,14 @@ export function ProveedoresList({
               <div key={p.id} className="p-4 flex flex-col group hover:bg-muted/20 transition-colors">
                 <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
                   <div className="flex items-center gap-2.5 flex-wrap">
-                    <span className="text-sm font-semibold text-foreground">{p.nombre}</span>
+                    <span className={`text-sm font-semibold ${p.activo === false ? 'text-muted-foreground line-through' : 'text-foreground'}`}>
+                      {p.nombre}
+                    </span>
+                    {p.activo === false && (
+                      <span className="text-[10px] px-2 py-0.5 rounded-full bg-muted text-muted-foreground border border-border font-medium">
+                        Inactivo
+                      </span>
+                    )}
                     {p.razon_social && p.razon_social !== p.nombre && (
                       <span className="text-xs text-muted-foreground">({p.razon_social})</span>
                     )}
@@ -236,14 +317,32 @@ export function ProveedoresList({
                   </div>
 
                   {/* Acciones */}
-                  <div className="flex items-center gap-2">
+                  <div className="flex items-center gap-1.5 flex-wrap">
                     <Button
                       variant="ghost"
                       size="sm"
-                      onClick={() => navigate(`/cuentas-por-pagar?tab=facturas&proveedor=${p.id}`)}
+                      onClick={() => navigate(`/cxp?tab=facturas&proveedor=${p.id}`)}
                       className="h-7 text-xs text-primary hover:bg-primary/10 gap-1"
                     >
                       <ExternalLink className="h-3 w-3" /> Ver CxP
+                    </Button>
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      disabled={cambiandoEstadoId === p.id}
+                      onClick={() => handleAlternarActivo(p)}
+                      className="h-7 text-xs text-muted-foreground hover:text-foreground gap-1"
+                      title={p.activo === false ? 'Reactivar proveedor' : 'Desactivar proveedor'}
+                    >
+                      {p.activo === false ? (
+                        <>
+                          <RotateCcw className="h-3 w-3" /> Reactivar
+                        </>
+                      ) : (
+                        <>
+                          <Power className="h-3 w-3" /> Desactivar
+                        </>
+                      )}
                     </Button>
                     <Button
                       variant="ghost"
@@ -258,7 +357,7 @@ export function ProveedoresList({
                       variant="ghost"
                       size="icon"
                       className="h-7 w-7 text-muted-foreground hover:text-destructive"
-                      onClick={() => setProveedorAEliminar(p.id)}
+                      onClick={() => setProveedorAEliminar(p)}
                       title="Eliminar proveedor"
                     >
                       <Trash2 className="h-3.5 w-3.5" />
@@ -434,42 +533,46 @@ export function ProveedoresList({
           </div>
 
           <DialogFooter className="border-t border-border pt-3">
-            <Button variant="outline" size="sm" onClick={() => setModalOpen(false)}>
+            <Button variant="outline" size="sm" onClick={() => setModalOpen(false)} disabled={guardando}>
               Cancelar
             </Button>
             <Button
               size="sm"
               onClick={handleGuardar}
+              disabled={guardando}
               className="bg-primary text-primary-foreground hover:bg-primary/90"
             >
-              Guardar Proveedor
+              {guardando && <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" />}
+              {guardando ? 'Guardando...' : 'Guardar Proveedor'}
             </Button>
           </DialogFooter>
         </DialogContent>
       </Dialog>
 
       {/* Modal Confirmar Eliminar */}
-      <AlertDialog open={!!proveedorAEliminar} onOpenChange={(o) => !o && setProveedorAEliminar(null)}>
+      <AlertDialog open={!!proveedorAEliminar} onOpenChange={(o) => !o && !eliminando && setProveedorAEliminar(null)}>
         <AlertDialogContent className="bg-card text-foreground border-border">
           <AlertDialogHeader>
-            <AlertDialogTitle>¿Eliminar proveedor?</AlertDialogTitle>
-            <AlertDialogDescription className="text-muted-foreground">
-              Esta acción eliminará el proveedor del catálogo. Las facturas históricas no se verán afectadas si están protegidas por integridad referencial.
+            <AlertDialogTitle>¿Eliminar proveedor "{proveedorAEliminar?.nombre}"?</AlertDialogTitle>
+            <AlertDialogDescription className="text-muted-foreground space-y-2">
+              <span className="block">
+                Al eliminar este proveedor se perderán de forma permanente sus <strong>precios de materiales</strong> y sus <strong>equivalencias de factura</strong> (se borran en cascada), y sus <strong>compras registradas quedarán sin proveedor asignado</strong>.
+              </span>
+              <span className="block">
+                Si tiene facturas o estados de cuenta registrados, el sistema impedirá borrarlo; en ese caso utiliza <strong>Desactivar</strong> para conservar el historial y sacarlo de los selectores de captura.
+              </span>
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
-            <AlertDialogCancel>Cancelar</AlertDialogCancel>
-            <AlertDialogAction
-              onClick={() => {
-                if (proveedorAEliminar) {
-                  onEliminarProveedor(proveedorAEliminar);
-                  setProveedorAEliminar(null);
-                }
-              }}
-              className="bg-destructive text-destructive-foreground hover:bg-destructive/90"
+            <AlertDialogCancel disabled={eliminando}>Cancelar</AlertDialogCancel>
+            <Button
+              variant="destructive"
+              onClick={handleConfirmarEliminar}
+              disabled={eliminando}
             >
-              Sí, eliminar
-            </AlertDialogAction>
+              {eliminando && <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" />}
+              {eliminando ? 'Eliminando...' : 'Sí, eliminar'}
+            </Button>
           </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>

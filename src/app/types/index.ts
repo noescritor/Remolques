@@ -161,6 +161,7 @@ export interface Proveedor {
   telefono?: string;
   tiempo_entrega_dias?: number;
   condiciones_pago?: string;
+  activo?: boolean;
   materiales?: ProveedorMaterial[];
 }
 

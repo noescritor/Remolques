@@ -38,9 +38,24 @@ import { toast } from 'sonner';
 
 interface FacturasTabProps {
   facturas: any[];
+  totalFacturas?: number;
+  page?: number;
+  pageSize?: number;
+  totalPages?: number;
+  onCambiarPage?: (page: number) => void;
+  orden?: 'recientes' | 'vencimiento';
+  onCambiarOrden?: (orden: 'recientes' | 'vencimiento') => void;
+  estadoFiltro?: string;
+  onCambiarEstadoFiltro?: (v: string) => void;
+  monedaFiltro?: string;
+  onCambiarMonedaFiltro?: (v: string) => void;
+  soloVencidas?: boolean;
+  onCambiarSoloVencidas?: (v: boolean) => void;
+  busqueda?: string;
+  onCambiarBusqueda?: (v: string) => void;
+  facturaRecienCreadaId?: string | null;
   proveedores: any[];
   cargando: boolean;
-  truncado?: boolean;
   proveedorFiltro: string;
   onCambiarProveedorFiltro: (pId: string) => void;
   tipoCambioActual: number | null;
@@ -56,9 +71,24 @@ interface FacturasTabProps {
 
 export function CxpFacturasTab({
   facturas,
+  totalFacturas,
+  page = 1,
+  pageSize = 50,
+  totalPages = 1,
+  onCambiarPage,
+  orden = 'recientes',
+  onCambiarOrden,
+  estadoFiltro: estadoFiltroProp,
+  onCambiarEstadoFiltro,
+  monedaFiltro: monedaFiltroProp,
+  onCambiarMonedaFiltro,
+  soloVencidas: soloVencidasProp,
+  onCambiarSoloVencidas,
+  busqueda: busquedaProp,
+  onCambiarBusqueda,
+  facturaRecienCreadaId = null,
   proveedores,
   cargando,
-  truncado = false,
   proveedorFiltro,
   onCambiarProveedorFiltro,
   tipoCambioActual,
@@ -71,11 +101,27 @@ export function CxpFacturasTab({
   onRecargarFacturas,
   onRecargarProductos,
 }: FacturasTabProps) {
-  // Filtros locales
-  const [estadoFiltro, setEstadoFiltro] = useState<string>('todas');
-  const [monedaFiltro, setMonedaFiltro] = useState<string>('todas');
-  const [soloVencidas, setSoloVencidas] = useState<boolean>(false);
-  const [busqueda, setBusqueda] = useState<string>('');
+  // Filtros (controlados por el servidor cuando se pasan callbacks)
+  const [estadoLocal, setEstadoLocal] = useState<string>('todas');
+  const [monedaLocal, setMonedaLocal] = useState<string>('todas');
+  const [soloVencidasLocal, setSoloVencidasLocal] = useState<boolean>(false);
+  const [busquedaLocal, setBusquedaLocal] = useState<string>('');
+
+  const estadoFiltro = estadoFiltroProp ?? estadoLocal;
+  const setEstadoFiltro = onCambiarEstadoFiltro ?? setEstadoLocal;
+  const monedaFiltro = monedaFiltroProp ?? monedaLocal;
+  const setMonedaFiltro = onCambiarMonedaFiltro ?? setMonedaLocal;
+  const soloVencidas = soloVencidasProp ?? soloVencidasLocal;
+  const setSoloVencidas = onCambiarSoloVencidas ?? setSoloVencidasLocal;
+  const busqueda = busquedaProp ?? busquedaLocal;
+  const setBusqueda = onCambiarBusqueda ?? setBusquedaLocal;
+
+  // Confirmación de posible factura duplicada (409 posible_factura_duplicada)
+  const [duplicadoPendiente, setDuplicadoPendiente] = useState<{
+    payload: any;
+    mensaje: string;
+    coincidencias: Array<{ id: string; folio: string; fecha_emision: string; importe: number; moneda: string; concepto?: string | null }>;
+  } | null>(null);
 
   // Filas expandidas (para ver pagos y partidas)
   const [expandidas, setExpandidas] = useState<Record<string, boolean>>({});
@@ -431,13 +477,39 @@ export function CxpFacturasTab({
 
       if (facturaEditando) {
         await onActualizarFactura(facturaEditando.id, payloadEnvio);
-        toast.success('Factura actualizada con éxito');
       } else {
         await onCrearFactura(payloadEnvio);
-        toast.success('Factura registrada con éxito');
       }
       setModalFacturaOpen(false);
-      if (onRecargarFacturas) onRecargarFacturas();
+    } catch (err: any) {
+      if (err?.codigo === 'posible_factura_duplicada' && Array.isArray(err?.coincidencias)) {
+        setDuplicadoPendiente({
+          payload: {
+            ...formFactura,
+            importe: impNum,
+            dias_credito: Number(formFactura.dias_credito),
+            tipo_cambio_emision: formFactura.tipo_cambio_emision ? parseFloat(formFactura.tipo_cambio_emision) : null,
+            ...(partidas.length > 0 ? { partidas } : {}),
+            confirmo_duplicado: true,
+          },
+          mensaje: err.message,
+          coincidencias: err.coincidencias,
+        });
+      } else {
+        toast.error('Error al guardar factura', { description: err.message });
+      }
+    } finally {
+      setGuardandoFactura(false);
+    }
+  };
+
+  const handleConfirmarGuardarDuplicado = async () => {
+    if (!duplicadoPendiente || guardandoFactura) return;
+    setGuardandoFactura(true);
+    try {
+      await onCrearFactura(duplicadoPendiente.payload);
+      setDuplicadoPendiente(null);
+      setModalFacturaOpen(false);
     } catch (err: any) {
       toast.error('Error al guardar factura', { description: err.message });
     } finally {
@@ -697,16 +769,16 @@ export function CxpFacturasTab({
     }
   };
 
+  const totalRegistros = typeof totalFacturas === 'number' ? totalFacturas : facturasFiltradas.length;
+  const rangoInicio = totalRegistros === 0 ? 0 : (page - 1) * pageSize + 1;
+  const rangoFin = totalRegistros === 0 ? 0 : Math.min(page * pageSize, totalRegistros);
+  const proveedoresActivos = useMemo(
+    () => proveedores.filter((p) => p.activo !== false),
+    [proveedores]
+  );
+
   return (
     <div className="space-y-4">
-      {/* Aviso de truncado a 500 registros */}
-      {truncado && (
-        <div className="p-3 rounded-md bg-amber-500/10 border border-amber-500/30 text-amber-600 text-xs flex items-center gap-2">
-          <Clock className="h-4 w-4 shrink-0" />
-          <span>Mostrando las primeras 500 facturas. Utilice los filtros de búsqueda o proveedor para acotar los resultados.</span>
-        </div>
-      )}
-
       {/* Barra de Filtros y Botón Nueva Factura */}
       <Card className="bg-card border-border/50">
         <CardContent className="p-4">
@@ -775,6 +847,19 @@ export function CxpFacturasTab({
                 />
                 <span className="text-destructive font-medium">Solo vencidas</span>
               </label>
+
+              {/* Ordenamiento */}
+              {onCambiarOrden && (
+                <Select value={orden} onValueChange={(v) => onCambiarOrden(v as 'recientes' | 'vencimiento')}>
+                  <SelectTrigger className="w-[175px] text-xs h-9 bg-background">
+                    <SelectValue placeholder="Ordenar por" />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="recientes">Más recientes primero</SelectItem>
+                    <SelectItem value="vencimiento">Por vencimiento</SelectItem>
+                  </SelectContent>
+                </Select>
+              )}
             </div>
 
             <div className="flex items-center gap-2">
@@ -805,13 +890,46 @@ export function CxpFacturasTab({
       {/* Tabla de Facturas */}
       <Card className="bg-card border-border/50 overflow-hidden">
         <CardHeader className="py-3 px-4 border-b border-border/50 bg-muted/20">
-          <CardTitle className="text-xs font-semibold text-muted-foreground uppercase tracking-wider flex items-center justify-between">
-            <span>Listado de Facturas ({facturasFiltradas.length})</span>
-            {tipoCambioActual && (
-              <span className="text-[11px] font-mono text-muted-foreground font-normal">
-                TC Revaluación: ${tipoCambioActual.toFixed(4)}
-              </span>
-            )}
+          <CardTitle className="text-xs font-semibold text-muted-foreground uppercase tracking-wider flex flex-wrap items-center justify-between gap-2">
+            <span>
+              {totalRegistros > 0
+                ? `Mostrando ${rangoInicio}-${rangoFin} de ${totalRegistros} facturas`
+                : 'Listado de Facturas (0)'}
+            </span>
+            <div className="flex items-center gap-3">
+              {tipoCambioActual && (
+                <span className="text-[11px] font-mono text-muted-foreground font-normal">
+                  TC Revaluación: ${tipoCambioActual.toFixed(4)}
+                </span>
+              )}
+              {onCambiarPage && totalPages > 1 && (
+                <div className="flex items-center gap-1.5 normal-case">
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    className="h-7 px-2 text-xs"
+                    disabled={page <= 1 || cargando}
+                    onClick={() => onCambiarPage(Math.max(1, page - 1))}
+                  >
+                    Anterior
+                  </Button>
+                  <span className="text-xs font-mono text-foreground px-1">
+                    {page} / {totalPages}
+                  </span>
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    className="h-7 px-2 text-xs"
+                    disabled={page >= totalPages || cargando}
+                    onClick={() => onCambiarPage(Math.min(totalPages, page + 1))}
+                  >
+                    Siguiente
+                  </Button>
+                </div>
+              )}
+            </div>
           </CardTitle>
         </CardHeader>
         <CardContent className="p-0">
@@ -865,9 +983,10 @@ export function CxpFacturasTab({
                       badgeEstadoClass = 'bg-primary/10 text-primary border-primary/30';
                     }
 
+                    const esRecienCreada = !!facturaRecienCreadaId && f.id === facturaRecienCreadaId;
                     return (
                       <React.Fragment key={f.id}>
-                        <tr className={`hover:bg-muted/20 transition-colors ${esExpandida ? 'bg-muted/10' : ''}`}>
+                        <tr className={`hover:bg-muted/20 transition-colors ${esRecienCreada ? 'bg-primary/10 ring-1 ring-inset ring-primary/40' : esExpandida ? 'bg-muted/10' : ''}`}>
                           <td className="py-3 px-2 text-center">
                             <button
                               type="button"
@@ -1236,9 +1355,9 @@ export function CxpFacturasTab({
                     <SelectValue placeholder="Seleccione proveedor" />
                   </SelectTrigger>
                   <SelectContent>
-                    {proveedores.map((p) => (
+                    {(facturaEditando ? proveedores : proveedoresActivos).map((p) => (
                       <SelectItem key={p.id} value={p.id}>
-                        {p.nombre} {p.razon_social ? `(${p.razon_social})` : ''}
+                        {p.nombre} {p.razon_social ? `(${p.razon_social})` : ''}{p.activo === false ? ' [Inactivo]' : ''}
                       </SelectItem>
                     ))}
                   </SelectContent>
@@ -1904,6 +2023,57 @@ export function CxpFacturasTab({
         }}
         onIrAInventario={() => navigate('/inventario')}
       />
+
+      {/* DIÁLOGO: POSIBLE FACTURA REPETIDA */}
+      <Dialog
+        open={!!duplicadoPendiente}
+        onOpenChange={(o) => {
+          if (!o && !guardandoFactura) setDuplicadoPendiente(null);
+        }}
+      >
+        <DialogContent className="sm:max-w-lg bg-card text-foreground border-border">
+          <DialogHeader>
+            <DialogTitle className="flex items-center gap-2 text-amber-600 dark:text-amber-400">
+              <AlertTriangle className="h-5 w-5" />
+              Posible factura repetida
+            </DialogTitle>
+            <DialogDescription className="text-muted-foreground">
+              {duplicadoPendiente?.mensaje}
+            </DialogDescription>
+          </DialogHeader>
+          {duplicadoPendiente && duplicadoPendiente.coincidencias.length > 0 && (
+            <div className="rounded-lg border border-border bg-muted/40 p-3 space-y-2 text-xs">
+              <p className="font-semibold text-foreground">Facturas similares ya registradas:</p>
+              {duplicadoPendiente.coincidencias.map((c) => (
+                <div key={c.id} className="flex flex-wrap items-center justify-between gap-2 border-t border-border/50 pt-1.5 first:border-t-0 first:pt-0">
+                  <span className="font-mono font-semibold text-foreground">{c.folio}</span>
+                  <span className="text-muted-foreground">Emisión: {c.fecha_emision}</span>
+                  <span className="font-mono font-semibold text-foreground">
+                    {formatearMonedaDe(c.importe, c.moneda as Moneda)}
+                  </span>
+                </div>
+              ))}
+            </div>
+          )}
+          <DialogFooter className="gap-2">
+            <Button
+              type="button"
+              variant="outline"
+              disabled={guardandoFactura}
+              onClick={() => setDuplicadoPendiente(null)}
+            >
+              Cancelar y revisar
+            </Button>
+            <Button
+              type="button"
+              disabled={guardandoFactura}
+              onClick={handleConfirmarGuardarDuplicado}
+            >
+              {guardandoFactura ? 'Guardando...' : 'Sí, guardar de todos modos'}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
     </div>
   );
 }
