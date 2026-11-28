@@ -30,6 +30,7 @@ import {
 } from 'lucide-react';
 import { Checkbox } from '../ui/checkbox';
 import { formatearMonedaDe, Moneda, fechaLocalISO } from '../../utils/cuentasPorPagar';
+import { construirPayloadConfirmarDuplicado } from '../../utils/cxpPantallaHelpers';
 import { BASE_URL } from '../../utils/api';
 import { CxpCfdiModal } from './CxpCfdiModal';
 import { AplicarPreciosAceroCfdiModal } from '../Calculadora/AplicarPreciosAceroCfdiModal';
@@ -265,36 +266,9 @@ export function CxpFacturasTab({
   const [motivoAnular, setMotivoAnular] = useState('');
   const [anulando, setAnulando] = useState(false);
 
-  // Filtrado en memoria
-  const facturasFiltradas = useMemo(() => {
-    return facturas.filter((f) => {
-      if (proveedorFiltro && proveedorFiltro !== 'todos' && f.proveedor_id !== proveedorFiltro) {
-        return false;
-      }
-      if (monedaFiltro && monedaFiltro !== 'todas' && f.moneda !== monedaFiltro) {
-        return false;
-      }
-      if (estadoFiltro && estadoFiltro !== 'todas') {
-        if (estadoFiltro === 'abierta' && !(f.estado_calculado === 'abierta' || f.estado_calculado === 'vencida')) return false;
-        if (estadoFiltro === 'vencida' && f.estado_calculado !== 'vencida') return false;
-        if (estadoFiltro === 'pagada' && f.estado_calculado !== 'pagada') return false;
-        if (estadoFiltro === 'cancelada' && f.estado !== 'cancelada') return false;
-      }
-      if (soloVencidas && !(f.dias_atraso > 0 && f.saldo > 0 && f.estado !== 'cancelada')) {
-        return false;
-      }
-      if (busqueda.trim()) {
-        const q = busqueda.toLowerCase();
-        const folioStr = `${f.sucursal || ''} ${f.folio || ''}`.toLowerCase();
-        const provStr = (f.proveedor?.nombre || '').toLowerCase();
-        const concStr = (f.concepto || '').toLowerCase();
-        if (!folioStr.includes(q) && !provStr.includes(q) && !concStr.includes(q)) {
-          return false;
-        }
-      }
-      return true;
-    });
-  }, [facturas, proveedorFiltro, estadoFiltro, monedaFiltro, soloVencidas, busqueda]);
+  // D3: El servidor ya aplica todos los filtros (incluyendo búsqueda por RFC y razón social) antes de paginar.
+  // No volver a filtrar en memoria para evitar ocultar filas devueltas por el servidor.
+  const facturasFiltradas = facturas;
 
   // Manejo de cálculo de vencimiento en formulario factura
   const handleEmisionOrDiasChange = (nuevaEmision: string, nuevosDias: number) => {
@@ -447,34 +421,34 @@ export function CxpFacturasTab({
       return;
     }
 
+    const payloadEnvio: any = {
+      ...formFactura,
+      importe: impNum,
+      dias_credito: Number(formFactura.dias_credito),
+      tipo_cambio_emision: formFactura.tipo_cambio_emision ? parseFloat(formFactura.tipo_cambio_emision) : null,
+    };
+
+    if (partidas.length > 0) {
+      payloadEnvio.partidas = partidas;
+      let subtotal = 0;
+      let traslados = 0;
+      let retenciones = 0;
+      let descuentos = 0;
+      for (const p of partidas) {
+        const imp = parseFloat(p.importe as any) || 0;
+        if (p.tipo === 'concepto') subtotal += imp;
+        else if (p.tipo === 'impuesto_trasladado') traslados += imp;
+        else if (p.tipo === 'retencion') retenciones += imp;
+        else if (p.tipo === 'descuento') descuentos += imp;
+      }
+      payloadEnvio.subtotal = Math.round(subtotal * 100) / 100;
+      payloadEnvio.impuestos_trasladados = Math.round(traslados * 100) / 100;
+      payloadEnvio.impuestos_retenidos = Math.round(retenciones * 100) / 100;
+      payloadEnvio.descuento = Math.round(descuentos * 100) / 100;
+    }
+
     try {
       setGuardandoFactura(true);
-      const payloadEnvio: any = {
-        ...formFactura,
-        importe: impNum,
-        dias_credito: Number(formFactura.dias_credito),
-        tipo_cambio_emision: formFactura.tipo_cambio_emision ? parseFloat(formFactura.tipo_cambio_emision) : null,
-      };
-
-      if (partidas.length > 0) {
-        payloadEnvio.partidas = partidas;
-        let subtotal = 0;
-        let traslados = 0;
-        let retenciones = 0;
-        let descuentos = 0;
-        for (const p of partidas) {
-          const imp = parseFloat(p.importe as any) || 0;
-          if (p.tipo === 'concepto') subtotal += imp;
-          else if (p.tipo === 'impuesto_trasladado') traslados += imp;
-          else if (p.tipo === 'retencion') retenciones += imp;
-          else if (p.tipo === 'descuento') descuentos += imp;
-        }
-        payloadEnvio.subtotal = Math.round(subtotal * 100) / 100;
-        payloadEnvio.impuestos_trasladados = Math.round(traslados * 100) / 100;
-        payloadEnvio.impuestos_retenidos = Math.round(retenciones * 100) / 100;
-        payloadEnvio.descuento = Math.round(descuentos * 100) / 100;
-      }
-
       if (facturaEditando) {
         await onActualizarFactura(facturaEditando.id, payloadEnvio);
       } else {
@@ -483,15 +457,9 @@ export function CxpFacturasTab({
       setModalFacturaOpen(false);
     } catch (err: any) {
       if (err?.codigo === 'posible_factura_duplicada' && Array.isArray(err?.coincidencias)) {
+        // D2: Reenviar exactamente payloadEnvio completo (con subtotal, impuestos y descuento) + confirmo_duplicado
         setDuplicadoPendiente({
-          payload: {
-            ...formFactura,
-            importe: impNum,
-            dias_credito: Number(formFactura.dias_credito),
-            tipo_cambio_emision: formFactura.tipo_cambio_emision ? parseFloat(formFactura.tipo_cambio_emision) : null,
-            ...(partidas.length > 0 ? { partidas } : {}),
-            confirmo_duplicado: true,
-          },
+          payload: construirPayloadConfirmarDuplicado(payloadEnvio),
           mensaje: err.message,
           coincidencias: err.coincidencias,
         });

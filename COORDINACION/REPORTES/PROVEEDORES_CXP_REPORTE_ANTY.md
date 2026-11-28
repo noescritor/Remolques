@@ -81,5 +81,28 @@
 
 ## 3. Acciones manuales pendientes para despliegue
 1. Aprobar merge de `proveedores-cxp-2026-11-27` a `main`.
-2. Ejecutar `COORDINACION/SQL_PARA_LUIS/2026-11-27-PROVEEDORES/2_proveedores_cxp.sql` (idéntico a `supabase/migrations/20261127_03_proveedores_cxp.sql`) en el SQL Editor de Supabase y confirmar con `3_verificar.sql`.
+2. Ejecutar `COORDINACION/SQL_PARA_LUIS/2026-11-27-PROVEEDORES/2_proveedores_cxp.sql` (idéntico a `supabase/migrations/20261127_03_proveedores_cxp.sql`) en el SQL Editor de Supabase y confirmar con `3_verificar.sql` (**antes** del Rebuild).
 3. Hacer **Rebuild** de `remolques-api` y después de `remolques-web` en EasyPanel.
+
+---
+
+## 4. Ronda 2 — Corrección de D1 a D9 (`PROMPT_ANTY_PROVEEDORES_CXP_R2_2026-11-28.md`)
+
+Todas las fallas fueron reproducidas previamente con `COORDINACION/REVISIONES/arnes_revision_proveedores/repro_claude.ts` antes de corregir:
+
+1. **D1 (XML — forma real del motor):** Nuevo helper `interpretarResultadoImportacionCfdi` (`src/app/utils/cxpPantallaHelpers.ts`) conectado a `CxpCfdiModal.tsx`. Lee los campos reales que devuelve `importarCFDIsMotor` (`ok`, `error`, `ya_importado`, `uuid_fiscal`, `folio`, `factura_id`) y mapea el nombre del archivo por posición con `candidatos`. Con 1 importada y 1 fallida ya no muestra éxito ni cierra el modal, y pinta correctamente cada fila (`Importada`, `Repetida` o `Error` con motivo).
+2. **D2 (Confirmar repetida):** `construirPayloadConfirmarDuplicado(payloadEnvio)` reenvía exactamente el mismo `payloadEnvio` completo (`subtotal`, `impuestos_trasladados`, `impuestos_retenidos`, `descuento`, `partidas`) + `confirmo_duplicado: true`.
+3. **D3 (Búsqueda por RFC / razón social):** Eliminado el segundo filtrado local en `CxpFacturasTab.tsx` (`const facturasFiltradas = facturas;`); la tabla muestra exactamente lo filtrado y paginado por el servidor.
+4. **D4 (Aviso de repetida con >20 candidatas):** `verificarPosibleFacturaDuplicada` filtra ahora `importe` (`gte`/`lte` ±0.01) directamente en la consulta SQL antes de `.limit(20)` y propaga cualquier error de consulta en lugar de ignorarlo. Confirmado con `repro_claude.ts` (`con 25 facturas más: avisó (posible_factura_duplicada)`) y prueba de ruta + mutación `C6`.
+5. **D5 (Factura nueva siempre visible + selección desde Resumen):** `calcularFiltrosTrasCrearFactura` en `CuentasPorPagarMain.tsx` limpia los filtros activos que ocultarían la factura recién creada (y elimina `?proveedor=` del URL si se limpió), forzando `orden='recientes'` y `page=1`. `handleSeleccionarProveedorParaFacturas` ahora actualiza `?proveedor=` en `searchParams` y reinicia `page=1` para no regresar al proveedor previo del URL.
+6. **D6 (Debounce + descarte de respuestas viejas):** Agregado debounce de 300 ms + `AbortController` y contador de secuencia (`reqIdRef`) en `CuentasPorPagarMain.tsx` (Facturas), `CxpPagosTab.tsx` (Abonos) y `CxpReporteFacturacionTab.tsx` (Reporte).
+7. **D7 (Inactivos fuera de selectores):** Filtrados proveedores inactivos (`p.activo !== false`) en `GenerarRequisicionModal.tsx` y `CxpConciliacionTab.tsx`.
+8. **D8 (`3_verificar.sql` en una sola tabla):** Reescrito como una sola consulta `SELECT ... UNION ALL ...` con columna `ok` (5 filas, todas `ok = t` verificadas en PG 17 real).
+9. **D9 (Búsqueda de Abonos >200 facturas y errores no ignorados):** `listarPagos` ahora recolecta todas las facturas coincidentes en lotes de 1000 y consulta abonos en bloques de 200 sin truncar en 200 facturas; `listarFacturas` y `listarPagos` propagan errores de `provsMatch`, `facturas_proveedor` y `pagosData`.
+
+### Pruebas Ronda 2
+- `src/app/utils/cxpPantallaHelpers.test.ts` (**4/4 pasan**): D1 (invocando `importarCFDIsMotor` real), D2, D3 y D5.
+- `supabase/functions/make-server-feea4382/proveedores_cxp_rutas.test.ts` (**7/7 pasan**): incluye D4 con 25 otras facturas en ±7 días, D3 búsqueda por RFC y D9 búsqueda de Abonos con 220 facturas coincidentes.
+- `scripts/dev/test_proveedores_cxp_mutaciones.cjs`: **12/12 mutaciones muertas, 0 vivas**.
+- `3_verificar.sql` en PG 17 real: 1 tabla, 5 filas, `ok = t` en todas.
+- `node scripts/verificar.mjs --limpio`: **TODO OK (11/11 comprobaciones)**.

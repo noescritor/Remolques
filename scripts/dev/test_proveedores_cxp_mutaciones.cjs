@@ -44,6 +44,12 @@ const MUTACIONES_CXP = [
     buscar: 'const itemsPagina = exportarTodo\n    ? itemsTodos\n    : itemsTodos.slice((page - 1) * pageSize, page * pageSize);',
     reemplazar: 'const itemsPagina = itemsTodos.slice((page - 1) * pageSize, page * pageSize);',
   },
+  {
+    id: 'C6_duplicado_sin_filtrar_importe_sql',
+    desc: 'Quitar filtro gte/lte de importe en consulta SQL de verificarPosibleFacturaDuplicada (falla con >20 facturas)',
+    buscar: '  if (typeof q.gte === "function") {\n    q = q.gte("fecha_emision", desde);\n    q = q.gte("importe", impMin);\n  }',
+    reemplazar: '  if (typeof q.gte === "function") {\n    q = q.gte("fecha_emision", desde);\n  }',
+  },
 ];
 
 const MUTACIONES_PROV = [

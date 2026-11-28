@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo } from 'react';
+import React, { useState, useEffect, useMemo, useRef } from 'react';
 import { Card, CardContent, CardHeader, CardTitle } from '../ui/card';
 import { Button } from '../ui/button';
 import { Input } from '../ui/input';
@@ -36,6 +36,7 @@ export function CxpReporteFacturacionTab({
   const [moneda, setMoneda] = useState('todas');
   const [estado, setEstado] = useState('todas');
   const [busqueda, setBusqueda] = useState('');
+  const [busquedaDebounced, setBusquedaDebounced] = useState('');
 
   // Datos del reporte y paginación
   const [cargando, setCargando] = useState(false);
@@ -43,6 +44,15 @@ export function CxpReporteFacturacionTab({
   const [page, setPage] = useState(1);
   const pageSize = 50;
   const [reporteData, setReporteData] = useState<any>(null);
+  const abortRef = useRef<AbortController | null>(null);
+  const reqIdRef = useRef<number>(0);
+
+  useEffect(() => {
+    const timer = setTimeout(() => {
+      setBusquedaDebounced(busqueda);
+    }, 300);
+    return () => clearTimeout(timer);
+  }, [busqueda]);
 
   const buildQueryParams = (opts?: { exportar?: boolean; pagina?: number }) => {
     const params = new URLSearchParams();
@@ -52,7 +62,8 @@ export function CxpReporteFacturacionTab({
     if (proveedorId && proveedorId !== 'todos') params.append('proveedor_id', proveedorId);
     if (moneda && moneda !== 'todas') params.append('moneda', moneda);
     if (estado && estado !== 'todas') params.append('estado', estado);
-    if (busqueda.trim()) params.append('busqueda', busqueda.trim());
+    const term = opts?.exportar ? busqueda.trim() : busquedaDebounced.trim();
+    if (term) params.append('busqueda', term);
     if (opts?.exportar) {
       params.append('exportar', '1');
     } else {
@@ -63,6 +74,11 @@ export function CxpReporteFacturacionTab({
   };
 
   const cargarReporte = async () => {
+    if (abortRef.current) abortRef.current.abort();
+    const controller = new AbortController();
+    abortRef.current = controller;
+    const reqId = ++reqIdRef.current;
+
     setCargando(true);
     try {
       const token = await getAuthToken();
@@ -70,7 +86,10 @@ export function CxpReporteFacturacionTab({
 
       const res = await fetch(`${BASE_URL}/cxp/reportes/facturacion?${params.toString()}`, {
         headers: { Authorization: `Bearer ${token}` },
+        signal: controller.signal,
       });
+
+      if (reqId !== reqIdRef.current) return;
 
       if (!res.ok) {
         const errData = await res.json().catch(() => ({}));
@@ -78,22 +97,27 @@ export function CxpReporteFacturacionTab({
       }
 
       const data = await res.json();
+      if (reqId !== reqIdRef.current) return;
+
       setReporteData(data);
     } catch (err: any) {
+      if (err?.name === 'AbortError' || reqId !== reqIdRef.current) return;
       console.error('Error cargando reporte de facturación:', err);
       toast.error('Error al cargar reporte de facturación', { description: err.message });
     } finally {
-      setCargando(false);
+      if (reqId === reqIdRef.current) {
+        setCargando(false);
+      }
     }
   };
 
   useEffect(() => {
     setPage(1);
-  }, [desde, hasta, filtroFechaTipo, proveedorId, moneda, estado, busqueda]);
+  }, [desde, hasta, filtroFechaTipo, proveedorId, moneda, estado, busquedaDebounced]);
 
   useEffect(() => {
     cargarReporte();
-  }, [desde, hasta, filtroFechaTipo, proveedorId, moneda, estado, busqueda, page]);
+  }, [desde, hasta, filtroFechaTipo, proveedorId, moneda, estado, busquedaDebounced, page]);
 
   const itemsFiltrados = useMemo(() => reporteData?.items || [], [reporteData]);
   const totalReporte = typeof reporteData?.total === 'number' ? reporteData.total : itemsFiltrados.length;

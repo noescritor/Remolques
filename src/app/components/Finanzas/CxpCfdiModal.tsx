@@ -21,6 +21,10 @@ import {
 } from 'lucide-react';
 import { BASE_URL } from '../../utils/api';
 import { formatearMonedaDe } from '../../utils/cuentasPorPagar';
+import {
+  interpretarResultadoImportacionCfdi,
+  ResumenResultadoCfdi,
+} from '../../utils/cxpPantallaHelpers';
 import { toast } from 'sonner';
 
 interface CxpCfdiModalProps {
@@ -39,11 +43,7 @@ export function CxpCfdiModal({
   const fileInputRef = useRef<HTMLInputElement>(null);
   const [archivosLeidos, setArchivosLeidos] = useState<Array<{ nombre: string; contenido: string }>>([]);
   const [previsualizacion, setPrevisualizacion] = useState<any | null>(null);
-  const [resultadoImportacion, setResultadoImportacion] = useState<{
-    importadas: number;
-    proveedores_creados: number;
-    detalles: Array<{ folio?: string; uuid?: string; nombre_archivo?: string; estado: string; motivo?: string; error?: string }>;
-  } | null>(null);
+  const [resultadoImportacion, setResultadoImportacion] = useState<ResumenResultadoCfdi | null>(null);
   const [cargando, setCargando] = useState(false);
   const [importando, setImportando] = useState(false);
   const [crearProveedoresNuevos, setCrearProveedoresNuevos] = useState(true);
@@ -166,36 +166,32 @@ export function CxpCfdiModal({
       }
 
       const data = await res.json();
-      const importadas = Number(data.importadas || 0);
-      const proveedoresCreados = Number(data.proveedores_creados || 0);
-      const detalles = Array.isArray(data.detalles) ? data.detalles : [];
-      const conError = detalles.filter((d: any) => d.estado === 'error').length;
-      const repetidas = detalles.filter((d: any) => d.estado === 'duplicado' || d.estado === 'repetida').length;
+      const resumen = interpretarResultadoImportacionCfdi(data, candidatos);
 
-      if (importadas > 0) {
+      if (resumen.importadas > 0) {
         onImportExitoso();
       }
 
-      if (importadas > 0 && conError === 0 && repetidas === 0) {
-        toast.success(`Se importaron ${importadas} facturas con éxito`, {
-          description: proveedoresCreados > 0 ? `Se crearon ${proveedoresCreados} nuevos proveedores` : undefined,
+      if (resumen.debeCerrarModal) {
+        toast.success(`Se importaron ${resumen.importadas} facturas con éxito`, {
+          description: resumen.proveedores_creados > 0
+            ? `Se crearon ${resumen.proveedores_creados} nuevos proveedores`
+            : undefined,
         });
         onOpenChange(false);
         resetModal();
       } else {
-        setResultadoImportacion({
-          importadas,
-          proveedores_creados: proveedoresCreados,
-          detalles,
-        });
-        if (importadas === 0) {
+        setResultadoImportacion(resumen);
+        if (resumen.importadas === 0) {
           toast.error('No se importó ninguna factura', {
-            description: conError > 0
-              ? `${conError} archivo(s) con error. Revisa el detalle abajo.`
+            description: resumen.errores > 0
+              ? `${resumen.errores} archivo(s) con error. Revisa el detalle abajo.`
               : 'Revisa el resultado por archivo en el modal.',
           });
         } else {
-          toast.warning(`Importación parcial: ${importadas} importadas, ${conError} con error, ${repetidas} repetidas`);
+          toast.warning(
+            `Importación parcial: ${resumen.importadas} importadas, ${resumen.errores} con error, ${resumen.repetidas} repetidas`
+          );
         }
       }
     } catch (err: any) {
@@ -332,42 +328,38 @@ export function CxpCfdiModal({
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-border">
-                      {resultadoImportacion.detalles.length === 0 ? (
+                      {resultadoImportacion.filas.length === 0 ? (
                         <tr>
                           <td colSpan={3} className="p-2.5 text-muted-foreground">
                             El servidor no devolvió detalles por archivo.
                           </td>
                         </tr>
                       ) : (
-                        resultadoImportacion.detalles.map((d: any, i: number) => {
-                          const ok = d.estado === 'importada' || d.estado === 'ok';
-                          const rep = d.estado === 'duplicado' || d.estado === 'repetida';
-                          return (
-                            <tr key={i}>
-                              <td className="p-2 font-mono text-foreground">
-                                {d.nombre_archivo || d.folio || d.uuid || `Archivo #${i + 1}`}
-                              </td>
-                              <td className="p-2">
-                                {ok ? (
-                                  <span className="inline-flex items-center gap-1 text-emerald-600 font-medium">
-                                    <CheckCircle2 className="h-3.5 w-3.5" /> Importada
-                                  </span>
-                                ) : rep ? (
-                                  <span className="inline-flex items-center gap-1 text-amber-600 font-medium">
-                                    <AlertTriangle className="h-3.5 w-3.5" /> Repetida
-                                  </span>
-                                ) : (
-                                  <span className="inline-flex items-center gap-1 text-destructive font-medium">
-                                    <XCircle className="h-3.5 w-3.5" /> Error
-                                  </span>
-                                )}
-                              </td>
-                              <td className="p-2 text-muted-foreground">
-                                {d.motivo || d.error || (ok ? 'Registrada correctamente' : 'Sin detalle')}
-                              </td>
-                            </tr>
-                          );
-                        })
+                        resultadoImportacion.filas.map((fila, i) => (
+                          <tr key={i}>
+                            <td className="p-2 font-mono text-foreground">
+                              {fila.archivo}
+                            </td>
+                            <td className="p-2">
+                              {fila.tipo === 'importada' ? (
+                                <span className="inline-flex items-center gap-1 text-emerald-600 font-medium">
+                                  <CheckCircle2 className="h-3.5 w-3.5" /> Importada
+                                </span>
+                              ) : fila.tipo === 'repetida' ? (
+                                <span className="inline-flex items-center gap-1 text-amber-600 font-medium">
+                                  <AlertTriangle className="h-3.5 w-3.5" /> Repetida
+                                </span>
+                              ) : (
+                                <span className="inline-flex items-center gap-1 text-destructive font-medium">
+                                  <XCircle className="h-3.5 w-3.5" /> Error
+                                </span>
+                              )}
+                            </td>
+                            <td className="p-2 text-muted-foreground">
+                              {fila.motivo}
+                            </td>
+                          </tr>
+                        ))
                       )}
                     </tbody>
                   </table>

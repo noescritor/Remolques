@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect, useCallback, useRef } from 'react';
 import { Card, CardContent, CardHeader, CardTitle } from '../ui/card';
 import { Button } from '../ui/button';
 import { Input } from '../ui/input';
@@ -19,7 +19,17 @@ export function CxpPagosTab() {
   const [totalPages, setTotalPages] = useState(1);
   const pageSize = 50;
   const [busqueda, setBusqueda] = useState('');
+  const [busquedaDebounced, setBusquedaDebounced] = useState('');
   const [filtroSoloValidos, setFiltroSoloValidos] = useState(false);
+  const abortRef = useRef<AbortController | null>(null);
+  const reqIdRef = useRef<number>(0);
+
+  useEffect(() => {
+    const timer = setTimeout(() => {
+      setBusquedaDebounced(busqueda);
+    }, 300);
+    return () => clearTimeout(timer);
+  }, [busqueda]);
 
   // Modal Anular
   const [modalAnular, setModalAnular] = useState(false);
@@ -28,6 +38,11 @@ export function CxpPagosTab() {
   const [guardandoAnulacion, setGuardandoAnulacion] = useState(false);
 
   const fetchPagos = useCallback(async () => {
+    if (abortRef.current) abortRef.current.abort();
+    const controller = new AbortController();
+    abortRef.current = controller;
+    const reqId = ++reqIdRef.current;
+
     setCargando(true);
     try {
       const { data: { session } } = await supabase.auth.getSession();
@@ -37,13 +52,16 @@ export function CxpPagosTab() {
       params.set('page', String(page));
       params.set('page_size', String(pageSize));
       if (filtroSoloValidos) params.set('solo_validos', '1');
-      if (busqueda.trim()) params.set('busqueda', busqueda.trim());
+      if (busquedaDebounced.trim()) params.set('busqueda', busquedaDebounced.trim());
 
       const res = await fetch(`${BASE_URL}/cxp/pagos?${params.toString()}`, {
         headers: {
           Authorization: `Bearer ${token}`,
         },
+        signal: controller.signal,
       });
+
+      if (reqId !== reqIdRef.current) return;
 
       if (!res.ok) {
         const errData = await res.json().catch(() => ({}));
@@ -51,16 +69,21 @@ export function CxpPagosTab() {
       }
 
       const data = await res.json();
+      if (reqId !== reqIdRef.current) return;
+
       setPagos(data.pagos || []);
       setTotalPagos(typeof data.total === 'number' ? data.total : (data.pagos || []).length);
       setTotalPages(typeof data.total_pages === 'number' ? data.total_pages : 1);
     } catch (err: any) {
+      if (err?.name === 'AbortError' || reqId !== reqIdRef.current) return;
       console.error('Error al cargar pagos:', err);
       toast.error(`Error al cargar pagos: ${err.message}`);
     } finally {
-      setCargando(false);
+      if (reqId === reqIdRef.current) {
+        setCargando(false);
+      }
     }
-  }, [page, pageSize, filtroSoloValidos, busqueda]);
+  }, [page, pageSize, filtroSoloValidos, busquedaDebounced]);
 
   useEffect(() => {
     fetchPagos();

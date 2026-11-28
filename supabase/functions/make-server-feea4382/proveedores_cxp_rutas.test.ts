@@ -122,10 +122,13 @@ function iniciarMockPostgREST(estado: {
           out = out.filter((r) => (isNaN(Number(val)) ? String(r[k]) <= val : Number(r[k]) <= Number(val)));
         } else if (v.startsWith("gte.")) {
           const val = v.slice(4);
-          out = out.filter((r) => String(r[k]) >= val);
+          out = out.filter((r) => (isNaN(Number(val)) ? String(r[k]) >= val : Number(r[k]) >= Number(val)));
         } else if (v.startsWith("lt.")) {
           const val = v.slice(3);
           out = out.filter((r) => String(r[k]) < val);
+        } else if (v.startsWith("in.(") && v.endsWith(")")) {
+          const vals = v.slice(4, -1).split(",");
+          out = out.filter((r) => vals.includes(String(r[k])));
         } else if (v === "is.null") {
           out = out.filter((r) => r[k] === null || r[k] === undefined);
         }
@@ -492,6 +495,119 @@ Deno.test("Rutas /pagos-proveedor: GET filtra en BD por org y POST inyecta organ
         body: JSON.stringify({ compra_id: "comp-b", monto: 100, metodo_pago: "Transferencia" }),
       });
       assertEquals(resOtraOrg.status, 404);
+    }
+  );
+});
+
+Deno.test("R2 D4: POST /cxp/facturas detecta repetida incluso con >20 facturas del mismo proveedor en ±7 días", async () => {
+  const otras25 = Array.from({ length: 25 }, (_, i) => ({
+    id: `f-otra-${i + 1}`,
+    organizacion_id: ORG_A,
+    proveedor_id: "prov-vol",
+    folio: `V-${i + 1}`,
+    fecha_emision: "2026-11-20",
+    fecha_vencimiento: "2026-12-20",
+    moneda: "MXN",
+    importe: 100 + i,
+    estado: "abierta",
+  }));
+  const repetida = {
+    id: "f-rep-26",
+    organizacion_id: ORG_A,
+    proveedor_id: "prov-vol",
+    folio: "170926",
+    fecha_emision: "2026-11-20",
+    fecha_vencimiento: "2026-12-20",
+    moneda: "MXN",
+    importe: 74914.2,
+    estado: "abierta",
+  };
+
+  await conMock(
+    {
+      proveedores: [{ id: "prov-vol", organizacion_id: ORG_A, nombre: "Proveedor Volumen", activo: true }],
+      facturas: [...otras25, repetida],
+    },
+    async () => {
+      const res409 = await app.request("/cxp/facturas", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Authorization: "Bearer tok-org-a" },
+        body: JSON.stringify({
+          proveedor_id: "prov-vol",
+          folio: "170927",
+          fecha_emision: "2026-11-21",
+          moneda: "MXN",
+          importe: 74914.2,
+        }),
+      });
+      assertEquals(res409.status, 409);
+      const body = await res409.json();
+      assertEquals(body.codigo, "posible_factura_duplicada");
+      assertEquals(body.coincidencias[0].folio, "170926");
+    }
+  );
+});
+
+Deno.test("R2 D3 y D9: búsqueda por RFC/razón social en facturas y >200 facturas coincidentes en Abonos", async () => {
+  const facturas220 = Array.from({ length: 220 }, (_, i) => ({
+    id: `fac-ab-${i + 1}`,
+    organizacion_id: ORG_A,
+    proveedor_id: "prov-rfc",
+    folio: `LOTE-${i + 1}`,
+    fecha_emision: "2026-11-01",
+    fecha_vencimiento: "2026-12-01",
+    moneda: "MXN",
+    importe: 500,
+    pagado: 0,
+    saldo: 500,
+    estado: "abierta",
+    created_at: "2026-11-27T10:00:00Z",
+    proveedor: { id: "prov-rfc", nombre: "Aceros Corto", razon_social: "ACERO INDUSTRIAL DEL NORTE SA DE CV", rfc: "AIN990101XX1" },
+  }));
+
+  await conMock(
+    {
+      proveedores: [
+        {
+          id: "prov-rfc",
+          organizacion_id: ORG_A,
+          nombre: "Aceros Corto",
+          razon_social: "ACERO INDUSTRIAL DEL NORTE SA DE CV",
+          rfc: "AIN990101XX1",
+          activo: true,
+        },
+      ],
+      facturas: facturas220,
+      pagosFactura: [
+        {
+          id: "pago-220",
+          organizacion_id: ORG_A,
+          factura_id: "fac-ab-220",
+          fecha_pago: "2026-11-25",
+          monto: 500,
+          anulado: false,
+          referencia: "REF-ULTIMA",
+          factura: { id: "fac-ab-220", folio: "LOTE-220", moneda: "MXN", proveedor: { id: "prov-rfc", nombre: "Aceros Corto" } },
+        },
+      ],
+    },
+    async () => {
+      // D3: búsqueda por RFC
+      const resRfc = await app.request("/cxp/facturas?busqueda=AIN990101XX1", {
+        headers: { Authorization: "Bearer tok-org-a" },
+      });
+      assertEquals(resRfc.status, 200);
+      const bRfc = await resRfc.json();
+      assertEquals(bRfc.total, 220);
+
+      // D9: búsqueda de Abonos cuando coinciden >200 facturas (220) encuentra el pago en la #220
+      const resAb = await app.request("/cxp/pagos?busqueda=INDUSTRIAL%20DEL%20NORTE", {
+        headers: { Authorization: "Bearer tok-org-a" },
+      });
+      assertEquals(resAb.status, 200);
+      const bAb = await resAb.json();
+      assertEquals(bAb.total, 1);
+      assertEquals(bAb.pagos[0].id, "pago-220");
     }
   );
 });
