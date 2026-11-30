@@ -13,7 +13,7 @@ import { costear, validarAjustes } from "./motor/costeo.ts";
 import { generarPresupuestoDesdeCosteo } from "./motor/presupuesto_desde_costeo.ts";
 import { generarPresupuestoDeCotizacion, ejecutarAprobacionCotizacion, generarPresupuestoAlAprobar } from "./motor/generar_presupuesto_cotizacion.ts";
 import { aprobarPorPortal, rechazarPorPortal, solicitarCambiosPorPortal } from "./motor/portal_aprobacion.ts";
-import { construirRespuestaPortalPublico } from "./motor/portal_publico.ts";
+import { construirRespuestaPortalPublico, esRutaPublicaPortalOHealth } from "./motor/portal_publico.ts";
 import {
   generarOrdenesDeCotizacion,
   actualizarOrdenTrabajoSegura,
@@ -525,7 +525,7 @@ app.post("/cotizaciones/:id/generar-token-portal", async (c) => {
 });
 
 const authMiddleware = async (c: any, next: any) => {
-  if (c.req.path.endsWith("/health") || c.req.path.includes("/portal/")) {
+  if (esRutaPublicaPortalOHealth(c.req.method, c.req.path)) {
     return next();
   }
 

@@ -296,3 +296,27 @@ export function mensajeCosteoIncompleto(
   return 'Sin precio sugerido: faltan acero, kits y mano de obra de este modelo';
 }
 
+/**
+ * Formatea `margen_sobre_precio` (fracción 0..1 proveniente del motor de costeo)
+ * como porcentaje legible con 1 decimal (ej. 0.25 -> "25.0%").
+ */
+export function formatearMargenPorcentaje(
+  margenSobrePrecio: number | null | undefined,
+  ganancia?: number | null,
+  precioSugerido?: number | null
+): string {
+  if (typeof margenSobrePrecio === 'number' && Number.isFinite(margenSobrePrecio)) {
+    return `${(margenSobrePrecio * 100).toFixed(1)}%`;
+  }
+  if (
+    typeof ganancia === 'number' &&
+    Number.isFinite(ganancia) &&
+    typeof precioSugerido === 'number' &&
+    Number.isFinite(precioSugerido) &&
+    precioSugerido > 0
+  ) {
+    return `${((ganancia / precioSugerido) * 100).toFixed(1)}%`;
+  }
+  return '0.0%';
+}
+

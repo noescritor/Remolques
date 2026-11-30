@@ -425,3 +425,90 @@ Deno.test("A. GET /portal/:token no filtra costos, stock, crédito ni productos 
     await mock.cerrar();
   }
 });
+
+Deno.test("B. authMiddleware solo exime health y las 4 rutas exactas del portal; otras rutas con 'portal' dan 401", async () => {
+  const dataset = crearDatasetCotizacionPortal();
+  const mock = iniciarMockSupabasePortal(dataset);
+
+  const prevUrl = Deno.env.get("SUPABASE_URL");
+  const prevAnon = Deno.env.get("SUPABASE_ANON_KEY");
+  const prevService = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY");
+
+  Deno.env.set("SUPABASE_URL", mock.baseUrl);
+  Deno.env.set("SUPABASE_ANON_KEY", "test-anon-key");
+  Deno.env.set("SUPABASE_SERVICE_ROLE_KEY", "test-service-key");
+
+  try {
+    // 1. Health responde sin sesión
+    const resHealth = await app.fetch(new Request("http://localhost/health", { method: "GET" }));
+    assertEquals(resHealth.status, 200);
+
+    // 2. Las 4 rutas públicas del portal responden sin sesión (no 401)
+    const rGet = await app.fetch(new Request(`http://localhost/portal/${TOKEN_VALIDO}`, { method: "GET" }));
+    assertEquals(rGet.status, 200);
+
+    const rAprobar = await app.fetch(
+      new Request(`http://localhost/portal/${TOKEN_VALIDO}/aprobar`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({}),
+      }),
+    );
+    assert(rAprobar.status !== 401, `POST /portal/:token/aprobar no debe exigir sesión (dio ${rAprobar.status})`);
+
+    const rRechazar = await app.fetch(
+      new Request(`http://localhost/portal/${TOKEN_VALIDO}/rechazar`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ comentario: "" }),
+      }),
+    );
+    assert(rRechazar.status !== 401, `POST /portal/:token/rechazar no debe exigir sesión (dio ${rRechazar.status})`);
+
+    const rCambios = await app.fetch(
+      new Request(`http://localhost/portal/${TOKEN_VALIDO}/solicitar-cambios`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ comentario: "" }),
+      }),
+    );
+    assert(
+      rCambios.status !== 401,
+      `POST /portal/:token/solicitar-cambios no debe exigir sesión (dio ${rCambios.status})`,
+    );
+
+    // 3. Otras rutas con 'portal' como parámetro o segmento DEBEN dar 401 sin sesión
+    const rutasPrivadas = [
+      { method: "GET", path: "/ordenes-trabajo/portal/despiece" },
+      { method: "GET", path: "/ordenes-trabajo/portal/ficha" },
+      { method: "GET", path: "/clientes/portal/info" },
+      { method: "GET", path: "/portal/tok-1/extra" },
+      { method: "DELETE", path: `/portal/${TOKEN_VALIDO}` },
+      { method: "GET", path: "/clientes/health" },
+    ];
+    for (const ruta of rutasPrivadas) {
+      const r = await app.fetch(new Request(`http://localhost${ruta.path}`, { method: ruta.method }));
+      assertEquals(
+        r.status,
+        401,
+        `${ruta.method} ${ruta.path} debe exigir sesión (401), pero respondió ${r.status}`,
+      );
+    }
+
+    // 4. generar-token-portal sigue exigiendo sesión (401)
+    const rGen = await app.fetch(
+      new Request("http://localhost/cotizaciones/cot-123/generar-token-portal", {
+        method: "POST",
+      }),
+    );
+    assertEquals(rGen.status, 401);
+  } finally {
+    if (prevUrl === undefined) Deno.env.delete("SUPABASE_URL");
+    else Deno.env.set("SUPABASE_URL", prevUrl);
+    if (prevAnon === undefined) Deno.env.delete("SUPABASE_ANON_KEY");
+    else Deno.env.set("SUPABASE_ANON_KEY", prevAnon);
+    if (prevService === undefined) Deno.env.delete("SUPABASE_SERVICE_ROLE_KEY");
+    else Deno.env.set("SUPABASE_SERVICE_ROLE_KEY", prevService);
+    await mock.cerrar();
+  }
+});

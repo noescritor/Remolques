@@ -88,6 +88,8 @@ export function CalidadInspeccionModal({
   const [cursorNoConforme, setCursorNoConforme] = useState<{ item_id: string; unidad: number } | null>(null);
   const [avisoCierreSinGuardar, setAvisoCierreSinGuardar] = useState(false);
   const [encabezadoMovilAbierto, setEncabezadoMovilAbierto] = useState(false);
+  const [errorOperarios, setErrorOperarios] = useState<string | null>(null);
+  const [reintentandoOperarios, setReintentandoOperarios] = useState(false);
 
   const timerRef = useRef<number | null>(null);
   const guardandoEnVueloRef = useRef<boolean>(false);
@@ -96,16 +98,44 @@ export function CalidadInspeccionModal({
 
   const hoyIso = new Date().toISOString().split('T')[0];
 
+  const reintentarOperarios = async () => {
+    if (reintentandoOperarios) return;
+    setReintentandoOperarios(true);
+    try {
+      const ops = await calidadApi.listarOperarios();
+      setOperarios(Array.isArray(ops) ? ops : []);
+      setErrorOperarios(null);
+    } catch (e: any) {
+      setErrorOperarios(e?.message || 'No se pudo cargar la lista de operarios');
+    } finally {
+      setReintentandoOperarios(false);
+    }
+  };
+
   const cargar = async () => {
     if (!inspeccionId) return;
     setLoading(true);
     try {
-      const [det, ops] = await Promise.all([
+      const [detRes, opsRes] = await Promise.allSettled([
         calidadApi.obtenerInspeccion(inspeccionId),
-        calidadApi.listarOperarios().catch(() => []),
+        calidadApi.listarOperarios(),
       ]);
+
+      if (detRes.status === 'rejected') {
+        throw detRes.reason;
+      }
+      const det = detRes.value;
       setDetalle(det);
-      setOperarios(Array.isArray(ops) ? ops : []);
+
+      if (opsRes.status === 'fulfilled') {
+        setOperarios(Array.isArray(opsRes.value) ? opsRes.value : []);
+        setErrorOperarios(null);
+      } else {
+        const msg = opsRes.reason instanceof Error
+          ? opsRes.reason.message
+          : 'No se pudo cargar la lista de operarios';
+        setErrorOperarios(msg);
+      }
       const mapa = agruparResultadosPorClave(det.resultados || []);
       setMapaResultados(mapa);
       setPendientesMap(new Map());
@@ -424,6 +454,28 @@ export function CalidadInspeccionModal({
                     {esCerrada ? 'Cerrada' : 'En proceso'}
                   </Badge>
                 </DialogTitle>
+                {errorOperarios && (
+                  <div
+                    role="alert"
+                    className="mt-2 rounded-md border border-destructive/30 bg-destructive/10 px-3 py-2 text-xs text-destructive flex flex-wrap items-center justify-between gap-2"
+                  >
+                    <span className="flex items-center gap-1.5">
+                      <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
+                      No se pudieron cargar los operarios: {errorOperarios}
+                    </span>
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="outline"
+                      onClick={reintentarOperarios}
+                      disabled={reintentandoOperarios}
+                      className="h-7 px-2 text-xs border-destructive/40 text-destructive hover:bg-destructive/15"
+                    >
+                      <RefreshCw className={`h-3 w-3 mr-1 ${reintentandoOperarios ? 'animate-spin' : ''}`} />
+                      {reintentandoOperarios ? 'Reintentando…' : 'Reintentar'}
+                    </Button>
+                  </div>
+                )}
                 <DialogDescription className="text-xs sm:text-sm text-muted-foreground mt-1">
                   {orden?.modelo || orden?.etiqueta || 'Equipo'} · Cliente: {orden?.cliente_nombre || orden?.etiqueta || 'N/D'}
                   {orden?.niv ? ` · NIV: ${orden.niv}` : ''}

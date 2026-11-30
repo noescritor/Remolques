@@ -40,7 +40,7 @@ export function interpretarResultadoImportacionCfdi(
     proveedores_creados?: number;
     detalles?: DetalleCfdiServidor[];
   },
-  candidatos: Array<{ nombre_archivo?: string; cfdi?: { folio?: string; uuid?: string } }> = []
+  candidatos: Array<{ nombre?: string; nombre_archivo?: string; cfdi?: { folio?: string; uuid?: string } }> = []
 ): ResumenResultadoCfdi {
   const importadas = Number(data?.importadas || 0);
   const proveedores_creados = Number(data?.proveedores_creados || 0);
@@ -49,6 +49,7 @@ export function interpretarResultadoImportacionCfdi(
   const filas: FilaResultadoCfdi[] = detalles.map((d, idx) => {
     const cand = candidatos[idx];
     const archivo =
+      cand?.nombre ||
       cand?.nombre_archivo ||
       d.folio ||
       cand?.cfdi?.folio ||

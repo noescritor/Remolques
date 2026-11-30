@@ -126,3 +126,58 @@ Deno.test("D3 Búsqueda: CxpFacturasTab no vuelve a filtrar localmente las factu
   const src = Deno.readTextFileSync("src/app/components/Finanzas/CxpFacturasTab.tsx");
   assertEquals(src.includes("const facturasFiltradas = facturas;"), true);
 });
+
+Deno.test("E. XML: interpretarResultadoImportacionCfdi lee 'nombre' de la salida REAL de previsualizarCFDIsMotor", async () => {
+  const motor = await import("../../../supabase/functions/make-server-feea4382/motor/cuentas_por_pagar.ts");
+
+  const fakeClient = {
+    from: () => ({
+      select: () => ({
+        eq: () => ({
+          in: async () => ({ data: [], error: null }),
+        }),
+      }),
+    }),
+  };
+
+  const xmlReal = `<?xml version="1.0" encoding="utf-8"?>
+<cfdi:Comprobante xmlns:cfdi="http://www.sat.gob.mx/cfd/4" xmlns:tfd="http://www.sat.gob.mx/TimbreFiscalDigital" Version="4.0" Serie="F" Folio="901" Fecha="2026-11-28T10:00:00" SubTotal="1000.00" Total="1160.00" Moneda="MXN" TipoDeComprobante="I">
+  <cfdi:Emisor Rfc="ACE010203XYZ" Nombre="ACEROS PUEBLA SA" RegimenFiscal="601" />
+  <cfdi:Receptor Rfc="IDE010101AAA" Nombre="IDEALLY" UsoCFDI="G01" />
+  <cfdi:Conceptos>
+    <cfdi:Concepto ClaveProdServ="30101500" Cantidad="1" ClaveUnidad="H87" Descripcion="Placa acero" ValorUnitario="1000.00" Importe="1000.00" ObjetoImp="02" />
+  </cfdi:Conceptos>
+  <cfdi:Impuestos TotalImpuestosTrasladados="160.00" />
+  <cfdi:Complemento>
+    <tfd:TimbreFiscalDigital Version="1.1" UUID="11111111-2222-3333-4444-555555555555" FechaTimbrado="2026-11-28T10:05:00" />
+  </cfdi:Complemento>
+</cfdi:Comprobante>`;
+
+  const preview = await motor.previsualizarCFDIsMotor(fakeClient, "org-1", [
+    { nombre: "acero_puebla_noviembre.xml", contenido: xmlReal },
+  ]);
+
+  // Verificar que previsualizarCFDIsMotor devuelve `nombre` (no `nombre_archivo`)
+  assertEquals(preview.resultados.length, 1);
+  assertEquals(preview.resultados[0].nombre, "acero_puebla_noviembre.xml");
+
+  const resumen = interpretarResultadoImportacionCfdi(
+    {
+      importadas: 1,
+      proveedores_creados: 1,
+      detalles: [
+        {
+          ok: true,
+          folio: "F-901",
+          uuid_fiscal: "11111111-2222-3333-4444-555555555555",
+          factura_id: "fac-901",
+        },
+      ],
+    },
+    preview.resultados,
+  );
+
+  assertEquals(resumen.filas.length, 1);
+  assertEquals(resumen.filas[0].archivo, "acero_puebla_noviembre.xml");
+  assertEquals(resumen.filas[0].tipo, "importada");
+});

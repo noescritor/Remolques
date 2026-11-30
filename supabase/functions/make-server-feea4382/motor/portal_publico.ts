@@ -191,3 +191,23 @@ export function construirRespuestaPortalPublico(
     productos,
   };
 }
+
+const PREFIJO_FUNCION = "/make-server-feea4382";
+const REGEX_PORTAL_GET = /^\/portal\/[^/]+$/;
+const REGEX_PORTAL_ACCION_POST = /^\/portal\/[^/]+\/(aprobar|rechazar|solicitar-cambios)$/;
+
+/**
+ * Exime únicamente `/health` y las 4 rutas públicas exactas del portal
+ * (con o sin prefijo `/make-server-feea4382`), comparando ruta completa y método HTTP.
+ */
+export function esRutaPublicaPortalOHealth(method: string, pathname: string): boolean {
+  const m = (method || "").toUpperCase();
+  const ruta = pathname.startsWith(`${PREFIJO_FUNCION}/`)
+    ? pathname.slice(PREFIJO_FUNCION.length)
+    : pathname;
+
+  if (m === "GET" && ruta === "/health") return true;
+  if (m === "GET" && REGEX_PORTAL_GET.test(ruta)) return true;
+  if (m === "POST" && REGEX_PORTAL_ACCION_POST.test(ruta)) return true;
+  return false;
+}
