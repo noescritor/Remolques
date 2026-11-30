@@ -3,6 +3,18 @@
 Bitácora obligatoria para cualquier cambio hecho con Antigravity o Claude Code.
 Formato: entradas nuevas **arriba**.
 
+## 2026-11-30 - Portal y errores (Ronda 2: D1 volumen real de góndola en grupos y D2 columnas de items_cotizacion)
+**Herramienta:** Antigravity  
+**Tipo:** fix (D1: `sanitizarGruposConfiguracion` en `motor/portal_publico.ts` conserva solo `volumen` y `tina_material` con sus formas reales —escalar, objeto o arreglo— y lista blanca estricta de subcampos `opcion, clave, m3, raw, valor, texto, cantidad, marca, medida`, sin perder `{opcion:"personalizado", m3, raw}` ni `{opcion:"m3_30"}` y bloqueando centinelas de costo dentro de esos objetos; D2: agregadas `numero_proyecto, incluir_setup, meses_cobrados, asientos_extra` al `select` de `items_cotizacion` en `GET /portal/:token`; pruebas `R2-D1` y `R2-D2` en `portal_publico_rutas.test.ts` usando `valorDesdeTextoVolumen` y mock que respeta `select`)  
+**Rama:** `portal-y-errores-2026-11-30`  
+**Referencia auditoría:** `COORDINACION/REVISIONES/PORTAL_Y_ERRORES_REVISION_CLAUDE.md`, `COORDINACION/REPORTES/PORTAL_Y_ERRORES_REPORTE_ANTY.md`  
+**Archivos tocados:**  
+- `supabase/functions/make-server-feea4382/motor/portal_publico.ts`, `supabase/functions/make-server-feea4382/index.ts`, `supabase/functions/make-server-feea4382/portal_publico_rutas.test.ts`
+- `COORDINACION/REPORTES/PORTAL_Y_ERRORES_REPORTE_ANTY.md`, `CHANGELOG_ANTIGRAVITY.md`
+**Acciones manuales pendientes:**  
+- No requiere migración SQL; confirmar en producción las columnas con `SQL_PARA_LUIS/2026-11-30-PORTAL/verificar_columnas.sql` antes de desplegar.
+- Hacer **Rebuild** de `remolques-api` y `remolques-web` en EasyPanel tras aprobar el merge.
+
 ## 2026-11-30 - Portal del cliente sin fuga de costos, authMiddleware exacto y errores visibles (A–E)
 **Herramienta:** Antigravity  
 **Tipo:** security / fix (A — commit propio `e1f8c6d`: `GET /portal/:token` usa lista blanca estricta `construirRespuestaPortalPublico` en `motor/portal_publico.ts`, desenvuelve `metadata` sin devolverla, filtra `configuracion` a `grupos` sin costos + `resumen_lineas`, devuelve solo productos usados en la cotización sin costos/stock y `servicio` sin `setup_costo`/`recur_costo`, y `ajustes`/`cliente`/`cotizacion` por lista blanca; B: `authMiddleware` usa `esRutaPublicaPortalOHealth` comparando método y ruta completa con prefijo opcional `/make-server-feea4382`, bloqueando con 401 rutas como `/ordenes-trabajo/portal/despiece` y manteniendo `generar-token-portal` autenticado; C: `formatearMargenPorcentaje` multiplica `margen_sobre_precio` por 100 en `ConfiguradorEquipo.tsx`; D: eliminados `.catch(() => [])` en `useSupabaseData.ts` y `CalidadInspeccionModal.tsx` mediante `cargarRecursosIndependientes`, preservando datos ya cargados y mostrando banner/aviso visible con qué falló y botón Reintentar; E: `interpretarResultadoImportacionCfdi` lee `nombre` devuelto por `previsualizarCFDIsMotor` antes de `nombre_archivo`)  

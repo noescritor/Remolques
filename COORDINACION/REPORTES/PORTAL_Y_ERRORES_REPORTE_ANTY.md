@@ -82,3 +82,19 @@ En `portal_publico_rutas.test.ts`, antes del cambio:
 
 ## Lo que no se verificó
 - Render visual en navegador real de `PortalCliente` / `PortalPDF` / banner de `App.tsx` / aviso de `CalidadInspeccionModal` (no se tocaron enlaces de portal reales ni producción; la equivalencia de portal/PDF y el aislamiento de fallas de carga se verificaron mediante pruebas automatizadas sobre las funciones y rutas HTTP reales).
+
+---
+
+## Ronda 2 (cambios requeridos sobre `c0c6bba` — `PORTAL_Y_ERRORES_REVISION_CLAUDE.md`)
+
+### D1. Volumen real de góndola en `configuracion.grupos`
+- **Reproducción antes de corregir:** ejecutando `COORDINACION/REVISIONES/arnes_revision_portal/real.ts` (que usa `valorDesdeTextoVolumen`), `30`, `38` y `50` salían en el portal como `Semirremolque Gondola 45 M3` en lugar de `30 M3`, `38 M3` y `50 M3` porque `sanitizarGruposConfiguracion` descartaba objetos `{ opcion: "personalizado", m3, raw }`.
+- **Corrección:** `sanitizarGruposConfiguracion` en `motor/portal_publico.ts` ahora limita `grupos` exclusivamente a `volumen` y `tina_material`, conservando escalares, objetos y arreglos con la lista blanca estricta de subcampos permitidos (`opcion`, `clave`, `m3`, `raw`, `valor`, `texto`, `cantidad`, `marca`, `medida`) y descartando cualquier clave de costo/margen/otro grupo.
+- **Verificación:**
+  - `arnes_revision_portal/real.ts` devuelve ahora `Semirremolque Gondola 30 M3`, `38 M3` y `50 M3` idénticos al sistema.
+  - Prueba `R2-D1` en `portal_publico_rutas.test.ts`: genera volúmenes con `valorDesdeTextoVolumen` para `30`, `38`, `50`, decimal `37.5`, forma antigua `{ opcion: "m3_30" }` y `tina_material` (objeto y arreglo), probando nombres de producto con y sin acento (`"Góndola Hardox"` y `"Semirremolque Gondola"`) y verificando que ningún centinela de costo dentro de esos objetos/arreglos aparezca en el JSON.
+
+### D2. Columnas faltantes en el `select` de `items_cotizacion`
+- **Corrección:** se agregaron `numero_proyecto, incluir_setup, meses_cobrados, asientos_extra` al `select` de `items:items_cotizacion(...)` en `GET /portal/:token` (`index.ts`).
+- **Verificación:** prueba `R2-D2` en `portal_publico_rutas.test.ts` con mock que respeta exactamente las columnas del `select`, colocando `numero_proyecto: "PRJ-COL-77"`, `incluir_setup: false`, `meses_cobrados: 3`, `asientos_extra: 4` en las columnas y `metadata: {}` vacío.
+

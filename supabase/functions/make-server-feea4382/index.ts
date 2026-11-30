@@ -384,7 +384,7 @@ app.get("/portal/:token", async (c) => {
     const { data, error } = await supabase
       .from("cotizaciones")
       .select(
-        "organizacion_id, folio, fecha, estado, validez_dias, descripcion, nota, con_factura, subtotal, iva, total, token_expira_en, items:items_cotizacion(id, producto_id, posicion, cantidad, unidad, descripcion, precio_unitario, total_item, iva_item, metadata), cliente:clientes(nombre_razon_social, nombre_contacto, correo, telefono, ciudad, estado)"
+        "organizacion_id, folio, fecha, estado, validez_dias, descripcion, nota, con_factura, subtotal, iva, total, token_expira_en, items:items_cotizacion(id, producto_id, posicion, cantidad, unidad, descripcion, precio_unitario, total_item, iva_item, numero_proyecto, incluir_setup, meses_cobrados, asientos_extra, metadata), cliente:clientes(nombre_razon_social, nombre_contacto, correo, telefono, ciudad, estado)"
       )
       .eq("token_publico", token)
       .single();

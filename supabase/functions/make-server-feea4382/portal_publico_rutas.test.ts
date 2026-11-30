@@ -1,8 +1,10 @@
 import { assertEquals, assert } from "https://deno.land/std@0.208.0/assert/mod.ts";
 import { app } from "./index.ts";
 import { desenvolverMetadata } from "./motor/item_metadata.ts";
+import { sanitizarItemPortal } from "./motor/portal_publico.ts";
 import { nombreItemCotizacion } from "../../../src/app/utils/nombreItemCotizacion.ts";
 import { obtenerConfiguracion, normalizarResumenLineas } from "../../../src/app/utils/configuracionEquipo.ts";
+import { valorDesdeTextoVolumen } from "../../../src/app/utils/volumenGondola.ts";
 import {
   calcularTotalesCotizacionServiciosAware,
   totalItemServicio,
@@ -134,8 +136,15 @@ function crearDatasetCotizacionPortal() {
           configuracion: {
             modelo_id: "mod-gondola",
             grupos: {
-              volumen: "38",
-              tina_material: "hardox_450",
+              volumen: {
+                ...valorDesdeTextoVolumen("38"),
+                costo_unitario: 771117,
+              },
+              tina_material: {
+                opcion: "hardox_450",
+                texto: "Hardox 450",
+                costo: 771118,
+              },
               rines: "aluminio",
               costo_oculto: CENTINELAS.grupoCostoColado,
             },
@@ -220,7 +229,23 @@ function iniciarMockSupabasePortal(dataset = crearDatasetCotizacionPortal()) {
       if (table === "cotizaciones" && req.method === "GET") {
         const tok = (url.searchParams.get("token_publico") || "").replace(/^eq\./, "");
         if (tok === TOKEN_VALIDO) {
-          return new Response(JSON.stringify(isSingle ? dataset.cotizacion : [dataset.cotizacion]), {
+          const selectParam = url.searchParams.get("select") || "";
+          let cotSalida: any = dataset.cotizacion;
+          const matchItems = selectParam.match(/items:items_cotizacion\(([^)]+)\)/);
+          if (matchItems && !matchItems[1].includes("*")) {
+            const cols = matchItems[1].split(",").map((s) => s.trim()).filter(Boolean);
+            cotSalida = {
+              ...dataset.cotizacion,
+              items: (dataset.cotizacion.items || []).map((it: any) => {
+                const proy: Record<string, any> = {};
+                for (const col of cols) {
+                  if (col in it) proy[col] = it[col];
+                }
+                return proy;
+              }),
+            };
+          }
+          return new Response(JSON.stringify(isSingle ? cotSalida : [cotSalida]), {
             status: 200,
             headers: { "content-type": "application/json" },
           });
@@ -398,8 +423,13 @@ Deno.test("A. GET /portal/:token no filtra costos, stock, crédito ni productos 
     const itemGondola = body.items[0];
     assertEquals(itemGondola.numero_proyecto, "PRJ-G-45");
     assertEquals(Object.keys(itemGondola.configuracion).sort(), ["grupos", "resumen_lineas"]);
+    assertEquals(Object.keys(itemGondola.configuracion.grupos).sort(), ["tina_material", "volumen"]);
+    assertEquals("rines" in itemGondola.configuracion.grupos, false);
     assertEquals("costo_oculto" in itemGondola.configuracion.grupos, false);
-    assertEquals(itemGondola.configuracion.grupos.volumen, "38");
+    assertEquals(itemGondola.configuracion.grupos.volumen, { opcion: "personalizado", m3: 38, raw: "38" });
+    assertEquals(itemGondola.configuracion.grupos.tina_material, { opcion: "hardox_450", texto: "Hardox 450" });
+    assert(!jsonTexto.includes("771117"), "Se filtró costo_unitario dentro de grupos.volumen");
+    assert(!jsonTexto.includes("771118"), "Se filtró costo dentro de grupos.tina_material");
     assertEquals(itemGondola.configuracion.resumen_lineas, [
       { etiqueta: "Volumen", valor: "38 M3" },
       { etiqueta: "Tina", valor: "Hardox 450" },
@@ -502,6 +532,163 @@ Deno.test("B. authMiddleware solo exime health y las 4 rutas exactas del portal;
       }),
     );
     assertEquals(rGen.status, 401);
+  } finally {
+    if (prevUrl === undefined) Deno.env.delete("SUPABASE_URL");
+    else Deno.env.set("SUPABASE_URL", prevUrl);
+    if (prevAnon === undefined) Deno.env.delete("SUPABASE_ANON_KEY");
+    else Deno.env.set("SUPABASE_ANON_KEY", prevAnon);
+    if (prevService === undefined) Deno.env.delete("SUPABASE_SERVICE_ROLE_KEY");
+    else Deno.env.set("SUPABASE_SERVICE_ROLE_KEY", prevService);
+    await mock.cerrar();
+  }
+});
+
+Deno.test("R2-D1. Portal conserva volumen real (valorDesdeTextoVolumen), forma antigua y tina_material con/sin acento y sin centinelas", () => {
+  const productos = [
+    { nombre: "Semirremolque Gondola", tipo: "producto" },
+    { nombre: "Góndola Hardox", tipo: "producto" },
+  ];
+
+  const casos: Array<{ nombre: string; grupos: Record<string, unknown>; centinelas: number[] }> = [
+    {
+      nombre: "volumen 30 (valorDesdeTextoVolumen)",
+      grupos: {
+        volumen: { ...valorDesdeTextoVolumen("30"), costo_unitario: 881001, margen: 881002 },
+        rines: [{ opcion: "aluminio", costo: 881003 }],
+      },
+      centinelas: [881001, 881002, 881003],
+    },
+    {
+      nombre: "volumen 38 (valorDesdeTextoVolumen)",
+      grupos: {
+        volumen: { ...valorDesdeTextoVolumen("38"), costo: 881004 },
+      },
+      centinelas: [881004],
+    },
+    {
+      nombre: "volumen 50 (valorDesdeTextoVolumen)",
+      grupos: {
+        volumen: { ...valorDesdeTextoVolumen("50"), costo: 881005 },
+      },
+      centinelas: [881005],
+    },
+    {
+      nombre: "volumen decimal 37.5 (valorDesdeTextoVolumen)",
+      grupos: {
+        volumen: { ...valorDesdeTextoVolumen("37.5"), costo: 881006 },
+      },
+      centinelas: [881006],
+    },
+    {
+      nombre: "forma antigua { opcion: 'm3_30' }",
+      grupos: {
+        volumen: { opcion: "m3_30", costo_unitario: 881007 },
+      },
+      centinelas: [881007],
+    },
+    {
+      nombre: "solo tina_material (objeto + arreglo con subcampos permitidos y centinela)",
+      grupos: {
+        tina_material: [
+          {
+            opcion: "hardox_450",
+            clave: "tina_h450",
+            valor: "450",
+            texto: "Hardox 450",
+            cantidad: 1,
+            marca: "SSAB",
+            medida: "3/16",
+            costo_unitario: 881008,
+          },
+        ],
+      },
+      centinelas: [881008],
+    },
+  ];
+
+  for (const prod of productos) {
+    for (const caso of casos) {
+      const itemAntes = {
+        id: "it-r2",
+        descripcion: "",
+        metadata: {
+          configuracion: {
+            grupos: caso.grupos,
+            resumen_lineas: [{ etiqueta: "Spec", valor: caso.nombre }],
+          },
+        },
+      };
+
+      const itemDespues = sanitizarItemPortal(itemAntes);
+      const nombreSistema = nombreItemCotizacion(prod, itemAntes);
+      const nombrePortal = nombreItemCotizacion(prod, itemDespues);
+
+      assertEquals(
+        nombrePortal,
+        nombreSistema,
+        `Desfase en '${prod.nombre}' / '${caso.nombre}': sistema='${nombreSistema}' vs portal='${nombrePortal}'`,
+      );
+
+      // Solo volumen y/o tina_material permitidos en grupos
+      for (const k of Object.keys(itemDespues.configuracion?.grupos || {})) {
+        assert(k === "volumen" || k === "tina_material", `Clave no permitida en grupos: ${k}`);
+      }
+
+      // Ningún centinela de costo dentro de objetos o arreglos puede salir en el JSON
+      const json = JSON.stringify(itemDespues);
+      for (const c of caso.centinelas) {
+        assert(!json.includes(String(c)), `Se filtró centinela ${c} en '${caso.nombre}'`);
+      }
+    }
+  }
+});
+
+Deno.test("R2-D2. GET /portal/:token devuelve numero_proyecto, incluir_setup, meses_cobrados y asientos_extra desde columnas cuando metadata está vacío", async () => {
+  const dataset = crearDatasetCotizacionPortal();
+  // Colocar los 4 campos en las columnas de items_cotizacion y dejar metadata vacío
+  dataset.cotizacion.items = [
+    {
+      id: "item-cols-1",
+      cotizacion_id: "cot-portal-1",
+      organizacion_id: ORG_ID,
+      producto_id: "prod-servicio-1",
+      posicion: 1,
+      cantidad: 1,
+      unidad: "srv",
+      descripcion: "Telemetría GPS Flotilla",
+      precio_unitario: 1200,
+      costo_unitario: 999111,
+      total_item: 6600,
+      iva_item: 1056,
+      numero_proyecto: "PRJ-COL-77",
+      incluir_setup: false,
+      meses_cobrados: 3,
+      asientos_extra: 4,
+      metadata: {},
+    } as any,
+  ];
+
+  const mock = iniciarMockSupabasePortal(dataset);
+  const prevUrl = Deno.env.get("SUPABASE_URL");
+  const prevAnon = Deno.env.get("SUPABASE_ANON_KEY");
+  const prevService = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY");
+
+  Deno.env.set("SUPABASE_URL", mock.baseUrl);
+  Deno.env.set("SUPABASE_ANON_KEY", "test-anon-key");
+  Deno.env.set("SUPABASE_SERVICE_ROLE_KEY", "test-service-key");
+
+  try {
+    const res = await app.fetch(new Request(`http://localhost/portal/${TOKEN_VALIDO}`, { method: "GET" }));
+    assertEquals(res.status, 200);
+    const body = await res.json();
+    assertEquals(body.items.length, 1);
+    const item = body.items[0];
+    assertEquals(item.numero_proyecto, "PRJ-COL-77");
+    assertEquals(item.incluir_setup, false);
+    assertEquals(item.meses_cobrados, 3);
+    assertEquals(item.asientos_extra, 4);
+    assertEquals("metadata" in item, false);
+    assertEquals("costo_unitario" in item, false);
   } finally {
     if (prevUrl === undefined) Deno.env.delete("SUPABASE_URL");
     else Deno.env.set("SUPABASE_URL", prevUrl);

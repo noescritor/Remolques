@@ -1,18 +1,59 @@
 import { desenvolverMetadata } from "./item_metadata.ts";
 
-const CLAVES_SENSIBLES_GRUPO = /(costo|cost|margen|utilidad|ganancia)/i;
+const GRUPOS_PERMITIDOS_PORTAL = ["volumen", "tina_material"] as const;
+const SUBCAMPOS_PERMITIDOS_GRUPO = [
+  "opcion",
+  "clave",
+  "m3",
+  "raw",
+  "valor",
+  "texto",
+  "cantidad",
+  "marca",
+  "medida",
+] as const;
 
-function sanitizarValorGrupo(valor: unknown): string | number | boolean | null | Array<string | number | boolean> | undefined {
+function sanitizarEscalarGrupo(valor: unknown): string | number | boolean | null | undefined {
   if (valor === null) return null;
   if (typeof valor === "string" || typeof valor === "boolean") return valor;
   if (typeof valor === "number") return Number.isFinite(valor) ? valor : undefined;
+  return undefined;
+}
+
+function sanitizarObjetoGrupo(valor: Record<string, unknown>): Record<string, unknown> | undefined {
+  const out: Record<string, unknown> = {};
+  for (const campo of SUBCAMPOS_PERMITIDOS_GRUPO) {
+    if (valor[campo] === undefined) continue;
+    const limpio = sanitizarEscalarGrupo(valor[campo]);
+    if (limpio !== undefined) {
+      out[campo] = limpio;
+    }
+  }
+  return Object.keys(out).length > 0 ? out : undefined;
+}
+
+function sanitizarValorGrupo(valor: unknown): unknown {
+  const escalar = sanitizarEscalarGrupo(valor);
+  if (escalar !== undefined) return escalar;
+
   if (Array.isArray(valor)) {
-    const limpios = valor.filter(
-      (v): v is string | number | boolean =>
-        typeof v === "string" || typeof v === "boolean" || (typeof v === "number" && Number.isFinite(v)),
-    );
+    const limpios: unknown[] = [];
+    for (const elem of valor) {
+      const eEscalar = sanitizarEscalarGrupo(elem);
+      if (eEscalar !== undefined) {
+        limpios.push(eEscalar);
+      } else if (elem && typeof elem === "object" && !Array.isArray(elem)) {
+        const obj = sanitizarObjetoGrupo(elem as Record<string, unknown>);
+        if (obj !== undefined) limpios.push(obj);
+      }
+    }
     return limpios;
   }
+
+  if (valor && typeof valor === "object") {
+    return sanitizarObjetoGrupo(valor as Record<string, unknown>);
+  }
+
   return undefined;
 }
 
@@ -20,10 +61,11 @@ export function sanitizarGruposConfiguracion(gruposRaw: unknown): Record<string,
   if (!gruposRaw || typeof gruposRaw !== "object" || Array.isArray(gruposRaw)) {
     return {};
   }
+  const src = gruposRaw as Record<string, unknown>;
   const resultado: Record<string, unknown> = {};
-  for (const [clave, valor] of Object.entries(gruposRaw as Record<string, unknown>)) {
-    if (CLAVES_SENSIBLES_GRUPO.test(clave)) continue;
-    const limpio = sanitizarValorGrupo(valor);
+  for (const clave of GRUPOS_PERMITIDOS_PORTAL) {
+    if (src[clave] === undefined) continue;
+    const limpio = sanitizarValorGrupo(src[clave]);
     if (limpio !== undefined) {
       resultado[clave] = limpio;
     }
