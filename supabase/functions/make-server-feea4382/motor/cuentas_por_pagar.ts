@@ -56,6 +56,7 @@ export interface NuevaFacturaPayload {
   impuestos_retenidos?: number | null;
   partidas?: PartidaFacturaPayload[];
   cfdi?: any;
+  confirmo_duplicado?: boolean;
 }
 
 export interface EditarFacturaPayload {
@@ -78,6 +79,7 @@ export interface EditarFacturaPayload {
   impuestos_retenidos?: number | null;
   partidas?: PartidaFacturaPayload[];
   cfdi?: any;
+  confirmo_duplicado?: boolean;
 }
 
 export interface AsignacionPartidaPayload {
@@ -126,11 +128,14 @@ export function hoyMexicoISO(): string {
   return new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Mexico_City' }).format(new Date());
 }
 
-export function formatearErrorRespuesta(err: any): { status: number; body: { error: string } } {
+export function formatearErrorRespuesta(err: any): { status: number; body: Record<string, any> } {
   if (err && typeof err.status === "number" && err.status >= 400 && err.status < 500) {
+    const body: Record<string, any> = { error: err.message || "Error en la solicitud" };
+    if (err.codigo) body.codigo = err.codigo;
+    if (err.coincidencias) body.coincidencias = err.coincidencias;
     return {
       status: err.status,
-      body: { error: err.message || "Error en la solicitud" },
+      body,
     };
   }
 
@@ -344,6 +349,88 @@ export async function obtenerResumenCxp(
 
 // ── 2. GESTIÓN DE FACTURAS ──
 
+function sanitizarBusquedaIlike(raw: string): string {
+  return raw.replace(/[%_,()]/g, " ").replace(/\s+/g, " ").trim();
+}
+
+function sumarDiasISO(fechaISO: string, dias: number): string {
+  const [y, m, d] = fechaISO.split("-").map(Number);
+  const dt = new Date(Date.UTC(y, m - 1, d + dias));
+  return `${dt.getUTCFullYear()}-${String(dt.getUTCMonth() + 1).padStart(2, "0")}-${String(dt.getUTCDate()).padStart(2, "0")}`;
+}
+
+/**
+ * Busca facturas no canceladas del mismo proveedor, moneda e importe con fecha de emisión cercana (±7 días)
+ * para prevenir capturas manuales repetidas con distinto folio.
+ */
+export async function verificarPosibleFacturaDuplicada(
+  supabase: any,
+  orgId: string,
+  params: {
+    proveedor_id: string;
+    moneda: string;
+    importe: number;
+    fecha_emision: string;
+    excluir_id?: string | null;
+  }
+) {
+  if (!supabase || typeof supabase.from !== "function") return;
+  const desde = sumarDiasISO(params.fecha_emision, -7);
+  const hasta = sumarDiasISO(params.fecha_emision, 7);
+  const impMin = redondearCentavos(Number(params.importe) - 0.01);
+  const impMax = redondearCentavos(Number(params.importe) + 0.01);
+
+  let q = supabase
+    .from("facturas_proveedor")
+    .select("id, folio, fecha_emision, importe, moneda, concepto, estado")
+    .eq("organizacion_id", orgId)
+    .eq("proveedor_id", params.proveedor_id)
+    .eq("moneda", params.moneda)
+    .neq("estado", "cancelada");
+
+  if (typeof q.gte === "function") {
+    q = q.gte("fecha_emision", desde);
+    q = q.gte("importe", impMin);
+  }
+  if (typeof q.lte === "function") {
+    q = q.lte("fecha_emision", hasta);
+    q = q.lte("importe", impMax);
+  }
+  if (params.excluir_id && typeof q.neq === "function") q = q.neq("id", params.excluir_id);
+  if (typeof q.limit === "function") q = q.limit(20);
+
+  const { data, error } = await q;
+  if (error) {
+    throw new Error(`Error al verificar posible factura duplicada: ${error.message || String(error)}`);
+  }
+  if (!Array.isArray(data)) return;
+
+  const coincidencias = data.filter(
+    (f: any) =>
+      f.estado !== "cancelada" &&
+      Math.abs(Number(f.importe) - Number(params.importe)) <= 0.01 &&
+      (!params.excluir_id || f.id !== params.excluir_id)
+  );
+
+  if (coincidencias.length > 0) {
+    const primera = coincidencias[0];
+    const err: any = new Error(
+      `Posible factura repetida: ya existe la factura folio "${primera.folio}" del ${primera.fecha_emision} por ${primera.moneda} ${Number(primera.importe).toFixed(2)} para este proveedor. Confirma si deseas guardarla de todos modos.`
+    );
+    err.status = 409;
+    err.codigo = "posible_factura_duplicada";
+    err.coincidencias = coincidencias.map((c: any) => ({
+      id: c.id,
+      folio: c.folio,
+      fecha_emision: c.fecha_emision,
+      importe: Number(c.importe),
+      moneda: c.moneda,
+      concepto: c.concepto || null,
+    }));
+    throw err;
+  }
+}
+
 export async function listarFacturas(
   supabase: any,
   orgId: string,
@@ -355,26 +442,64 @@ export async function listarFacturas(
     desde?: string;
     hasta?: string;
     corte?: string;
+    busqueda?: string;
+    orden?: "recientes" | "vencimiento" | string;
+    page?: number;
+    page_size?: number;
   } = {},
-  limite = 500
+  limiteLegacy?: number
 ) {
+  const page = Math.max(1, Number(filtros.page) || 1);
+  const defaultSize = limiteLegacy ? Math.min(Math.max(1, Number(limiteLegacy)), 500) : 50;
+  const pageSize = Math.min(Math.max(1, Number(filtros.page_size) || defaultSize), 200);
+  const from = (page - 1) * pageSize;
+  const to = from + pageSize - 1;
+
+  const hoyStr = filtros.corte && esFechaValida(filtros.corte)
+    ? filtros.corte
+    : hoyMexicoISO();
+
+  const soloVencidas =
+    filtros.vencidas === "1" || filtros.vencidas === true || filtros.vencidas === "true";
+
+  // Si hay búsqueda, buscar también proveedores coincidentes por nombre/razon_social/rfc (sin ignorar errores)
+  const busquedaLimpia = filtros.busqueda ? sanitizarBusquedaIlike(String(filtros.busqueda)) : "";
+  let proveedorIdsBusqueda: string[] = [];
+  if (busquedaLimpia && typeof supabase.from === "function") {
+    let qProv = supabase
+      .from("proveedores")
+      .select("id")
+      .eq("organizacion_id", orgId);
+    if (typeof qProv.or === "function") {
+      qProv = qProv.or(
+        `nombre.ilike.%${busquedaLimpia}%,razon_social.ilike.%${busquedaLimpia}%,rfc.ilike.%${busquedaLimpia}%`
+      );
+    }
+    if (typeof qProv.limit === "function") qProv = qProv.limit(1000);
+    const { data: provsMatch, error: errProvs } = await qProv;
+    if (errProvs) {
+      throw new Error(`Error al buscar proveedores: ${errProvs.message || String(errProvs)}`);
+    }
+    if (Array.isArray(provsMatch)) {
+      proveedorIdsBusqueda = provsMatch.map((p: any) => p.id).filter(Boolean);
+    }
+  }
+
   let query = supabase
-    .from("facturas_proveedor")
-    .select(`
+    .from("v_facturas_proveedor_saldo")
+    .select(
+      `
       id, organizacion_id, proveedor_id, compra_id, sucursal, folio, nota,
       fecha_emision, dias_credito, fecha_vencimiento, moneda, importe,
-      tipo_cambio_emision, concepto, estado, created_at, updated_at,
-      proveedor:proveedores(id, nombre, razon_social, rfc),
-      pagos:pagos_factura(
-        id, fecha_pago, monto, tipo_cambio, metodo_pago, referencia, complemento_pago, notas, anulado, anulado_motivo, anulado_at,
-        asignaciones:pagos_factura_partidas(id, partida_id, monto, partida:factura_proveedor_partidas(id, descripcion, tipo, orden))
-      )
-    `)
-    .eq("organizacion_id", orgId)
-    .order("fecha_vencimiento", { ascending: true })
-    .limit(limite + 1);
+      tipo_cambio_emision, concepto, estado, pagado, saldo, fecha_ultimo_pago,
+      created_at, updated_at,
+      proveedor:proveedores(id, nombre, razon_social, rfc)
+    `,
+      { count: "exact" }
+    )
+    .eq("organizacion_id", orgId);
 
-  if (filtros.proveedor_id) {
+  if (filtros.proveedor_id && filtros.proveedor_id !== "todos") {
     query = query.eq("proveedor_id", filtros.proveedor_id);
   }
 
@@ -390,23 +515,105 @@ export async function listarFacturas(
     query = query.lte("fecha_emision", filtros.hasta);
   }
 
-  const { data, error } = await query;
+  // Filtros de estado y vencidas en SQL ANTES de paginar
+  if (soloVencidas || filtros.estado === "vencida") {
+    if (typeof query.gt === "function") query = query.gt("saldo", 0);
+    if (typeof query.neq === "function") query = query.neq("estado", "cancelada");
+    if (typeof query.lt === "function") query = query.lt("fecha_vencimiento", hoyStr);
+  } else if (filtros.estado === "abierta") {
+    if (typeof query.gt === "function") query = query.gt("saldo", 0);
+    if (typeof query.neq === "function") query = query.neq("estado", "cancelada");
+  } else if (filtros.estado === "pagada") {
+    if (typeof query.lte === "function") query = query.lte("saldo", 0);
+    if (typeof query.neq === "function") query = query.neq("estado", "cancelada");
+  } else if (filtros.estado === "cancelada") {
+    query = query.eq("estado", "cancelada");
+  }
+
+  // Búsqueda por folio, concepto o proveedor en SQL ANTES de paginar
+  if (busquedaLimpia && typeof query.or === "function") {
+    const orParts = [
+      `folio.ilike.%${busquedaLimpia}%`,
+      `concepto.ilike.%${busquedaLimpia}%`,
+    ];
+    if (proveedorIdsBusqueda.length > 0) {
+      orParts.push(`proveedor_id.in.(${proveedorIdsBusqueda.join(",")})`);
+    }
+    query = query.or(orParts.join(","));
+  }
+
+  // Orden: por defecto capturadas más recientes primero; opción por vencimiento
+  if (filtros.orden === "vencimiento") {
+    query = query.order("fecha_vencimiento", { ascending: true });
+    if (typeof query.order === "function") {
+      query = query.order("id", { ascending: true });
+    }
+  } else {
+    query = query.order("created_at", { ascending: false });
+    if (typeof query.order === "function") {
+      query = query.order("id", { ascending: false });
+    }
+  }
+
+  if (typeof query.range === "function") {
+    query = query.range(from, to);
+  } else if (typeof query.limit === "function") {
+    query = query.limit(pageSize);
+  }
+
+  const { data, error, count } = await query;
   if (error) {
     throw new Error(`Error al listar facturas: ${error.message}`);
   }
 
-  const truncado = (data || []).length > limite;
-  const items = truncado ? (data || []).slice(0, limite) : (data || []);
+  const items = Array.isArray(data) ? data : [];
+  const total = typeof count === "number" ? count : items.length;
+  const totalPages = Math.max(1, Math.ceil(total / pageSize));
 
-  const hoyStr = filtros.corte && esFechaValida(filtros.corte)
-    ? filtros.corte
-    : hoyMexicoISO();
+  // Hidratar pagos + asignaciones solo para las facturas de esta página
+  const pagosPorFactura: Record<string, any[]> = {};
+  const idsSinPagos = items
+    .filter((f: any) => !Array.isArray(f.pagos))
+    .map((f: any) => f.id)
+    .filter(Boolean);
 
-  const filtradas = items.map((f: any) => {
-    const pagosValidos = (f.pagos || []).filter((p: any) => !p.anulado);
-    const pagado = pagosValidos.reduce((sum: number, p: any) => sum + Number(p.monto), 0);
+  if (idsSinPagos.length > 0 && typeof supabase.from === "function") {
+    let qPagos = supabase
+      .from("pagos_factura")
+      .select(`
+        id, factura_id, fecha_pago, monto, tipo_cambio, metodo_pago, referencia,
+        complemento_pago, notas, anulado, anulado_motivo, anulado_at,
+        asignaciones:pagos_factura_partidas(id, partida_id, monto, partida:factura_proveedor_partidas(id, descripcion, tipo, orden))
+      `)
+      .eq("organizacion_id", orgId);
+
+    if (typeof qPagos.in === "function") {
+      qPagos = qPagos.in("factura_id", idsSinPagos);
+    }
+    const { data: pagosData, error: errPagos } = await qPagos;
+    if (errPagos) {
+      throw new Error(`Error al cargar abonos de las facturas: ${errPagos.message || String(errPagos)}`);
+    }
+    if (Array.isArray(pagosData)) {
+      for (const p of pagosData) {
+        if (!pagosPorFactura[p.factura_id]) pagosPorFactura[p.factura_id] = [];
+        pagosPorFactura[p.factura_id].push(p);
+      }
+    }
+  }
+
+  const facturasMapeadas = items.map((f: any) => {
+    const pagosLista = Array.isArray(f.pagos) ? f.pagos : (pagosPorFactura[f.id] || []);
+    const pagosValidos = pagosLista.filter((p: any) => !p.anulado);
     const importe = Number(f.importe);
-    const saldo = saldoFactura(importe, f.pagos || []);
+    const pagado =
+      f.pagado !== undefined && f.pagado !== null
+        ? Math.round(Number(f.pagado) * 100) / 100
+        : Math.round(pagosValidos.reduce((sum: number, p: any) => sum + Number(p.monto), 0) * 100) / 100;
+    const saldo =
+      f.saldo !== undefined && f.saldo !== null
+        ? Math.round(Number(f.saldo) * 100) / 100
+        : saldoFactura(importe, pagosLista);
     const dias = diasAtraso(f.fecha_vencimiento, hoyStr);
 
     let estadoCalculado = f.estado;
@@ -423,11 +630,11 @@ export async function listarFacturas(
     return {
       ...f,
       importe,
-      pagado: Math.round(pagado * 100) / 100,
+      pagado,
       saldo,
       dias_atraso: dias,
       estado_calculado: estadoCalculado,
-      pagos: (f.pagos || [])
+      pagos: pagosLista
         .map((p: any) => ({
           ...p,
           asignaciones: (p.asignaciones || []).map((asig: any) => ({
@@ -443,9 +650,9 @@ export async function listarFacturas(
     };
   });
 
-  // Filtro por estado solicitado
-  let resultado = filtradas;
-  if (filtros.estado) {
+  // Defensa adicional en memoria (para mocks sin evaluación SQL de filtros)
+  let resultado = facturasMapeadas;
+  if (filtros.estado && filtros.estado !== "todas") {
     if (filtros.estado === "abierta") {
       resultado = resultado.filter((f: any) => f.estado_calculado === "abierta" || f.estado_calculado === "vencida");
     } else if (filtros.estado === "pagada") {
@@ -456,14 +663,17 @@ export async function listarFacturas(
       resultado = resultado.filter((f: any) => f.estado === "cancelada");
     }
   }
-
-  if (filtros.vencidas === "1" || filtros.vencidas === true || filtros.vencidas === "true") {
+  if (soloVencidas) {
     resultado = resultado.filter((f: any) => f.dias_atraso > 0 && f.saldo > 0 && f.estado !== "cancelada");
   }
 
   return {
     facturas: resultado,
-    truncado,
+    total,
+    page,
+    page_size: pageSize,
+    total_pages: totalPages,
+    truncado: false,
   };
 }
 
@@ -582,6 +792,16 @@ export async function crearFactura(
     const err: any = new Error(`Ya existe una factura con folio '${folioTrim}' ${sucursalTrim ? `(sucursal ${sucursalTrim})` : ''} para este proveedor`);
     err.status = 409;
     throw err;
+  }
+
+  // 2b. Posible factura repetida en captura manual (mismo proveedor, importe, moneda y fecha cercana ±7d)
+  if (!payload.uuid_fiscal && !payload.confirmo_duplicado) {
+    await verificarPosibleFacturaDuplicada(supabase, orgId, {
+      proveedor_id: payload.proveedor_id,
+      moneda,
+      importe,
+      fecha_emision: payload.fecha_emision,
+    });
   }
 
   // 3. Insertar
@@ -1004,25 +1224,156 @@ export async function anularPago(
 export async function listarPagos(
   supabase: any,
   orgId: string,
-  limite = 200
+  opciones: number | {
+    page?: number;
+    page_size?: number;
+    solo_validos?: boolean | string;
+    busqueda?: string;
+    limite?: number;
+  } = {}
 ) {
-  const { data, error } = await supabase
-    .from("pagos_factura")
-    .select(`
+  const opts = typeof opciones === "number" ? { page_size: opciones } : (opciones || {});
+  const page = Math.max(1, Number(opts.page) || 1);
+  const pageSize = Math.min(Math.max(1, Number(opts.page_size || opts.limite) || 50), 200);
+  const from = (page - 1) * pageSize;
+  const to = from + pageSize - 1;
+  const soloValidos = opts.solo_validos === true || opts.solo_validos === "1" || opts.solo_validos === "true";
+  const busquedaLimpia = opts.busqueda ? sanitizarBusquedaIlike(String(opts.busqueda)) : "";
+
+  const SELECT_PAGOS = `
       id, factura_id, fecha_pago, monto, tipo_cambio, metodo_pago, referencia,
       complemento_pago, notas, anulado, anulado_motivo, anulado_at, created_at,
       factura:facturas_proveedor(id, folio, sucursal, moneda, importe, proveedor:proveedores(id, nombre, razon_social))
-    `)
-    .eq("organizacion_id", orgId)
-    .order("fecha_pago", { ascending: false })
-    .limit(limite + 1);
+    `;
 
-  if (error) {
-    throw new Error(`Error al listar pagos: ${error.message}`);
+  let items: any[] = [];
+  let total = 0;
+
+  if (busquedaLimpia && typeof supabase.from === "function") {
+    // 1. Buscar todos los proveedores coincidentes (sin ignorar errores)
+    let qProv = supabase.from("proveedores").select("id").eq("organizacion_id", orgId);
+    if (typeof qProv.or === "function") {
+      qProv = qProv.or(`nombre.ilike.%${busquedaLimpia}%,razon_social.ilike.%${busquedaLimpia}%,rfc.ilike.%${busquedaLimpia}%`);
+    }
+    if (typeof qProv.limit === "function") qProv = qProv.limit(1000);
+    const { data: provs, error: errProvs } = await qProv;
+    if (errProvs) {
+      throw new Error(`Error al buscar proveedores en abonos: ${errProvs.message || String(errProvs)}`);
+    }
+    const provIds = Array.isArray(provs) ? provs.map((p: any) => p.id).filter(Boolean) : [];
+
+    // 2. Buscar TODAS las facturas coincidentes en lotes de 1000 (sin cortar en 200)
+    const facturaIdsMatch: string[] = [];
+    const BATCH_FAC = 1000;
+    let offsetFac = 0;
+    while (true) {
+      let qFac = supabase.from("facturas_proveedor").select("id").eq("organizacion_id", orgId);
+      if (typeof qFac.or === "function") {
+        const parts = [`folio.ilike.%${busquedaLimpia}%`];
+        if (provIds.length > 0) parts.push(`proveedor_id.in.(${provIds.join(",")})`);
+        qFac = qFac.or(parts.join(","));
+      }
+      if (typeof qFac.order === "function") qFac = qFac.order("id", { ascending: true });
+      if (typeof qFac.range === "function") qFac = qFac.range(offsetFac, offsetFac + BATCH_FAC - 1);
+      const { data: facs, error: errFacs } = await qFac;
+      if (errFacs) {
+        throw new Error(`Error al buscar facturas en abonos: ${errFacs.message || String(errFacs)}`);
+      }
+      const batch = Array.isArray(facs) ? facs : [];
+      for (const f of batch) {
+        if (f?.id) facturaIdsMatch.push(f.id);
+      }
+      if (batch.length < BATCH_FAC || typeof qFac.range !== "function") break;
+      offsetFac += BATCH_FAC;
+    }
+
+    if (facturaIdsMatch.length <= 200) {
+      let query = supabase
+        .from("pagos_factura")
+        .select(SELECT_PAGOS, { count: "exact" })
+        .eq("organizacion_id", orgId);
+      if (soloValidos) query = query.eq("anulado", false);
+      if (typeof query.or === "function") {
+        const orParts = [
+          `referencia.ilike.%${busquedaLimpia}%`,
+          `complemento_pago.ilike.%${busquedaLimpia}%`,
+        ];
+        if (facturaIdsMatch.length > 0) {
+          orParts.push(`factura_id.in.(${facturaIdsMatch.join(",")})`);
+        }
+        query = query.or(orParts.join(","));
+      }
+      query = query.order("fecha_pago", { ascending: false });
+      if (typeof query.order === "function") query = query.order("created_at", { ascending: false });
+      if (typeof query.range === "function") query = query.range(from, to);
+      else if (typeof query.limit === "function") query = query.limit(pageSize);
+
+      const { data, error, count } = await query;
+      if (error) throw new Error(`Error al listar pagos: ${error.message}`);
+      items = Array.isArray(data) ? data : [];
+      total = typeof count === "number" ? count : items.length;
+    } else {
+      // Más de 200 facturas coincidentes: recolectar abonos por bloques de 200 factura_ids + match directo en referencia/REP
+      const porId = new Map<string, any>();
+
+      // a) Coincidencia directa por referencia o complemento_pago
+      let qDir = supabase.from("pagos_factura").select(SELECT_PAGOS).eq("organizacion_id", orgId);
+      if (soloValidos) qDir = qDir.eq("anulado", false);
+      if (typeof qDir.or === "function") {
+        qDir = qDir.or(`referencia.ilike.%${busquedaLimpia}%,complemento_pago.ilike.%${busquedaLimpia}%`);
+      }
+      const { data: dirData, error: errDir } = await qDir;
+      if (errDir) throw new Error(`Error al listar pagos: ${errDir.message}`);
+      for (const p of dirData || []) porId.set(p.id, p);
+
+      // b) Bloques de 200 factura_ids (sin límite total de facturas)
+      for (let i = 0; i < facturaIdsMatch.length; i += 200) {
+        const chunk = facturaIdsMatch.slice(i, i + 200);
+        let qChunk = supabase.from("pagos_factura").select(SELECT_PAGOS).eq("organizacion_id", orgId);
+        if (soloValidos) qChunk = qChunk.eq("anulado", false);
+        if (typeof qChunk.in === "function") qChunk = qChunk.in("factura_id", chunk);
+        const { data: chunkData, error: errChunk } = await qChunk;
+        if (errChunk) throw new Error(`Error al listar pagos: ${errChunk.message}`);
+        for (const p of chunkData || []) porId.set(p.id, p);
+      }
+
+      const todos = [...porId.values()].sort((a, b) => {
+        const cmpFecha = String(b.fecha_pago || "").localeCompare(String(a.fecha_pago || ""));
+        if (cmpFecha !== 0) return cmpFecha;
+        return String(b.created_at || "").localeCompare(String(a.created_at || ""));
+      });
+      total = todos.length;
+      items = todos.slice(from, to + 1);
+    }
+  } else {
+    let query = supabase
+      .from("pagos_factura")
+      .select(SELECT_PAGOS, { count: "exact" })
+      .eq("organizacion_id", orgId);
+
+    if (soloValidos) {
+      query = query.eq("anulado", false);
+    }
+
+    query = query.order("fecha_pago", { ascending: false });
+    if (typeof query.order === "function") {
+      query = query.order("created_at", { ascending: false });
+    }
+    if (typeof query.range === "function") {
+      query = query.range(from, to);
+    } else if (typeof query.limit === "function") {
+      query = query.limit(pageSize);
+    }
+
+    const { data, error, count } = await query;
+    if (error) {
+      throw new Error(`Error al listar pagos: ${error.message}`);
+    }
+    items = Array.isArray(data) ? data : [];
+    total = typeof count === "number" ? count : items.length;
   }
 
-  const truncado = (data || []).length > limite;
-  const items = truncado ? (data || []).slice(0, limite) : (data || []);
+  const totalPages = Math.max(1, Math.ceil(total / pageSize));
 
   const pagosMapped = items.map((p: any) => {
     const tc = p.tipo_cambio ? Number(p.tipo_cambio) : null;
@@ -1040,7 +1391,11 @@ export async function listarPagos(
 
   return {
     pagos: pagosMapped,
-    truncado,
+    total,
+    page,
+    page_size: pageSize,
+    total_pages: totalPages,
+    truncado: false,
   };
 }
 
@@ -1586,6 +1941,16 @@ export async function guardarFacturaConPartidasMotor(
     }
   }
 
+  // Posible factura repetida en captura manual (solo en alta nueva sin UUID fiscal)
+  if (!facturaId && !payload.uuid_fiscal && !(payload as any).confirmo_duplicado) {
+    await verificarPosibleFacturaDuplicada(serviceClient, orgId, {
+      proveedor_id: payload.proveedor_id,
+      moneda,
+      importe,
+      fecha_emision: payload.fecha_emision,
+    });
+  }
+
   // D1: Si se está editando una factura existente, impedir reemplazo de partidas si tiene recepción activa en almacén
   if (facturaId && typeof serviceClient?.from === "function") {
     try {
@@ -2092,11 +2457,18 @@ export async function obtenerReporteFacturacion(
     moneda?: string;
     estado?: string;
     corte?: string;
+    busqueda?: string;
+    page?: number;
+    page_size?: number;
+    exportar?: boolean | string;
     limite?: number;
   }
 ) {
-  const limite = Math.min(Math.max(1, Number(filtros.limite) || 500), 1000);
   const fechaCorte = filtros.corte && esFechaValida(filtros.corte) ? filtros.corte : hoyMexicoISO();
+  const exportarTodo =
+    filtros.exportar === true || filtros.exportar === "1" || filtros.exportar === "true";
+  const page = Math.max(1, Number(filtros.page) || 1);
+  const pageSize = Math.min(Math.max(1, Number(filtros.page_size || filtros.limite) || 50), 200);
 
   // 1. Obtener tipo de cambio vigente a la fecha de corte
   let tcUSD = 20.0;
@@ -2118,58 +2490,74 @@ export async function obtenerReporteFacturacion(
     sinTipoCambio = false;
   }
 
-  // 2. Construir consulta sobre v_facturas_proveedor_saldo con columnas fiscales
-  let q = supabase
-    .from("v_facturas_proveedor_saldo")
-    .select(`
-      id, proveedor_id, folio, sucursal, fecha_emision, fecha_vencimiento,
-      moneda, importe, pagado, saldo, estado, estado_vencimiento, dias_vencimiento,
-      uuid_fiscal, subtotal, impuestos_trasladados, impuestos_retenidos,
-      proveedor:proveedores(id, nombre, razon_social, rfc)
-    `)
-    .eq("organizacion_id", orgId)
-    .order("fecha_emision", { ascending: false });
+  // 2. Leer TODAS las coincidencias en lotes de 1000 para calcular totales exactos sin truncar
+  const todasRaw: any[] = [];
+  const BATCH = 1000;
+  let offset = 0;
 
-  if (filtros.proveedor_id && filtros.proveedor_id !== "todos") {
-    q = q.eq("proveedor_id", filtros.proveedor_id);
-  }
+  while (true) {
+    let q = supabase
+      .from("v_facturas_proveedor_saldo")
+      .select(`
+        id, proveedor_id, folio, sucursal, fecha_emision, fecha_vencimiento,
+        moneda, importe, pagado, saldo, estado, estado_vencimiento, dias_vencimiento,
+        uuid_fiscal, subtotal, impuestos_trasladados, impuestos_retenidos,
+        proveedor:proveedores(id, nombre, razon_social, rfc)
+      `)
+      .eq("organizacion_id", orgId)
+      .order("fecha_emision", { ascending: false });
 
-  if (filtros.moneda && filtros.moneda !== "todas") {
-    q = q.eq("moneda", filtros.moneda);
-  }
-
-  // Filtrar estado a nivel base de datos antes de aplicar limit
-  if (filtros.estado && filtros.estado !== "todas") {
-    if (filtros.estado === "abierta") {
-      q = q.gt("saldo", 0).neq("estado", "cancelada");
-    } else if (filtros.estado === "pagada") {
-      q = q.lte("saldo", 0).neq("estado", "cancelada");
-    } else if (filtros.estado === "vencida") {
-      q = q.eq("estado_vencimiento", "vencida").gt("saldo", 0).neq("estado", "cancelada");
-    } else if (filtros.estado === "cancelada") {
-      q = q.eq("estado", "cancelada");
+    if (typeof q.order === "function") {
+      q = q.order("id", { ascending: false });
     }
+
+    if (filtros.proveedor_id && filtros.proveedor_id !== "todos") {
+      q = q.eq("proveedor_id", filtros.proveedor_id);
+    }
+
+    if (filtros.moneda && filtros.moneda !== "todas") {
+      q = q.eq("moneda", filtros.moneda);
+    }
+
+    if (filtros.estado && filtros.estado !== "todas") {
+      if (filtros.estado === "abierta") {
+        q = q.gt("saldo", 0).neq("estado", "cancelada");
+      } else if (filtros.estado === "pagada") {
+        q = q.lte("saldo", 0).neq("estado", "cancelada");
+      } else if (filtros.estado === "vencida") {
+        q = q.lt("fecha_vencimiento", fechaCorte).gt("saldo", 0).neq("estado", "cancelada");
+      } else if (filtros.estado === "cancelada") {
+        q = q.eq("estado", "cancelada");
+      }
+    }
+
+    const campoFecha = filtros.filtro_fecha_tipo === "vencimiento" ? "fecha_vencimiento" : "fecha_emision";
+    if (filtros.desde && esFechaValida(filtros.desde)) {
+      q = q.gte(campoFecha, filtros.desde);
+    }
+    if (filtros.hasta && esFechaValida(filtros.hasta)) {
+      q = q.lte(campoFecha, filtros.hasta);
+    }
+
+    if (typeof q.range === "function") {
+      q = q.range(offset, offset + BATCH - 1);
+    }
+
+    const { data: batch, error } = await q;
+    if (error) {
+      throw new Error(`Error al generar reporte de facturación: ${error.message}`);
+    }
+
+    const rows = Array.isArray(batch) ? batch : [];
+    todasRaw.push(...rows);
+
+    if (rows.length < BATCH || typeof q.range !== "function") {
+      break;
+    }
+    offset += BATCH;
   }
 
-  const campoFecha = filtros.filtro_fecha_tipo === "vencimiento" ? "fecha_vencimiento" : "fecha_emision";
-  if (filtros.desde && esFechaValida(filtros.desde)) {
-    q = q.gte(campoFecha, filtros.desde);
-  }
-  if (filtros.hasta && esFechaValida(filtros.hasta)) {
-    q = q.lte(campoFecha, filtros.hasta);
-  }
-
-  q = q.limit(limite + 1);
-
-  const { data, error } = await q;
-  if (error) {
-    throw new Error(`Error al generar reporte de facturación: ${error.message}`);
-  }
-
-  const truncado = (data || []).length > limite;
-  const itemsRaw = truncado ? (data || []).slice(0, limite) : (data || []);
-
-  const items = itemsRaw.map((f: any) => {
+  let itemsTodos = todasRaw.map((f: any) => {
     const importe = Number(f.importe);
     const pagado = Number(f.pagado || 0);
     const saldo = Number(f.saldo || 0);
@@ -2213,10 +2601,20 @@ export async function obtenerReporteFacturacion(
     };
   });
 
-  // Totales por moneda: excluir canceladas a menos que el filtro sea explícitamente cancelada
+  if (filtros.busqueda && String(filtros.busqueda).trim()) {
+    const q = String(filtros.busqueda).trim().toLowerCase();
+    itemsTodos = itemsTodos.filter((it: any) =>
+      (it.proveedor_nombre || "").toLowerCase().includes(q) ||
+      (it.proveedor_rfc || "").toLowerCase().includes(q) ||
+      (it.folio || "").toLowerCase().includes(q) ||
+      (it.uuid_fiscal || "").toLowerCase().includes(q)
+    );
+  }
+
+  // Totales sobre TODAS las coincidencias (excluyendo canceladas salvo filtro explícito)
   const itemsParaTotales = filtros.estado === "cancelada"
-    ? items
-    : items.filter((it: any) => it.estado !== "cancelada");
+    ? itemsTodos
+    : itemsTodos.filter((it: any) => it.estado !== "cancelada");
 
   const mxnItems = itemsParaTotales.filter((it: any) => it.moneda === "MXN");
   const usdItems = itemsParaTotales.filter((it: any) => it.moneda === "USD");
@@ -2243,6 +2641,12 @@ export async function obtenerReporteFacturacion(
     ? (totalesUSD.saldo > 0 ? null : totalesMXN.saldo)
     : redondearCentavos(totalesMXN.saldo + (totalesUSD.saldo * tcUSD));
 
+  const total = itemsTodos.length;
+  const totalPages = Math.max(1, Math.ceil(total / pageSize));
+  const itemsPagina = exportarTodo
+    ? itemsTodos
+    : itemsTodos.slice((page - 1) * pageSize, page * pageSize);
+
   return {
     corte: fechaCorte,
     tc_vigente: { valor: sinTipoCambio ? null : tcUSD, fecha: tcFecha, sin_tipo_cambio: sinTipoCambio },
@@ -2250,7 +2654,11 @@ export async function obtenerReporteFacturacion(
     totales_usd: totalesUSD,
     equivalente_pesos: equivalentePesos,
     saldo_equivalente_pesos: saldoEquivalentePesos,
-    truncado,
-    items,
+    total,
+    page: exportarTodo ? 1 : page,
+    page_size: exportarTodo ? total : pageSize,
+    total_pages: exportarTodo ? 1 : totalPages,
+    truncado: false,
+    items: itemsPagina,
   };
 }

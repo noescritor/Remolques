@@ -80,6 +80,15 @@ import {
   listarCambiosOrdenMotor,
 } from "./motor/equipos_gestion.ts";
 import {
+  ProveedoresPagosError,
+  listarProveedoresMotor,
+  crearProveedorMotor,
+  actualizarProveedorMotor,
+  eliminarProveedorMotor,
+  listarPagosProveedorMotor,
+  crearPagoProveedorMotor,
+} from "./motor/proveedores_pagos.ts";
+import {
   CalidadError,
   listarPlantillasCalidad,
   obtenerPlantillaCalidad,
@@ -3372,64 +3381,65 @@ app.delete("/notas/:id", async (c) => {
 
 app.get("/proveedores", async (c) => {
   try {
-    const supabase = c.get("supabase") as SupabaseClient;
-    const orgId = c.get("organizacionId");
-    const { data, error } = await supabase
-      .from("proveedores")
-      .select("*")
-      .eq("organizacion_id", orgId)
-      .order("created_at", { ascending: false });
-    if (error) throw error;
+    const supabase = c.get("supabase") as any;
+    const orgId = c.get("organizacionId") as string;
+    const soloActivos = c.req.query("solo_activos");
+    const data = await listarProveedoresMotor(supabase, orgId, { solo_activos: soloActivos });
     return c.json(data);
   } catch (error: any) {
-    return c.json({ error: error.message }, 500);
+    if (error instanceof ProveedoresPagosError) {
+      return c.json({ error: error.message, codigo: error.codigo }, error.status as any);
+    }
+    return c.json({ error: error?.message || "No se pudieron consultar los proveedores." }, 500);
   }
 });
 
 app.post("/proveedores", async (c) => {
   try {
-    const supabase = c.get("supabase") as SupabaseClient;
-    const orgId = c.get("organizacionId");
+    const supabase = c.get("supabase") as any;
+    const orgId = c.get("organizacionId") as string;
     const payload = await c.req.json();
-    const { data, error } = await supabase
-      .from("proveedores")
-      .insert({ ...payload, organizacion_id: orgId })
-      .select()
-      .single();
-    if (error) throw error;
+    const data = await crearProveedorMotor(supabase, orgId, payload);
     return c.json(data);
   } catch (error: any) {
-    return c.json({ error: error.message }, 500);
+    if (error instanceof ProveedoresPagosError) {
+      return c.json({ error: error.message, codigo: error.codigo }, error.status as any);
+    }
+    return c.json({ error: error?.message || "No se pudo crear el proveedor." }, 500);
   }
 });
 
 app.put("/proveedores/:id", async (c) => {
   try {
-    const supabase = c.get("supabase") as SupabaseClient;
+    const supabase = c.get("supabase") as any;
+    const orgId = c.get("organizacionId") as string;
     const id = c.req.param("id");
     const payload = await c.req.json();
-    const { data, error } = await supabase
-      .from("proveedores")
-      .update(payload)
-      .eq("id", id)
-      .select()
-      .single();
-    if (error) throw error;
+    const data = await actualizarProveedorMotor(supabase, orgId, id, payload);
     return c.json(data);
   } catch (error: any) {
-    return c.json({ error: error.message }, 500);
+    if (error instanceof ProveedoresPagosError) {
+      return c.json({ error: error.message, codigo: error.codigo }, error.status as any);
+    }
+    return c.json({ error: error?.message || "No se pudo actualizar el proveedor." }, 500);
   }
 });
 
 app.delete("/proveedores/:id", async (c) => {
   try {
-    const supabase = c.get("supabase") as SupabaseClient;
+    const supabase = c.get("supabase") as any;
+    const orgId = c.get("organizacionId") as string;
     const id = c.req.param("id");
-    const { error } = await supabase.from("proveedores").delete().eq("id", id);
-    if (error) throw error;
-    return c.json({ success: true });
+    const data = await eliminarProveedorMotor(supabase, orgId, id);
+    return c.json(data);
   } catch (error: any) {
-    return c.json({ error: error.message }, 500);
+    if (error instanceof ProveedoresPagosError) {
+      return c.json(
+        { error: error.message, codigo: error.codigo, ...(error.detalles || {}) },
+        error.status as any
+      );
+    }
+    return c.json({ error: error?.message || "No se pudo eliminar el proveedor." }, 500);
   }
 });
 
@@ -3508,63 +3518,31 @@ app.put("/compras-proveedor/:id", async (c) => {
 
 app.get("/pagos-proveedor", async (c) => {
   try {
-    const supabase = c.get("supabase") as SupabaseClient;
-    const orgId = c.get("organizacionId");
-    
-    // Validar RLS
-    const adminClient = getServiceClient();
-    const { data: orgData } = await adminClient
-      .from('perfiles_organizacion')
-      .select('organizacion_id')
-      .eq('organizacion_id', orgId)
-      .limit(1)
-      .maybeSingle();
-
-    if (!orgData) return c.json({ error: "No autorizado" }, 403);
-
-    const { data, error } = await adminClient
-      .from("pagos_proveedor")
-      .select("*, compra:compras_proveedor(*), proveedor:proveedores(*)")
-      .eq("compras_proveedor.organizacion_id", orgId)
-      .order("created_at", { ascending: false });
-      
-    // Nota: La relacion en supabase puede requerir joins, pero lo haremos simple con adminClient.
-    // Una mejor forma:
-    const { data: pagos, error: pagosError } = await adminClient.from("pagos_proveedor").select("*, compra:compras_proveedor(*)");
-    
-    // Filtramos solo los de la organizacion actual
-    const pagosFiltrados = pagos?.filter(p => p.compra?.organizacion_id === orgId) || [];
-    
-    if (pagosError) throw pagosError;
-    return c.json(pagosFiltrados);
+    const supabase = c.get("supabase") as any;
+    const orgId = c.get("organizacionId") as string;
+    const pagos = await listarPagosProveedorMotor(supabase, orgId);
+    return c.json(pagos);
   } catch (error: any) {
-    return c.json({ error: error.message }, 500);
+    if (error instanceof ProveedoresPagosError) {
+      return c.json({ error: error.message, codigo: error.codigo }, error.status as any);
+    }
+    return c.json({ error: error?.message || "No se pudieron consultar los pagos a proveedor." }, 500);
   }
 });
 
 app.post("/pagos-proveedor", async (c) => {
   try {
-    const supabase = c.get("supabase") as SupabaseClient;
-    const orgId = c.get("organizacionId");
+    const supabase = c.get("supabase") as any;
+    const orgId = c.get("organizacionId") as string;
+    const userId = (c.get("user") as any)?.id || null;
     const payload = await c.req.json();
-    
-    // Verificamos que la compra pertenece a la organizacion
-    const adminClient = getServiceClient();
-    const { data: compra } = await adminClient.from('compras_proveedor').select('organizacion_id, id').eq('id', payload.compra_id).single();
-    if (!compra || compra.organizacion_id !== orgId) {
-       return c.json({ error: "No autorizado" }, 403);
-    }
-    
-    const { data, error } = await supabase
-      .from("pagos_proveedor")
-      .insert(payload)
-      .select("*, compra:compras_proveedor(*)")
-      .single();
-      
-    if (error) throw error;
-    return c.json(data);
+    const pago = await crearPagoProveedorMotor(supabase, orgId, userId, payload);
+    return c.json(pago);
   } catch (error: any) {
-    return c.json({ error: error.message }, 500);
+    if (error instanceof ProveedoresPagosError) {
+      return c.json({ error: error.message, codigo: error.codigo }, error.status as any);
+    }
+    return c.json({ error: error?.message || "No se pudo registrar el pago a proveedor." }, 500);
   }
 });
 
@@ -4319,7 +4297,7 @@ app.get("/cxp/resumen", async (c) => {
   }
 });
 
-// 2. Facturas de proveedor (listado y creación)
+// 2. Facturas de proveedor (listado paginado con filtros/búsqueda en BD y creación)
 app.get("/cxp/facturas", async (c) => {
   try {
     const supabase = (c as any).get("supabase") as any;
@@ -4331,8 +4309,12 @@ app.get("/cxp/facturas", async (c) => {
     const desde = c.req.query("desde");
     const hasta = c.req.query("hasta");
     const corte = c.req.query("corte");
+    const busqueda = c.req.query("busqueda") || c.req.query("q");
+    const orden = c.req.query("orden") || "recientes";
+    const page = c.req.query("page") ? parseInt(c.req.query("page")!, 10) : 1;
+    const page_size = c.req.query("page_size") ? parseInt(c.req.query("page_size")!, 10) : 50;
 
-    const { facturas, truncado } = await listarFacturas(supabase, orgId, {
+    const resultado = await listarFacturas(supabase, orgId, {
       proveedor_id,
       estado,
       moneda,
@@ -4340,8 +4322,12 @@ app.get("/cxp/facturas", async (c) => {
       desde,
       hasta,
       corte,
+      busqueda,
+      orden,
+      page,
+      page_size,
     });
-    return c.json({ facturas, truncado });
+    return c.json(resultado);
   } catch (err: any) {
     const { status, body } = formatearErrorRespuesta(err);
     return c.json(body, status as any);
@@ -4367,6 +4353,7 @@ app.post("/cxp/facturas", async (c) => {
       importe: body.importe,
       tipo_cambio_emision: body.tipo_cambio_emision || null,
       concepto: body.concepto || null,
+      confirmo_duplicado: body.confirmo_duplicado === true,
     };
 
     if (body.partidas && Array.isArray(body.partidas) && body.partidas.length > 0) {
@@ -4495,8 +4482,17 @@ app.get("/cxp/pagos", async (c) => {
   try {
     const supabase = (c as any).get("supabase") as any;
     const orgId = (c as any).get("organizacionId") as string;
-    const { pagos, truncado } = await listarPagos(supabase, orgId);
-    return c.json({ pagos, truncado });
+    const page = c.req.query("page") ? parseInt(c.req.query("page")!, 10) : 1;
+    const page_size = c.req.query("page_size") ? parseInt(c.req.query("page_size")!, 10) : 50;
+    const solo_validos = c.req.query("solo_validos");
+    const busqueda = c.req.query("busqueda") || c.req.query("q");
+    const resultado = await listarPagos(supabase, orgId, {
+      page,
+      page_size,
+      solo_validos,
+      busqueda,
+    });
+    return c.json(resultado);
   } catch (err: any) {
     const { status, body } = formatearErrorRespuesta(err);
     return c.json(body, status as any);
@@ -4800,7 +4796,7 @@ app.post("/cxp/cfdi/importar", async (c) => {
   }
 });
 
-// 9. Reporte de facturación de proveedores (T4c)
+// 9. Reporte de facturación de proveedores (T4c — totales completos en lotes de 1000 + tabla paginada o CSV completo)
 app.get("/cxp/reportes/facturacion", async (c) => {
   try {
     const supabase = (c as any).get("supabase") as any;
@@ -4815,7 +4811,10 @@ app.get("/cxp/reportes/facturacion", async (c) => {
       moneda: queryParams.moneda || undefined,
       estado: queryParams.estado || undefined,
       corte: queryParams.corte || undefined,
-      limite: queryParams.limite ? Math.min(Math.max(1, parseInt(queryParams.limite, 10)), 1000) : 500,
+      busqueda: queryParams.busqueda || queryParams.q || undefined,
+      page: queryParams.page ? parseInt(queryParams.page, 10) : 1,
+      page_size: queryParams.page_size ? parseInt(queryParams.page_size, 10) : 50,
+      exportar: queryParams.exportar === "1" || queryParams.exportar === "true" || queryParams.todo === "1",
     });
     return c.json(resultado);
   } catch (err: any) {

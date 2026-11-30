@@ -217,7 +217,7 @@ export function CxpConciliacionTab({ proveedores, proveedorInicial }: CxpConcili
                     <SelectValue placeholder="Seleccione un proveedor" />
                   </SelectTrigger>
                   <SelectContent className="bg-card border-border text-foreground">
-                    {proveedores.map((p) => (
+                    {proveedores.filter((p) => p.activo !== false).map((p) => (
                       <SelectItem key={p.id} value={p.id}>
                         {p.nombre} {p.razon_social ? `(${p.razon_social})` : ''}
                       </SelectItem>

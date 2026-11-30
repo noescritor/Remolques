@@ -3,6 +3,36 @@
 Bitácora obligatoria para cualquier cambio hecho con Antigravity o Claude Code.
 Formato: entradas nuevas **arriba**.
 
+## 2026-11-28 - Proveedores y CxP (Ronda 2: D1–D9 — XML real, payload completo al confirmar repetida, sin refiltro local, importe en SQL >20 candidatas, limpieza de filtros, debounce+AbortController, inactivos, 3_verificar.sql una tabla y Abonos >200)
+**Herramienta:** Antigravity  
+**Tipo:** fix (D1: `interpretarResultadoImportacionCfdi` lee `ok`/`error`/`ya_importado`/`uuid_fiscal`/`folio` reales del motor y mapea nombre de archivo por posición en `CxpCfdiModal.tsx`; D2: `construirPayloadConfirmarDuplicado` reenvía `payloadEnvio` intacto con `subtotal`, `impuestos_trasladados`, `impuestos_retenidos`, `descuento` y `partidas`; D3: eliminado refiltrado local en `CxpFacturasTab.tsx` para que búsqueda por RFC/razón social no vacíe la tabla; D4: `verificarPosibleFacturaDuplicada` filtra importe ±0.01 en SQL antes de `limit(20)` y propaga errores; D5: `calcularFiltrosTrasCrearFactura` limpia filtros que oculten la factura nueva y `?proveedor=`, y `handleSeleccionarProveedorParaFacturas` actualiza URL y `page=1`; D6: debounce 300ms + `AbortController` + secuencia en Facturas, Abonos y Reporte; D7: inactivos filtrados en `GenerarRequisicionModal` y `CxpConciliacionTab`; D8: `3_verificar.sql` unificado en 1 sola tabla con columna `ok`; D9: búsqueda de Abonos sin corte en 200 facturas y errores de `provsMatch`/`pagosData` propagados; 4 pruebas en `cxpPantallaHelpers.test.ts` + 7 en `proveedores_cxp_rutas.test.ts` + 12/12 mutaciones muertas)  
+**Rama:** `proveedores-cxp-2026-11-27`  
+**Referencia auditoría:** `PROMPT_ANTY_PROVEEDORES_CXP_R2_2026-11-28.md`, `COORDINACION/REVISIONES/PROVEEDORES_CXP_REVISION_CLAUDE.md`, `COORDINACION/REPORTES/PROVEEDORES_CXP_REPORTE_ANTY.md`  
+**Archivos tocados:**  
+- `supabase/functions/make-server-feea4382/motor/cuentas_por_pagar.ts`, `supabase/functions/make-server-feea4382/proveedores_cxp_rutas.test.ts`
+- `src/app/utils/cxpPantallaHelpers.ts`, `src/app/utils/cxpPantallaHelpers.test.ts`
+- `src/app/components/Finanzas/{CxpCfdiModal,CxpFacturasTab,CuentasPorPagarMain,CxpPagosTab,CxpReporteFacturacionTab,CxpConciliacionTab}.tsx`, `src/app/components/Cotizaciones/GenerarRequisicionModal.tsx`
+- `COORDINACION/SQL_PARA_LUIS/2026-11-27-PROVEEDORES/3_verificar.sql`, `scripts/dev/test_proveedores_cxp_mutaciones.cjs`, `COORDINACION/REPORTES/PROVEEDORES_CXP_REPORTE_ANTY.md`, `CHANGELOG_ANTIGRAVITY.md`
+**Acciones manuales pendientes:**  
+- Aprobar merge de `proveedores-cxp-2026-11-27` a `main`.
+- Ejecutar `COORDINACION/SQL_PARA_LUIS/2026-11-27-PROVEEDORES/2_proveedores_cxp.sql` (y verificar con `3_verificar.sql`) en el SQL Editor de Supabase **antes** del Rebuild.
+- Rebuild de `remolques-api` y después `remolques-web` en EasyPanel.
+
+## 2026-11-27 - Bloque URGENTE "Proveedores y Cuentas por Pagar" (filtros/paginación CxP en BD, totales >1000, navegación /cxp, desactivar/409 proveedores, detalles XML, alerta duplicado y RLS pagos-proveedor)
+**Herramienta:** Antigravity  
+**Tipo:** fix / feat (migración idempotente `20261127_03_proveedores_cxp.sql` agregando `proveedores.activo` e índices de orden/org; `listarFacturas` sobre `v_facturas_proveedor_saldo` con filtros/búsqueda en BD antes de paginar, orden default `recientes`, total exacto y resaltado de factura recién creada; `obtenerReporteFacturacion` sumando en lotes de 1000 con tabla paginada y CSV completo `?exportar=1`; `listarPagos` paginado sin corte en 200; nuevo `motor/proveedores_pagos.ts` con filtro de organización y 404/409 con conteo en `/proveedores/:id`, desactivar/reactivar, y `/pagos-proveedor` filtrando en BD e inyectando `organizacion_id`+`usuario_id` server-side; `ProveedoresList.tsx` corrige `/cuentas-por-pagar` → `/cxp`, muestra errores y confirmación explícita de cascada; `CuentasPorPagarMain` lee `?proveedor=`; `CxpCfdiModal` muestra detalle por archivo y no cierra si falla; alerta 409 `posible_factura_duplicada` sin doble toast; `rutas_navegacion.test.ts` + rutas HTTP en `scripts/verificar.mjs`; PG 17 con 1,050 facturas en 2 orgs + RLS `pagos_proveedor` OK + 11/11 mutaciones muertas)  
+**Rama:** `proveedores-cxp-2026-11-27`  
+**Referencia auditoría:** `PROMPT_ANTY_PROVEEDORES_CXP_2026-11-27.md`, `COORDINACION/REPORTES/PROVEEDORES_CXP_REPORTE_ANTY.md`  
+**Archivos tocados:**  
+- `supabase/migrations/20261127_03_proveedores_cxp.sql`, `COORDINACION/SQL_PARA_LUIS/2026-11-27-PROVEEDORES/{2_proveedores_cxp,3_verificar}.sql`
+- `supabase/functions/make-server-feea4382/index.ts`, `motor/cuentas_por_pagar.ts`, `motor/cuentas_por_pagar.test.ts`, `motor/proveedores_pagos.ts`, `proveedores_cxp_rutas.test.ts`
+- `src/app/types/index.ts`, `src/app/utils/rutas_navegacion.test.ts`, `src/app/components/Proveedores/ProveedoresList.tsx`, `src/app/components/Finanzas/{CuentasPorPagarMain,CxpFacturasTab,CxpPagosTab,CxpReporteFacturacionTab,CxpCfdiModal,CuentasPorPagar}.tsx`
+- `scripts/verificar.mjs`, `scripts/dev/test_proveedores_cxp_mutaciones.cjs`, `COORDINACION/REPORTES/PROVEEDORES_CXP_REPORTE_ANTY.md`, `CHANGELOG_ANTIGRAVITY.md`
+**Acciones manuales pendientes:**  
+- Aprobar merge de `proveedores-cxp-2026-11-27` a `main`.
+- Ejecutar `COORDINACION/SQL_PARA_LUIS/2026-11-27-PROVEEDORES/2_proveedores_cxp.sql` en el SQL Editor de Supabase.
+- Rebuild de `remolques-api` y después `remolques-web` en EasyPanel.
+
 ## 2026-11-27 - Proxy de Supabase: permitir los encabezados de supabase-js
 **Herramienta:** Claude Code  
 **Tipo:** fix  
