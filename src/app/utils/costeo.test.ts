@@ -5,7 +5,8 @@ import {
   obtenerSeccionesFaltantes,
   decidirPrecioItem,
   textoConfianza,
-  traducirTipoPendiente
+  traducirTipoPendiente,
+  formatearMargenPorcentaje
 } from "./costeo.ts";
 
 Deno.test("mensajeCosteoIncompleto: costeo normal o con precio retorna null", () => {
@@ -140,4 +141,13 @@ Deno.test("mensajeCosteoIncompleto: deducción automática desde pendientes cuan
     mensajeCosteoIncompleto(soloAcero),
     "Sin precio sugerido: falta acero de este modelo"
   );
+});
+
+Deno.test("C. formatearMargenPorcentaje: multiplica fracción margen_sobre_precio por 100", () => {
+  // Antes: (0.25).toFixed(1) + "%" mostraba "0.3%" en lugar de "25.0%"
+  assertEquals(formatearMargenPorcentaje(0.25, 100000, 400000), "25.0%");
+  assertEquals(formatearMargenPorcentaje(0.1875, 75000, 400000), "18.8%");
+  assertEquals(formatearMargenPorcentaje(0, 0, 400000), "0.0%");
+  // Fallback cuando margen_sobre_precio es null
+  assertEquals(formatearMargenPorcentaje(null, 80000, 400000), "20.0%");
 });

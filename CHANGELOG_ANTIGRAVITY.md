@@ -3,6 +3,34 @@
 Bitácora obligatoria para cualquier cambio hecho con Antigravity o Claude Code.
 Formato: entradas nuevas **arriba**.
 
+## 2026-11-30 - Portal y errores (Ronda 2: D1 volumen real de góndola en grupos y D2 columnas de items_cotizacion)
+**Herramienta:** Antigravity  
+**Tipo:** fix (D1: `sanitizarGruposConfiguracion` en `motor/portal_publico.ts` conserva solo `volumen` y `tina_material` con sus formas reales —escalar, objeto o arreglo— y lista blanca estricta de subcampos `opcion, clave, m3, raw, valor, texto, cantidad, marca, medida`, sin perder `{opcion:"personalizado", m3, raw}` ni `{opcion:"m3_30"}` y bloqueando centinelas de costo dentro de esos objetos; D2: agregadas `numero_proyecto, incluir_setup, meses_cobrados, asientos_extra` al `select` de `items_cotizacion` en `GET /portal/:token`; pruebas `R2-D1` y `R2-D2` en `portal_publico_rutas.test.ts` usando `valorDesdeTextoVolumen` y mock que respeta `select`)  
+**Rama:** `portal-y-errores-2026-11-30`  
+**Referencia auditoría:** `COORDINACION/REVISIONES/PORTAL_Y_ERRORES_REVISION_CLAUDE.md`, `COORDINACION/REPORTES/PORTAL_Y_ERRORES_REPORTE_ANTY.md`  
+**Archivos tocados:**  
+- `supabase/functions/make-server-feea4382/motor/portal_publico.ts`, `supabase/functions/make-server-feea4382/index.ts`, `supabase/functions/make-server-feea4382/portal_publico_rutas.test.ts`
+- `COORDINACION/REPORTES/PORTAL_Y_ERRORES_REPORTE_ANTY.md`, `CHANGELOG_ANTIGRAVITY.md`
+**Acciones manuales pendientes:**  
+- No requiere migración SQL; confirmar en producción las columnas con `SQL_PARA_LUIS/2026-11-30-PORTAL/verificar_columnas.sql` antes de desplegar.
+- Hacer **Rebuild** de `remolques-api` y `remolques-web` en EasyPanel tras aprobar el merge.
+
+## 2026-11-30 - Portal del cliente sin fuga de costos, authMiddleware exacto y errores visibles (A–E)
+**Herramienta:** Antigravity  
+**Tipo:** security / fix (A — commit propio `e1f8c6d`: `GET /portal/:token` usa lista blanca estricta `construirRespuestaPortalPublico` en `motor/portal_publico.ts`, desenvuelve `metadata` sin devolverla, filtra `configuracion` a `grupos` sin costos + `resumen_lineas`, devuelve solo productos usados en la cotización sin costos/stock y `servicio` sin `setup_costo`/`recur_costo`, y `ajustes`/`cliente`/`cotizacion` por lista blanca; B: `authMiddleware` usa `esRutaPublicaPortalOHealth` comparando método y ruta completa con prefijo opcional `/make-server-feea4382`, bloqueando con 401 rutas como `/ordenes-trabajo/portal/despiece` y manteniendo `generar-token-portal` autenticado; C: `formatearMargenPorcentaje` multiplica `margen_sobre_precio` por 100 en `ConfiguradorEquipo.tsx`; D: eliminados `.catch(() => [])` en `useSupabaseData.ts` y `CalidadInspeccionModal.tsx` mediante `cargarRecursosIndependientes`, preservando datos ya cargados y mostrando banner/aviso visible con qué falló y botón Reintentar; E: `interpretarResultadoImportacionCfdi` lee `nombre` devuelto por `previsualizarCFDIsMotor` antes de `nombre_archivo`)  
+**Rama:** `portal-y-errores-2026-11-30`  
+**Referencia auditoría:** `COORDINACION/REPORTES/PORTAL_Y_ERRORES_REPORTE_ANTY.md`  
+**Archivos tocados:**  
+- `supabase/functions/make-server-feea4382/motor/portal_publico.ts`, `supabase/functions/make-server-feea4382/index.ts`, `supabase/functions/make-server-feea4382/portal_publico_rutas.test.ts`
+- `src/app/utils/costeo.ts`, `src/app/utils/costeo.test.ts`, `src/app/components/Cotizaciones/ConfiguradorEquipo.tsx`
+- `src/app/utils/cargaDatosResiliente.ts`, `src/app/utils/cargaDatosResiliente.test.ts`, `src/app/hooks/useSupabaseData.ts`, `src/app/App.tsx`, `src/app/components/Calidad/CalidadInspeccionModal.tsx`
+- `src/app/utils/cxpPantallaHelpers.ts`, `src/app/utils/cxpPantallaHelpers.test.ts`
+- `COORDINACION/REPORTES/PORTAL_Y_ERRORES_REPORTE_ANTY.md`, `CHANGELOG_ANTIGRAVITY.md`
+**Acciones manuales pendientes:**  
+- No requiere migración SQL.
+- Aprobar merge de `portal-y-errores-2026-11-30` (o cherry-pick del commit `e1f8c6d` si se publica A primero) a `main`.
+- Hacer **Rebuild** de `remolques-api` y `remolques-web` en EasyPanel tras publicar.
+
 ## 2026-11-28 - Proveedores y CxP (Ronda 2: D1–D9 — XML real, payload completo al confirmar repetida, sin refiltro local, importe en SQL >20 candidatas, limpieza de filtros, debounce+AbortController, inactivos, 3_verificar.sql una tabla y Abonos >200)
 **Herramienta:** Antigravity  
 **Tipo:** fix (D1: `interpretarResultadoImportacionCfdi` lee `ok`/`error`/`ya_importado`/`uuid_fiscal`/`folio` reales del motor y mapea nombre de archivo por posición en `CxpCfdiModal.tsx`; D2: `construirPayloadConfirmarDuplicado` reenvía `payloadEnvio` intacto con `subtotal`, `impuestos_trasladados`, `impuestos_retenidos`, `descuento` y `partidas`; D3: eliminado refiltrado local en `CxpFacturasTab.tsx` para que búsqueda por RFC/razón social no vacíe la tabla; D4: `verificarPosibleFacturaDuplicada` filtra importe ±0.01 en SQL antes de `limit(20)` y propaga errores; D5: `calcularFiltrosTrasCrearFactura` limpia filtros que oculten la factura nueva y `?proveedor=`, y `handleSeleccionarProveedorParaFacturas` actualiza URL y `page=1`; D6: debounce 300ms + `AbortController` + secuencia en Facturas, Abonos y Reporte; D7: inactivos filtrados en `GenerarRequisicionModal` y `CxpConciliacionTab`; D8: `3_verificar.sql` unificado en 1 sola tabla con columna `ok`; D9: búsqueda de Abonos sin corte en 200 facturas y errores de `provsMatch`/`pagosData` propagados; 4 pruebas en `cxpPantallaHelpers.test.ts` + 7 en `proveedores_cxp_rutas.test.ts` + 12/12 mutaciones muertas)  

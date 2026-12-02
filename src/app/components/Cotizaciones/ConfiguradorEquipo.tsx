@@ -16,7 +16,8 @@ import {
   validarAjusteIndividual, 
   textoConfianza, 
   traducirTipoPendiente,
-  mensajeCosteoIncompleto 
+  mensajeCosteoIncompleto,
+  formatearMargenPorcentaje 
 } from '../../utils/costeo';
 import {
   FilaSeleccionMixta,
@@ -1163,9 +1164,11 @@ export function ConfiguradorEquipo({ open, onOpenChange, producto, modeloId, ite
                             <div>
                               <span>Margen: </span>
                               <span className="font-semibold text-foreground">
-                                {costeo.margen_sobre_precio !== null
-                                  ? `${costeo.margen_sobre_precio.toFixed(1)}%`
-                                  : `${((costeo.ganancia / costeo.precio_sugerido) * 100).toFixed(1)}%`} ({formatearMoneda(costeo.ganancia)})
+                                {formatearMargenPorcentaje(
+                                  costeo.margen_sobre_precio,
+                                  costeo.ganancia,
+                                  costeo.precio_sugerido
+                                )} ({formatearMoneda(costeo.ganancia)})
                               </span>
                             </div>
                           )}

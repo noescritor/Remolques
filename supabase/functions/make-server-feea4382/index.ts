@@ -13,6 +13,7 @@ import { costear, validarAjustes } from "./motor/costeo.ts";
 import { generarPresupuestoDesdeCosteo } from "./motor/presupuesto_desde_costeo.ts";
 import { generarPresupuestoDeCotizacion, ejecutarAprobacionCotizacion, generarPresupuestoAlAprobar } from "./motor/generar_presupuesto_cotizacion.ts";
 import { aprobarPorPortal, rechazarPorPortal, solicitarCambiosPorPortal } from "./motor/portal_aprobacion.ts";
+import { construirRespuestaPortalPublico, esRutaPublicaPortalOHealth } from "./motor/portal_publico.ts";
 import {
   generarOrdenesDeCotizacion,
   actualizarOrdenTrabajoSegura,
@@ -382,25 +383,39 @@ app.get("/portal/:token", async (c) => {
     const supabase = getServiceClient();
     const { data, error } = await supabase
       .from("cotizaciones")
-      .select("*, items:items_cotizacion(*), cliente:clientes(*)")
+      .select(
+        "organizacion_id, folio, fecha, estado, validez_dias, descripcion, nota, con_factura, subtotal, iva, total, token_expira_en, items:items_cotizacion(id, producto_id, posicion, cantidad, unidad, descripcion, precio_unitario, total_item, iva_item, numero_proyecto, incluir_setup, meses_cobrados, asientos_extra, metadata), cliente:clientes(nombre_razon_social, nombre_contacto, correo, telefono, ciudad, estado)"
+      )
       .eq("token_publico", token)
       .single();
     if (error || !data) return c.json({ error: "Cotización no encontrada o token inválido." }, 404);
     if (data.token_expira_en && new Date(data.token_expira_en) < new Date()) {
       return c.json({ error: "Este link ha expirado." }, 410);
     }
-    // Incluir ajustes de empresa para el PDF público
+    // Incluir ajustes públicos de empresa para el PDF del portal
     const { data: ajustesRow } = await supabase
       .from("ajustes")
       .select("data")
       .eq("id", data.organizacion_id)
       .single();
-    // Incluir productos de la organización para el template Moodboard
-    const { data: productosData } = await supabase
-      .from("productos")
-      .select("*")
-      .eq("organizacion_id", data.organizacion_id);
-    return c.json({ ...data, ajustes: ajustesRow?.data || {}, productos: productosData || [] });
+    // Incluir solo los productos usados en las partidas de esta cotización
+    const productoIds = Array.from(
+      new Set(
+        (Array.isArray(data.items) ? data.items : [])
+          .map((it: any) => it?.producto_id)
+          .filter((id: any): id is string => typeof id === "string" && id.trim().length > 0),
+      ),
+    );
+    let productosData: any[] = [];
+    if (productoIds.length > 0) {
+      const { data: prods } = await supabase
+        .from("productos")
+        .select("id, nombre, tipo, descripcion, servicio")
+        .eq("organizacion_id", data.organizacion_id)
+        .in("id", productoIds);
+      productosData = prods || [];
+    }
+    return c.json(construirRespuestaPortalPublico(data, ajustesRow?.data, productosData));
   } catch (e) {
     return c.json({ error: "Error interno" }, 500);
   }
@@ -510,7 +525,7 @@ app.post("/cotizaciones/:id/generar-token-portal", async (c) => {
 });
 
 const authMiddleware = async (c: any, next: any) => {
-  if (c.req.path.endsWith("/health") || c.req.path.includes("/portal/")) {
+  if (esRutaPublicaPortalOHealth(c.req.method, c.req.path)) {
     return next();
   }
 

@@ -1,4 +1,6 @@
 import { useState, useEffect } from 'react';
+import { AlertCircle, RefreshCw } from 'lucide-react';
+import { Button } from './components/ui/button';
 import { ModernLayout } from './components/ModernLayout';
 import { DashboardMain } from './components/Dashboard/DashboardMain';
 import { CotizacionesList } from './components/Cotizaciones/CotizacionesList';
@@ -147,6 +149,9 @@ export default function App() {
     crearNota,
     actualizarNota,
     eliminarNota,
+    erroresCarga,
+    reintentandoCarga,
+    reintentarRecursosFallidos,
     loadData,
   } = useSupabaseData(session?.access_token);
 
@@ -891,6 +896,35 @@ export default function App() {
         organizacion={organizacion}
         loading={loading}
       >
+        {erroresCarga.length > 0 && (
+          <div
+            role="alert"
+            className="mx-4 mt-4 sm:mx-6 rounded-lg border border-destructive/30 bg-destructive/10 px-4 py-3 text-sm text-destructive flex flex-wrap items-center justify-between gap-3"
+          >
+            <div className="flex items-start gap-2.5 min-w-0">
+              <AlertCircle className="h-4 w-4 shrink-0 mt-0.5" />
+              <div className="min-w-0">
+                <p className="font-medium">
+                  No se pudieron cargar algunos datos: {erroresCarga.map((e) => e.etiqueta).join(', ')}.
+                </p>
+                <p className="text-xs opacity-90 mt-0.5">
+                  El resto del sistema sigue disponible y no se borraron datos ya cargados.
+                </p>
+              </div>
+            </div>
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              onClick={reintentarRecursosFallidos}
+              disabled={reintentandoCarga}
+              className="border-destructive/40 text-destructive hover:bg-destructive/15 shrink-0"
+            >
+              <RefreshCw className={`h-3.5 w-3.5 mr-1.5 ${reintentandoCarga ? 'animate-spin' : ''}`} />
+              {reintentandoCarga ? 'Reintentando…' : 'Reintentar'}
+            </Button>
+          </div>
+        )}
         {renderizarContenido()}
       </ModernLayout>
       <Toaster />
