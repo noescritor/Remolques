@@ -1046,6 +1046,22 @@ export async function cancelarFactura(
       err.status = 409;
       throw err;
     }
+
+    // D4: Bloquear cancelación si la factura tiene notas de crédito activas aplicadas
+    const ncRes = await supabase
+      .from("cxp_notas_credito_aplicaciones")
+      .select("id, anulada, nota:cxp_notas_credito(anulada)")
+      .eq("organizacion_id", orgId)
+      .eq("factura_id", facturaId)
+      .eq("anulada", false);
+    if (!ncRes?.error && Array.isArray(ncRes?.data)) {
+      const tieneNotasActivas = ncRes.data.some((na: any) => na?.anulada !== true && na?.nota?.anulada !== true);
+      if (tieneNotasActivas) {
+        const err: any = new Error("Cancela o reasigna las notas de crédito antes de cancelar la factura");
+        err.status = 409;
+        throw err;
+      }
+    }
   }
 
   const { data: cancelada, error: errCan } = await supabase

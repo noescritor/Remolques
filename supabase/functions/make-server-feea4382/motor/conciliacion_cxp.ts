@@ -1820,7 +1820,7 @@ export async function obtenerConciliacionGeneralMotor(
       if (filtros.proveedor_id) q = q.eq("proveedor_id", filtros.proveedor_id);
       if (monedaFiltro !== "todas") q = q.eq("moneda", monedaFiltro);
       return q.order("fecha", { ascending: true }).order("id", { ascending: true }).range(from, to);
-    }).catch(() => []),
+    }),
     // Bloque 2-A: Notas de crédito anteriores al rango (< desde) para saldo inicial
     cargarTodosEnLotes((from, to) => {
       let q = supabase
@@ -1832,7 +1832,7 @@ export async function obtenerConciliacionGeneralMotor(
       if (filtros.proveedor_id) q = q.eq("proveedor_id", filtros.proveedor_id);
       if (monedaFiltro !== "todas") q = q.eq("moneda", monedaFiltro);
       return q.order("id", { ascending: true }).range(from, to);
-    }).catch(() => []),
+    }),
   ]);
 
   // También leer metodo_pago_manual de facturas_proveedor para las facturas en el rango
@@ -2365,7 +2365,7 @@ export async function obtenerDetalleConciliacionProveedorMotor(
         .lte("fecha", hasta);
       if (monedaFiltro !== "todas") q = q.eq("moneda", monedaFiltro);
       return q.order("fecha", { ascending: false }).range(from, to);
-    }).catch(() => []),
+    }),
     // Bloque 2-A: Notas de crédito anteriores (< desde)
     cargarTodosEnLotes((from, to) => {
       let q = supabase
@@ -2377,7 +2377,7 @@ export async function obtenerDetalleConciliacionProveedorMotor(
         .lt("fecha", desde);
       if (monedaFiltro !== "todas") q = q.eq("moneda", monedaFiltro);
       return q.order("id", { ascending: true }).range(from, to);
-    }).catch(() => []),
+    }),
   ]);
 
   const metodoManualMap = new Map<string, string | null>();

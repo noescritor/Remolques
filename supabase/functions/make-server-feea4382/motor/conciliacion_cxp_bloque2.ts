@@ -343,6 +343,7 @@ export async function registrarNotaCreditoMotor(
   }
 
   let sumaAp = 0;
+  let provEfectivo: string | null = payload.proveedor_id || null;
   const facsValidas: Array<{ fac: any; monto: number }> = [];
   for (const ap of appsLimpias || []) {
     sumaAp = redondear2(sumaAp + ap.monto);
@@ -362,6 +363,14 @@ export async function registrarNotaCreditoMotor(
       err.status = 404;
       throw err;
     }
+    // D3: Si no venía proveedor, tomar el de la factura y exigir que todas sean del mismo proveedor
+    if (!provEfectivo) {
+      provEfectivo = fac.proveedor_id || null;
+    } else if (fac.proveedor_id && fac.proveedor_id !== provEfectivo) {
+      const err: any = new Error("Todas las facturas aplicadas a una nota deben pertenecer al mismo proveedor");
+      err.status = 400;
+      throw err;
+    }
     if (ap.monto > redondear2(Number(fac.saldo || 0)) + 0.001) {
       const err: any = new Error(`El monto de la nota (${ap.monto}) excede el saldo restante (${fac.saldo}) de la factura ${fac.folio || fac.id}`);
       err.status = 409;
@@ -375,7 +384,7 @@ export async function registrarNotaCreditoMotor(
     .insert([
       {
         organizacion_id: orgId,
-        proveedor_id: payload.proveedor_id || null,
+        proveedor_id: provEfectivo,
         tipo,
         tipo_relacion: payload.tipo_relacion || null,
         fecha,
@@ -751,11 +760,18 @@ export function huellaMovimientoBancario(m: {
   importe: number;
   referencia?: string | null;
   cuenta_retiro?: string | null;
+  ocurrencia?: number;
 }): string {
   const banco = String(m.banco || "").trim().toLowerCase();
   const ref = String(m.referencia || "").trim().toLowerCase();
   const ret = soloDigitos(m.cuenta_retiro);
-  return `${banco}|${m.fecha}|${redondear2(m.importe).toFixed(2)}|${ref}|${ret}`;
+  const base = `${banco}|${m.fecha}|${redondear2(m.importe).toFixed(2)}|${ref}|${ret}`;
+  // D5: Cuando falta referencia, incluir el número de ocurrencia dentro del archivo para no chocar dos cargos reales iguales
+  if (!ref) {
+    const occ = Math.max(1, Number(m.ocurrencia) || 1);
+    return `${base}#${occ}`;
+  }
+  return base;
 }
 
 export async function listarCuentasBancariasProveedorMotor(supabase: any, orgId: string, proveedorId: string) {
@@ -881,6 +897,7 @@ export interface FilaMovimientoBancoInput {
   cuenta_retiro?: unknown;
   referencia?: unknown;
   moneda?: unknown;
+  ocurrencia?: number;
 }
 
 export async function importarMovimientosBancariosMotor(
@@ -991,6 +1008,7 @@ export async function importarMovimientosBancariosMotor(
   let duplicados = 0;
   let errores = 0;
   const detalles: any[] = [];
+  const ocurrenciasSinRef = new Map<string, number>();
 
   for (let i = 0; i < filas.length; i++) {
     const raw = filas[i];
@@ -1001,10 +1019,6 @@ export async function importarMovimientosBancariosMotor(
     // Ignorar abonos (solo cargos/salidas > 0)
     if (!Number.isFinite(cargoNum) || cargoNum <= 0) {
       if (Number.isFinite(abonoNum) && abonoNum > 0) {
-        abonos_ignorados++;
-        detalles.push({ fila: numFila, estado: "abono_ignorado" });
-      } else if (Number.isFinite(cargoNum) && cargoNum < 0) {
-        // Algunos bancos ponen cargos negativos y abonos positivos; si no hubo columna abono se ignora negativo aquí salvo que sea cargo explícito
         abonos_ignorados++;
         detalles.push({ fila: numFila, estado: "abono_ignorado" });
       } else {
@@ -1028,7 +1042,15 @@ export async function importarMovimientosBancariosMotor(
     const cuenta_retiro = raw.cuenta_retiro ? String(raw.cuenta_retiro).trim() : null;
     const referencia = raw.referencia ? String(raw.referencia).trim() : null;
 
-    const huella = huellaMovimientoBancario({ banco, fecha, importe, referencia, cuenta_retiro });
+    // D5: Si falta referencia, usar la ocurrencia del archivo (o calcularla dentro del lote)
+    let ocurrencia = raw.ocurrencia;
+    if (!referencia && (ocurrencia === undefined || ocurrencia === null)) {
+      const claveBase = `${banco.toLowerCase()}|${fecha}|${importe.toFixed(2)}|${soloDigitos(cuenta_retiro)}`;
+      ocurrencia = (ocurrenciasSinRef.get(claveBase) || 0) + 1;
+      ocurrenciasSinRef.set(claveBase, ocurrencia);
+    }
+
+    const huella = huellaMovimientoBancario({ banco, fecha, importe, referencia, cuenta_retiro, ocurrencia });
     if (huellasSet.has(huella)) {
       duplicados++;
       detalles.push({ fila: numFila, estado: "duplicado" });
@@ -1036,31 +1058,7 @@ export async function importarMovimientosBancariosMotor(
     }
 
     try {
-      const provAutoId = buscarProveedorAuto(cuenta_destino, concepto);
-      let pagoProvId: string | null = null;
-      let estadoMov: "asignado" | "pendiente" = "pendiente";
-
-      if (provAutoId) {
-        const resPago = await registrarPagoProveedorMotor(
-          supabase,
-          orgId,
-          userId,
-          {
-            proveedor_id: provAutoId,
-            fecha_pago: fecha,
-            monto: importe,
-            moneda,
-            forma_pago: "transferencia",
-            referencia: referencia || `${banco}-${fecha}-${importe}`,
-            notas: concepto ? `${banco}: ${concepto}` : `Importado de ${banco}`,
-            aplicar_automatico: true,
-          },
-          serviceClient
-        );
-        pagoProvId = resPago.pago.id;
-        estadoMov = "asignado";
-      }
-
+      // D6: Guardar PRIMERO el movimiento como pendiente (si falla, nunca queda un pago huérfano)
       const { data: movCreado, error: errMov } = await supabase
         .from("cxp_movimientos_bancarios")
         .insert([
@@ -1075,9 +1073,9 @@ export async function importarMovimientosBancariosMotor(
             cuenta_retiro,
             referencia,
             huella_dedup: huella,
-            estado: estadoMov,
-            proveedor_id: provAutoId,
-            pago_proveedor_id: pagoProvId,
+            estado: "pendiente",
+            proveedor_id: null,
+            pago_proveedor_id: null,
           },
         ])
         .select("id")
@@ -1093,6 +1091,25 @@ export async function importarMovimientosBancariosMotor(
       }
 
       huellasSet.add(huella);
+
+      const provAutoId = buscarProveedorAuto(cuenta_destino, concepto);
+      let pagoProvId: string | null = null;
+      let estadoMov: "asignado" | "pendiente" = "pendiente";
+
+      // Si hubo proveedor automático, asignar el movimiento ya guardado (registra el pago y lo marca asignado)
+      if (provAutoId) {
+        const resAsig = await asignarMovimientoBancarioMotor(
+          supabase,
+          orgId,
+          userId,
+          movCreado.id,
+          { proveedor_id: provAutoId, guardar_cuenta: false },
+          serviceClient
+        );
+        pagoProvId = resAsig.pago_proveedor_id;
+        estadoMov = "asignado";
+      }
+
       importados++;
       if (estadoMov === "asignado") asignados_auto++;
       else en_bandeja++;
@@ -1123,14 +1140,15 @@ export async function listarMovimientosBancariosMotor(
   orgId: string,
   estado: "pendiente" | "asignado" | "no_proveedor" | "todos" = "pendiente"
 ) {
-  let q = supabase
-    .from("cxp_movimientos_bancarios")
-    .select("*")
-    .eq("organizacion_id", orgId);
-  if (estado !== "todos") q = q.eq("estado", estado);
-  const { data, error } = await q.order("fecha", { ascending: false }).limit(500);
-  if (error) throw new Error(error.message);
-  return data || [];
+  // D7: Cargar todos los movimientos en lotes de 1000 sin cortar en 500
+  return await cargarTodosEnLotesB2((from, to) => {
+    let q = supabase
+      .from("cxp_movimientos_bancarios")
+      .select("*")
+      .eq("organizacion_id", orgId);
+    if (estado !== "todos") q = q.eq("estado", estado);
+    return q.order("fecha", { ascending: false }).order("id", { ascending: false }).range(from, to);
+  });
 }
 
 export async function asignarMovimientoBancarioMotor(
@@ -1141,70 +1159,113 @@ export async function asignarMovimientoBancarioMotor(
   payload: { proveedor_id: string; guardar_cuenta?: boolean; alias_cuenta?: string | null },
   serviceClient?: any
 ) {
-  const { data: mov, error: errMov } = await supabase
-    .from("cxp_movimientos_bancarios")
-    .select("*")
-    .eq("id", movimientoId)
-    .eq("organizacion_id", orgId)
-    .maybeSingle();
+  const rpcClient = serviceClient || supabase;
+  let pagoProvId: string;
+  let totalAplicado = 0;
+  let saldoAFavor = 0;
+  let movRefParaCuenta: any = null;
 
-  if (errMov || !mov) {
-    const err: any = new Error("Movimiento bancario no encontrado");
-    err.status = 404;
-    throw err;
+  if (typeof rpcClient?.rpc === "function") {
+    // D6: RPC atómica con bloqueo FOR UPDATE sobre cxp_movimientos_bancarios (inmune a doble clic)
+    const { data: resRpc, error: errRpc } = await rpcClient.rpc("asignar_movimiento_bancario", {
+      p_org: orgId,
+      p_movimiento_id: movimientoId,
+      p_proveedor_id: payload.proveedor_id,
+      p_usuario_id: userId,
+    });
+    if (errRpc) throw new Error(`Error RPC asignar_movimiento_bancario: ${errRpc.message}`);
+    if (!resRpc || !resRpc.exito) {
+      const err: any = new Error(resRpc?.mensaje || "No se pudo asignar el movimiento bancario");
+      err.status = resRpc?.error === "no_encontrado" ? 404 : resRpc?.error === "ya_asignado" ? 409 : 400;
+      throw err;
+    }
+    pagoProvId = resRpc.pago_proveedor_id;
+    totalAplicado = Number(resRpc.total_aplicado || 0);
+    saldoAFavor = Number(resRpc.saldo_a_favor || 0);
+
+    if (payload.guardar_cuenta) {
+      const { data: movLeido } = await supabase
+        .from("cxp_movimientos_bancarios")
+        .select("banco, cuenta_destino")
+        .eq("id", movimientoId)
+        .eq("organizacion_id", orgId)
+        .maybeSingle();
+      movRefParaCuenta = movLeido;
+    }
+  } else {
+    const { data: mov, error: errMov } = await supabase
+      .from("cxp_movimientos_bancarios")
+      .select("*")
+      .eq("id", movimientoId)
+      .eq("organizacion_id", orgId)
+      .maybeSingle();
+
+    if (errMov || !mov) {
+      const err: any = new Error("Movimiento bancario no encontrado");
+      err.status = 404;
+      throw err;
+    }
+    if (mov.estado !== "pendiente" || mov.pago_proveedor_id) {
+      const err: any = new Error("Este movimiento ya fue asignado a un pago");
+      err.status = 409;
+      throw err;
+    }
+    movRefParaCuenta = mov;
+
+    // D5: Referencia de respaldo incluye el id del movimiento para evitar choque en pagos sin referencia
+    const refPago = mov.referencia || `${mov.banco}-${mov.id}`;
+
+    const resPago = await registrarPagoProveedorMotor(
+      supabase,
+      orgId,
+      userId,
+      {
+        proveedor_id: payload.proveedor_id,
+        fecha_pago: String(mov.fecha).slice(0, 10),
+        monto: Number(mov.importe),
+        moneda: mov.moneda || "MXN",
+        forma_pago: "transferencia",
+        referencia: refPago,
+        notas: mov.concepto ? `${mov.banco}: ${mov.concepto}` : `Importado de ${mov.banco}`,
+        aplicar_automatico: true,
+      },
+      serviceClient
+    );
+    pagoProvId = resPago.pago.id;
+    totalAplicado = resPago.total_aplicado;
+    saldoAFavor = resPago.saldo_a_favor;
+
+    const { error: errUpd } = await supabase
+      .from("cxp_movimientos_bancarios")
+      .update({
+        estado: "asignado",
+        proveedor_id: payload.proveedor_id,
+        pago_proveedor_id: pagoProvId,
+        updated_at: new Date().toISOString(),
+      })
+      .eq("id", movimientoId)
+      .eq("organizacion_id", orgId)
+      .eq("estado", "pendiente");
+    if (errUpd) throw new Error(errUpd.message);
   }
-  if (mov.estado === "asignado" && mov.pago_proveedor_id) {
-    const err: any = new Error("Este movimiento ya fue asignado a un pago");
-    err.status = 409;
-    throw err;
-  }
-
-  const resPago = await registrarPagoProveedorMotor(
-    supabase,
-    orgId,
-    userId,
-    {
-      proveedor_id: payload.proveedor_id,
-      fecha_pago: String(mov.fecha).slice(0, 10),
-      monto: Number(mov.importe),
-      moneda: mov.moneda || "MXN",
-      forma_pago: "transferencia",
-      referencia: mov.referencia || `${mov.banco}-${mov.fecha}-${mov.importe}`,
-      notas: mov.concepto ? `${mov.banco}: ${mov.concepto}` : `Importado de ${mov.banco}`,
-      aplicar_automatico: true,
-    },
-    serviceClient
-  );
-
-  const { error: errUpd } = await supabase
-    .from("cxp_movimientos_bancarios")
-    .update({
-      estado: "asignado",
-      proveedor_id: payload.proveedor_id,
-      pago_proveedor_id: resPago.pago.id,
-      updated_at: new Date().toISOString(),
-    })
-    .eq("id", movimientoId)
-    .eq("organizacion_id", orgId);
-  if (errUpd) throw new Error(errUpd.message);
 
   let cuentaGuardada = null;
-  if (payload.guardar_cuenta && mov.cuenta_destino) {
-    const dig = soloDigitos(mov.cuenta_destino);
+  if (payload.guardar_cuenta && movRefParaCuenta?.cuenta_destino) {
+    const dig = soloDigitos(movRefParaCuenta.cuenta_destino);
     cuentaGuardada = await guardarCuentaBancariaProveedorMotor(supabase, orgId, payload.proveedor_id, {
-      banco: mov.banco,
-      cuenta: dig.length <= 16 ? mov.cuenta_destino : null,
-      clabe: dig.length >= 18 ? mov.cuenta_destino : null,
-      alias: payload.alias_cuenta || `Cuenta ${mov.banco}`,
+      banco: movRefParaCuenta.banco,
+      cuenta: dig.length <= 16 ? movRefParaCuenta.cuenta_destino : null,
+      clabe: dig.length >= 18 ? movRefParaCuenta.cuenta_destino : null,
+      alias: payload.alias_cuenta || `Cuenta ${movRefParaCuenta.banco}`,
     });
   }
 
   return {
     exito: true,
     movimiento_id: movimientoId,
-    pago_proveedor_id: resPago.pago.id,
-    total_aplicado: resPago.total_aplicado,
-    saldo_a_favor: resPago.saldo_a_favor,
+    pago_proveedor_id: pagoProvId,
+    total_aplicado: totalAplicado,
+    saldo_a_favor: saldoAFavor,
     cuenta_guardada: cuentaGuardada,
   };
 }

@@ -6,6 +6,7 @@ import {
   importarNotasCreditoXMLMotor,
   guardarCuentaBancariaProveedorMotor,
   importarMovimientosBancariosMotor,
+  listarMovimientosBancariosMotor,
   asignarMovimientoBancarioMotor,
   descartarMovimientoBancarioMotor,
   sugerirNotasRemisionParaXmlMotor,
@@ -16,8 +17,10 @@ import {
   registrarPagoProveedorMotor,
   reaplicarPagoProveedorMotor,
   obtenerConciliacionGeneralMotor,
+  obtenerDetalleConciliacionProveedorMotor,
   calcularEstadoFiscalFactura,
 } from "./conciliacion_cxp.ts";
+import { cancelarFactura } from "./cuentas_por_pagar.ts";
 import { importarPagosEnLotes } from "../../../../src/app/utils/conciliacionLotes.ts";
 import {
   construirFilasEstadoCuentaExcel,
@@ -27,7 +30,13 @@ import {
 const ORG_ID = "org-leolca-b2";
 const RFC_LEOLCA = "LEO010101AAA";
 
-function createFakeB2Client(seed: Partial<Record<string, any[]>> = {}) {
+function createFakeB2Client(
+  seed: Partial<Record<string, any[]>> = {},
+  hooks?: {
+    onInsert?: (table: string, rows: any[]) => { message: string; code?: string } | null;
+    onSelect?: (table: string) => { message: string } | null;
+  }
+) {
   let seq = 1;
   const db: Record<string, any[]> = {
     ajustes: [{ id: ORG_ID, data: { rfc: RFC_LEOLCA } }],
@@ -75,6 +84,18 @@ function createFakeB2Client(seed: Partial<Record<string, any[]>> = {}) {
         factura: db.facturas_proveedor.find((f) => f.id === p.factura_id) || null,
       }));
     }
+    if (table === "cxp_notas_credito_aplicaciones") {
+      return db.cxp_notas_credito_aplicaciones.map((a) => ({
+        ...a,
+        nota: db.cxp_notas_credito.find((n) => n.id === a.nota_credito_id) || null,
+      }));
+    }
+    if (table === "facturas_proveedor") {
+      return db.facturas_proveedor.map((f) => ({
+        ...f,
+        pagos: db.pagos_factura.filter((p) => p.factura_id === f.id),
+      }));
+    }
     return db[table] || [];
   }
 
@@ -109,6 +130,9 @@ function createFakeB2Client(seed: Partial<Record<string, any[]>> = {}) {
         filters.push((r) => String(r[col] || "").toLowerCase() === target);
         return api;
       },
+      or(_expr: string) {
+        return api;
+      },
       order(col: string, opts?: { ascending?: boolean }) { orders.push({ col, asc: opts?.ascending !== false }); return api; },
       range(from: number, to: number) { rangeFrom = from; rangeTo = to; return api; },
       limit(n: number) { limitN = n; return api; },
@@ -119,7 +143,10 @@ function createFakeB2Client(seed: Partial<Record<string, any[]>> = {}) {
           let result: any[] = [];
           if (op === "insert") {
             const arr = db[table] || (db[table] = []);
-            const inserted = (Array.isArray(payload) ? payload : [payload]).map((item) => ({
+            const rowsToInsert = Array.isArray(payload) ? payload : [payload];
+            const hookErr = hooks?.onInsert?.(table, rowsToInsert);
+            if (hookErr) return resolve({ data: null, error: hookErr });
+            const inserted = rowsToInsert.map((item) => ({
               id: item.id || `${table}-${seq++}`,
               created_at: new Date().toISOString(),
               anulado: false,
@@ -149,6 +176,8 @@ function createFakeB2Client(seed: Partial<Record<string, any[]>> = {}) {
             db[table] = kept;
             result = deleted;
           } else {
+            const selErr = hooks?.onSelect?.(table);
+            if (selErr) return resolve({ data: null, error: selErr });
             result = getRows(table).filter((r) => filters.every((fn) => fn(r)));
             if (orders.length > 0) {
               result.sort((a, b) => {
@@ -526,4 +555,134 @@ Deno.test("B2-D/E: Complementos por pedir y columnas exactas del Excel (Estado d
     "Notas de crédito",
     "Saldo por pagar",
   ]);
+});
+
+// ── PRUEBAS BLOQUE 2 · RONDA 2 (D3-D8) ──
+
+Deno.test("B2-R2-D3/D4: Nota sin proveedor hereda proveedor de factura y cuadra conciliación; cancelar factura con nota es rechazado", async () => {
+  const client = createFakeB2Client({
+    proveedores: [{ id: "p1", organizacion_id: ORG_ID, nombre: "ACEROS", rfc: "ACE010101AAA", activo: true }],
+    facturas_proveedor: [
+      { id: "f1", organizacion_id: ORG_ID, proveedor_id: "p1", folio: "F-1000", fecha_emision: "2026-01-10", fecha_vencimiento: "2026-02-09", moneda: "MXN", importe: 1000, estado: "abierta" },
+    ],
+  });
+
+  // D3: Registrar nota con proveedor_id = null aplicada a f1 -> hereda p1 y conciliación da 700
+  await registrarNotaCreditoMotor(client, ORG_ID, "u1", {
+    proveedor_id: null,
+    tipo: "nota_credito",
+    fecha: "2026-01-15",
+    folio: "NC-SIN-PROV",
+    importe: 300,
+    aplicaciones: [{ factura_id: "f1", monto: 300 }],
+  });
+  assertEquals(client.db.cxp_notas_credito[0].proveedor_id, "p1");
+
+  const conc = await obtenerConciliacionGeneralMotor(client, ORG_ID, { desde: "2026-01-01", hasta: "2026-01-31" });
+  assertEquals(conc.proveedores[0].saldo, 700);
+  assertEquals(conc.proveedores[0].total_notas_credito, 300);
+
+  // D4: Intentar cancelar f1 con nota activa -> rechazado con mensaje exacto
+  await assertRejects(
+    async () => {
+      await cancelarFactura(client, ORG_ID, "f1");
+    },
+    Error,
+    "Cancela o reasigna las notas de crédito antes de cancelar la factura"
+  );
+});
+
+Deno.test("B2-R2-D5: Dos cargos idénticos sin referencia generan 2 movimientos y 2 pagos; reimportar -> 0 nuevos", async () => {
+  const client = createFakeB2Client({
+    proveedores: [{ id: "p1", organizacion_id: ORG_ID, nombre: "LAMINAS DEL NORTE", rfc: "LAM010101AAA", activo: true }],
+  });
+
+  const archivo = [
+    { fila: 2, fecha: "01/12/2026", cargo: 18000, concepto: "TRASPASO LAMINAS DEL NORTE", referencia: "" },
+    { fila: 3, fecha: "01/12/2026", cargo: 18000, concepto: "TRASPASO LAMINAS DEL NORTE", referencia: "" },
+  ];
+
+  const r1 = await importarMovimientosBancariosMotor(client, ORG_ID, "u1", { banco: "BBVA", filas: archivo });
+  assertEquals(r1.importados, 2);
+  assertEquals(r1.asignados_auto, 2);
+  assertEquals(client.db.cxp_movimientos_bancarios.length, 2);
+  assertEquals(client.db.cxp_pagos_proveedor.length, 2);
+
+  // Reimportar el mismo archivo -> 0 nuevos, 2 duplicados
+  const r2 = await importarMovimientosBancariosMotor(client, ORG_ID, "u1", { banco: "BBVA", filas: archivo });
+  assertEquals(r2.importados, 0);
+  assertEquals(r2.duplicados, 2);
+  assertEquals(client.db.cxp_pagos_proveedor.length, 2);
+});
+
+Deno.test("B2-R2-D6: Falla inyectada al guardar el movimiento bancario NO deja un pago huérfano", async () => {
+  const client = createFakeB2Client(
+    {
+      proveedores: [{ id: "p1", organizacion_id: ORG_ID, nombre: "LAMINAS DEL NORTE", rfc: "LAM010101AAA", activo: true }],
+    },
+    {
+      onInsert(table) {
+        if (table === "cxp_movimientos_bancarios") {
+          return { message: "Error simulado al insertar movimiento bancario" };
+        }
+        return null;
+      },
+    }
+  );
+
+  const res = await importarMovimientosBancariosMotor(client, ORG_ID, "u1", {
+    banco: "BBVA",
+    filas: [{ fila: 2, fecha: "01/12/2026", cargo: 18000, concepto: "SPEI LAMINAS DEL NORTE", referencia: "FOLIO-1" }],
+  });
+  assertEquals(res.errores, 1);
+  assertEquals(res.importados, 0);
+  // Ningún pago huérfano debe haberse creado
+  assertEquals(client.db.cxp_pagos_proveedor.length, 0);
+});
+
+Deno.test("B2-R2-D7: Bandeja con 700 movimientos pendientes devuelve los 700 (no corta en 500)", async () => {
+  const movs700 = Array.from({ length: 700 }, (_, i) => ({
+    id: `mov-${String(i + 1).padStart(4, "0")}`,
+    organizacion_id: ORG_ID,
+    banco: "BBVA",
+    fecha: "2026-01-15",
+    importe: 500,
+    moneda: "MXN",
+    concepto: `Cargo ${i + 1}`,
+    huella_dedup: `bbva|2026-01-15|500.00|r${i + 1}|`,
+    estado: "pendiente",
+  }));
+  const client = createFakeB2Client({ cxp_movimientos_bancarios: movs700 });
+  const lista = await listarMovimientosBancariosMotor(client, ORG_ID, "pendiente");
+  assertEquals(lista.length, 700);
+});
+
+Deno.test("B2-R2-D8: Falla inyectada en cxp_notas_credito propaga error en conciliación (no devuelve saldo sin notas)", async () => {
+  const client = createFakeB2Client(
+    {
+      proveedores: [{ id: "p1", organizacion_id: ORG_ID, nombre: "ACEROS", rfc: "ACE010101AAA", activo: true }],
+    },
+    {
+      onSelect(table) {
+        if (table === "cxp_notas_credito") return { message: "Falla simulada en tabla cxp_notas_credito" };
+        return null;
+      },
+    }
+  );
+
+  await assertRejects(
+    async () => {
+      await obtenerConciliacionGeneralMotor(client, ORG_ID, { desde: "2026-01-01", hasta: "2026-01-31" });
+    },
+    Error,
+    "Falla simulada en tabla cxp_notas_credito"
+  );
+
+  await assertRejects(
+    async () => {
+      await obtenerDetalleConciliacionProveedorMotor(client, ORG_ID, "p1", { desde: "2026-01-01", hasta: "2026-01-31" });
+    },
+    Error,
+    "Falla simulada en tabla cxp_notas_credito"
+  );
 });

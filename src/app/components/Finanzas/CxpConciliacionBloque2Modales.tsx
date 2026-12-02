@@ -410,17 +410,31 @@ export function ModalEstadoCuentaBanco({
         body: JSON.stringify({ banco, mapeo }),
       });
 
-      const filasMapeadas = rowsRaw.map((r, idx) => ({
-        fila: idx + 2,
-        fecha: r[mapeo.col_fecha],
-        cargo: r[mapeo.col_cargo],
-        abono: mapeo.col_abono ? r[mapeo.col_abono] : '',
-        concepto: mapeo.col_concepto ? r[mapeo.col_concepto] : '',
-        cuenta_destino: mapeo.col_cuenta_destino ? r[mapeo.col_cuenta_destino] : '',
-        referencia: mapeo.col_referencia ? r[mapeo.col_referencia] : '',
-        cuenta_retiro: mapeo.col_cuenta_retiro ? r[mapeo.col_cuenta_retiro] : '',
-        moneda: 'MXN',
-      }));
+      const contOcc = new Map<string, number>();
+      const filasMapeadas = rowsRaw.map((r, idx) => {
+        const refVal = mapeo.col_referencia ? String(r[mapeo.col_referencia] ?? '').trim() : '';
+        const fechaVal = String(r[mapeo.col_fecha] ?? '').trim();
+        const cargoVal = String(r[mapeo.col_cargo] ?? '').replace(/[$,\s]/g, '').trim();
+        const retVal = mapeo.col_cuenta_retiro ? String(r[mapeo.col_cuenta_retiro] ?? '').replace(/\D+/g, '') : '';
+        let ocurrencia: number | undefined = undefined;
+        if (!refVal) {
+          const k = `${banco}|${fechaVal}|${cargoVal}|${retVal}`;
+          ocurrencia = (contOcc.get(k) || 0) + 1;
+          contOcc.set(k, ocurrencia);
+        }
+        return {
+          fila: idx + 2,
+          fecha: r[mapeo.col_fecha],
+          cargo: r[mapeo.col_cargo],
+          abono: mapeo.col_abono ? r[mapeo.col_abono] : '',
+          concepto: mapeo.col_concepto ? r[mapeo.col_concepto] : '',
+          cuenta_destino: mapeo.col_cuenta_destino ? r[mapeo.col_cuenta_destino] : '',
+          referencia: refVal,
+          cuenta_retiro: mapeo.col_cuenta_retiro ? r[mapeo.col_cuenta_retiro] : '',
+          moneda: 'MXN',
+          ocurrencia,
+        };
+      });
 
       let asignadosAuto = 0;
       let enBandeja = 0;

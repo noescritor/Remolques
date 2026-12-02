@@ -81,3 +81,32 @@
 3. Hacer **Rebuild** de `remolques-api` en EasyPanel.
 4. Hacer **Rebuild** de `remolques-web` en EasyPanel.
 5. Capturar el RFC de la empresa en **Ajustes** antes de importar XML de REP o Notas de Crédito tipo E.
+
+
+---
+
+## Ronda 2 — Correcciones a la revisión de Claude (sobre `09aec77`)
+
+### D1 y D2. `guardar_factura_con_partidas` con notas de crédito activas y anuladas
+- En `supabase/migrations/20261202_02_conciliacion_cxp_bloque2.sql` se actualizó `guardar_factura_con_partidas`:
+  - **D1:** Trata las notas de crédito activas asignadas a partidas igual que los pagos activos (permite partidas idénticas; si no, rechaza con `"Cancela las notas de crédito aplicadas antes de modificar las partidas"`). Antes de borrar partidas, limpia las filas de `cxp_notas_credito_partidas` de aplicaciones/notas anuladas para evitar violación de `cxp_notas_credito_partidas_partida_id_fkey`.
+  - **D2:** Los candados de importe (`nuevo_total_menor_que_pagado`), moneda y proveedor ahora validan contra `pagado + notas_credito` vigentes (imposible dejar saldo negativo).
+
+### D3. Nota de crédito sin proveedor hereda proveedor único de las facturas
+- En `registrar_nota_credito` y `aplicar_nota_credito` (SQL y fallback TS): si `proveedor_id` es `NULL` y hay aplicaciones, toma el proveedor de la primera factura, exige que todas las facturas aplicadas sean del mismo proveedor y guarda `proveedor_id` en `cxp_notas_credito` para que la conciliación siempre cuadre con la suma de saldos de facturas.
+
+### D4. Bloqueo de cancelación de factura con notas activas
+- `cancelarFactura` (`motor/cuentas_por_pagar.ts`) consulta `cxp_notas_credito_aplicaciones` vigentes y bloquea con HTTP 409: `"Cancela o reasigna las notas de crédito antes de cancelar la factura"`.
+
+### D5, D6 y D7. Importador y bandeja bancaria (BBVA / HSBC)
+- **D5:** Cuando falta referencia, `huellaMovimientoBancario` agrega el número de ocurrencia (`#1`, `#2`, …) dentro del archivo (calculado también en `CxpConciliacionBloque2Modales.tsx` sobre el archivo completo antes de partir en lotes), y la referencia de respaldo del pago usa `${banco}-${movimiento_id}` para que dos transferencias legítimas iguales el mismo día no choquen y reimportar el mismo archivo dé 0 nuevos.
+- **D6:** `importarMovimientosBancariosMotor` guarda primero el movimiento como `pendiente`, luego registra el pago y al final lo marca `asignado` vía la nueva RPC atómica `asignar_movimiento_bancario` (con bloqueo `FOR UPDATE` sobre `cxp_movimientos_bancarios` que evita doble clic). Si falla guardar el movimiento, nunca queda un pago huérfano.
+- **D7:** `listarMovimientosBancariosMotor` usa `cargarTodosEnLotesB2` (lotes de 1,000) en lugar de `.limit(500)`.
+
+### D8. Sin errores tragados en conciliación
+- Se eliminaron los 4 `.catch(() => [])` en las consultas a `cxp_notas_credito` en `obtenerConciliacionGeneralMotor` y `obtenerDetalleConciliacionProveedorMotor` (`motor/conciliacion_cxp.ts`).
+
+### Verificación Ronda 2
+- **Postgres 17 local:** migración `20261202_02_conciliacion_cxp_bloque2.sql` corrida **2 veces seguidas** (`OK`); D1a rechaza con `"Cancela las notas de crédito aplicadas antes de modificar las partidas"`; D2 rechaza bajar importe a 100 con nota de 160; D1b tras cancelar nota permite editar partidas (`ok = true`); D3 guarda `proveedor_id` en la nota y rechaza mezcla de proveedores (`proveedor_distinto`); D6 bloquea doble clic (`ya_asignado`).
+- **Pruebas Deno (`conciliacion_cxp_bloque2.test.ts`):** 11/11 pasan (incluyendo `B2-R2-D3/D4`, `B2-R2-D5`, `B2-R2-D6`, `B2-R2-D7` con 700 pendientes y `B2-R2-D8`).
+- **`node scripts/verificar.mjs --limpio`:** 11/11 TODO OK.
