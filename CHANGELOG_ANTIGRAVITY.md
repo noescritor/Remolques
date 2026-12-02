@@ -3,6 +3,22 @@
 Bitácora obligatoria para cualquier cambio hecho con Antigravity o Claude Code.
 Formato: entradas nuevas **arriba**.
 
+## 2026-12-02 - Conciliación de proveedores CxP (enero a la fecha, pagos sin factura / Excel y complementos de pago REP)
+**Herramienta:** Antigravity  
+**Tipo:** feat (migración aditiva `20261202_01_conciliacion_cxp.sql` con tablas `cxp_pagos_proveedor`, `cxp_complementos_pago`, `cxp_complementos_pago_pagos`, `cxp_complementos_pago_doctos`, columnas `pagos_factura.pago_proveedor_id` y `facturas_proveedor.metodo_pago_manual` + RLS; diagnóstico solo lectura en `COORDINACION/SQL_PARA_LUIS/2026-12-02-CONCILIACION/diagnostico.sql`; motor `motor/conciliacion_cxp.ts` con pagos al proveedor FIFO + saldo a favor + re-aplicación manual + anulación en cascada + importación Excel/CSV con vista previa y deduplicación + parser XML SAT REP 2.0/1.0 + amarre por UUID + estados fiscales y alertas día 5 / diferencia > \$0.05 + conciliación por proveedor y mes con carga por lotes >1000 y separación MXN/USD; 9 rutas Hono en `index.ts`; panel contable `CxpConciliacionContablePanel.tsx` integrado en `CxpConciliacionTab.tsx` con exportación Excel; 6 pruebas unitarias/integración en `motor/conciliacion_cxp.test.ts`; tabla heredada `pagos_proveedor` intacta)  
+**Rama:** `conciliacion-cxp-2026-12-02`  
+**Referencia auditoría:** `COORDINACION/REPORTES/CONCILIACION_CXP_REPORTE_ANTY.md`  
+**Archivos tocados:**  
+- `supabase/migrations/20261202_01_conciliacion_cxp.sql`, `COORDINACION/SQL_PARA_LUIS/2026-12-02-CONCILIACION/diagnostico.sql`
+- `supabase/functions/make-server-feea4382/motor/conciliacion_cxp.ts`, `supabase/functions/make-server-feea4382/motor/conciliacion_cxp.test.ts`, `supabase/functions/make-server-feea4382/index.ts`
+- `src/app/components/Finanzas/CxpConciliacionContablePanel.tsx`, `src/app/components/Finanzas/CxpConciliacionTab.tsx`
+- `COORDINACION/REPORTES/CONCILIACION_CXP_REPORTE_ANTY.md`, `CHANGELOG_ANTIGRAVITY.md`
+**Acciones manuales pendientes:**  
+- 1) Ejecutar `COORDINACION/SQL_PARA_LUIS/2026-12-02-CONCILIACION/diagnostico.sql` en Supabase (solo lectura) para revisar universo de facturas.
+- 2) Ejecutar `supabase/migrations/20261202_01_conciliacion_cxp.sql` en el SQL Editor de Supabase (verificada 2x idempotente en Postgres 17 local).
+- 3) Rebuild de `remolques-api` en EasyPanel.
+- 4) Rebuild de `remolques-web` en EasyPanel.
+
 ## 2026-11-30 - Portal y errores (Ronda 2: D1 volumen real de góndola en grupos y D2 columnas de items_cotizacion)
 **Herramienta:** Antigravity  
 **Tipo:** fix (D1: `sanitizarGruposConfiguracion` en `motor/portal_publico.ts` conserva solo `volumen` y `tina_material` con sus formas reales —escalar, objeto o arreglo— y lista blanca estricta de subcampos `opcion, clave, m3, raw, valor, texto, cantidad, marca, medida`, sin perder `{opcion:"personalizado", m3, raw}` ni `{opcion:"m3_30"}` y bloqueando centinelas de costo dentro de esos objetos; D2: agregadas `numero_proyecto, incluir_setup, meses_cobrados, asientos_extra` al `select` de `items_cotizacion` en `GET /portal/:token`; pruebas `R2-D1` y `R2-D2` en `portal_publico_rutas.test.ts` usando `valorDesdeTextoVolumen` y mock que respeta `select`)  

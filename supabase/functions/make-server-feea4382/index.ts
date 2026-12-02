@@ -167,6 +167,17 @@ import {
   obtenerReporteFacturacion,
 } from "./motor/cuentas_por_pagar.ts";
 import {
+  registrarPagoProveedorMotor,
+  reaplicarPagoProveedorMotor,
+  anularPagoProveedorMotor,
+  previsualizarImportacionPagosMotor,
+  importarPagosProveedorMotor,
+  importarComplementosPagoMotor,
+  obtenerConciliacionGeneralMotor,
+  obtenerDetalleConciliacionProveedorMotor,
+  marcarMetodoPagoFacturaMotor,
+} from "./motor/conciliacion_cxp.ts";
+import {
   listarDespieceOT,
   generarDespieceOT,
   registrarEntrega,
@@ -4790,6 +4801,146 @@ app.post("/cxp/cfdi/previsualizar", async (c) => {
     const body = await c.req.json();
 
     const resultado = await previsualizarCFDIsMotor(supabase, orgId, body.archivos);
+    return c.json(resultado);
+  } catch (err: any) {
+    const { status, body } = formatearErrorRespuesta(err);
+    return c.json(body, status as any);
+  }
+});
+
+// 8b. Conciliación de proveedores (enero a la fecha), pagos sin factura, Excel/CSV y REP (2026-12-02)
+app.get("/cxp/conciliacion", async (c) => {
+  try {
+    const supabase = (c as any).get("supabase") as any;
+    const orgId = (c as any).get("organizacionId") as string;
+    const q = c.req.query();
+    const resultado = await obtenerConciliacionGeneralMotor(supabase, orgId, {
+      desde: q.desde || undefined,
+      hasta: q.hasta || undefined,
+      proveedor_id: q.proveedor_id || undefined,
+      moneda: (q.moneda as any) || "todas",
+      estado_fiscal: q.estado_fiscal || "todos",
+      busqueda: q.busqueda || undefined,
+      page: q.page ? Number(q.page) : 1,
+      page_size: q.page_size ? Number(q.page_size) : 50,
+    });
+    return c.json(resultado);
+  } catch (err: any) {
+    const { status, body } = formatearErrorRespuesta(err);
+    return c.json(body, status as any);
+  }
+});
+
+app.get("/cxp/conciliacion/proveedores/:id", async (c) => {
+  try {
+    const supabase = (c as any).get("supabase") as any;
+    const orgId = (c as any).get("organizacionId") as string;
+    const id = c.req.param("id");
+    const q = c.req.query();
+    const resultado = await obtenerDetalleConciliacionProveedorMotor(supabase, orgId, id, {
+      desde: q.desde || undefined,
+      hasta: q.hasta || undefined,
+      moneda: (q.moneda as any) || "todas",
+      estado_fiscal: q.estado_fiscal || "todos",
+      page: q.page ? Number(q.page) : 1,
+      page_size: q.page_size ? Number(q.page_size) : 50,
+    });
+    return c.json(resultado);
+  } catch (err: any) {
+    const { status, body } = formatearErrorRespuesta(err);
+    return c.json(body, status as any);
+  }
+});
+
+app.post("/cxp/pagos-proveedor", async (c) => {
+  try {
+    const supabase = (c as any).get("supabase") as any;
+    const orgId = (c as any).get("organizacionId") as string;
+    const userId = (c as any).get("user")?.id || null;
+    const body = await c.req.json();
+    const resultado = await registrarPagoProveedorMotor(supabase, orgId, userId, body);
+    return c.json(resultado, 201);
+  } catch (err: any) {
+    const { status, body } = formatearErrorRespuesta(err);
+    return c.json(body, status as any);
+  }
+});
+
+app.put("/cxp/pagos-proveedor/:id/aplicacion", async (c) => {
+  try {
+    const supabase = (c as any).get("supabase") as any;
+    const orgId = (c as any).get("organizacionId") as string;
+    const id = c.req.param("id");
+    const body = await c.req.json();
+    const resultado = await reaplicarPagoProveedorMotor(supabase, orgId, id, body?.aplicaciones || []);
+    return c.json(resultado);
+  } catch (err: any) {
+    const { status, body } = formatearErrorRespuesta(err);
+    return c.json(body, status as any);
+  }
+});
+
+app.post("/cxp/pagos-proveedor/:id/anular", async (c) => {
+  try {
+    const supabase = (c as any).get("supabase") as any;
+    const orgId = (c as any).get("organizacionId") as string;
+    const id = c.req.param("id");
+    const body = await c.req.json();
+    const resultado = await anularPagoProveedorMotor(supabase, orgId, id, body?.motivo || "");
+    return c.json(resultado);
+  } catch (err: any) {
+    const { status, body } = formatearErrorRespuesta(err);
+    return c.json(body, status as any);
+  }
+});
+
+app.post("/cxp/pagos-proveedor/importar/previsualizar", async (c) => {
+  try {
+    const supabase = (c as any).get("supabase") as any;
+    const orgId = (c as any).get("organizacionId") as string;
+    const body = await c.req.json();
+    const resultado = await previsualizarImportacionPagosMotor(supabase, orgId, body?.filas || []);
+    return c.json(resultado);
+  } catch (err: any) {
+    const { status, body } = formatearErrorRespuesta(err);
+    return c.json(body, status as any);
+  }
+});
+
+app.post("/cxp/pagos-proveedor/importar", async (c) => {
+  try {
+    const supabase = (c as any).get("supabase") as any;
+    const orgId = (c as any).get("organizacionId") as string;
+    const userId = (c as any).get("user")?.id || null;
+    const body = await c.req.json();
+    const resultado = await importarPagosProveedorMotor(supabase, orgId, userId, body?.filas || []);
+    return c.json(resultado);
+  } catch (err: any) {
+    const { status, body } = formatearErrorRespuesta(err);
+    return c.json(body, status as any);
+  }
+});
+
+app.post("/cxp/rep/importar", async (c) => {
+  try {
+    const supabase = (c as any).get("supabase") as any;
+    const orgId = (c as any).get("organizacionId") as string;
+    const body = await c.req.json();
+    const resultado = await importarComplementosPagoMotor(supabase, orgId, body?.archivos || []);
+    return c.json(resultado);
+  } catch (err: any) {
+    const { status, body } = formatearErrorRespuesta(err);
+    return c.json(body, status as any);
+  }
+});
+
+app.patch("/cxp/facturas/:id/metodo-pago", async (c) => {
+  try {
+    const supabase = (c as any).get("supabase") as any;
+    const orgId = (c as any).get("organizacionId") as string;
+    const id = c.req.param("id");
+    const body = await c.req.json();
+    const resultado = await marcarMetodoPagoFacturaMotor(supabase, orgId, id, body?.metodo_pago_manual ?? null);
     return c.json(resultado);
   } catch (err: any) {
     const { status, body } = formatearErrorRespuesta(err);
