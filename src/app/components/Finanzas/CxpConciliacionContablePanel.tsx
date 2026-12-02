@@ -11,6 +11,7 @@ import { Tabs, TabsList, TabsTrigger, TabsContent } from '../ui/tabs';
 import {
   AlertCircle,
   AlertTriangle,
+  Building2,
   CheckCircle2,
   Download,
   Eye,
@@ -18,6 +19,7 @@ import {
   FileUp,
   Loader2,
   Plus,
+  ReceiptText,
   RefreshCw,
   Search,
   SlidersHorizontal,
@@ -28,6 +30,16 @@ import { BASE_URL } from '../../utils/api';
 import { supabase } from '../../utils/supabase/client';
 import { formatearMonedaDe, fechaLocalISO } from '../../utils/cuentasPorPagar';
 import { importarPagosEnLotes, TAMANO_LOTE_IMPORTACION_PAGOS } from '../../utils/conciliacionLotes';
+import {
+  construirFilasEstadoCuentaExcel,
+  construirFilasFacturasGeneralExcel,
+} from '../../utils/conciliacionExcel';
+import {
+  ModalNotasCredito,
+  ModalEstadoCuentaBanco,
+  ModalComplementosPorPedir,
+  ModalConvertirNotaRemision,
+} from './CxpConciliacionBloque2Modales';
 
 interface CxpConciliacionContablePanelProps {
   proveedores: any[];
@@ -39,6 +51,7 @@ const ETIQUETA_ESTADO_FISCAL: Record<string, { texto: string; clase: string }> =
   ppd_parcial: { texto: 'PPD parcial', clase: 'bg-amber-500/15 text-amber-600 dark:text-amber-400 border-amber-500/30' },
   ppd_sin_complemento: { texto: 'PPD sin REP', clase: 'bg-destructive/15 text-destructive border-destructive/30' },
   sin_xml: { texto: 'Sin XML', clase: 'bg-muted text-muted-foreground border-border' },
+  nota_sin_cfdi: { texto: 'Nota (sin CFDI)', clase: 'bg-purple-500/15 text-purple-600 dark:text-purple-400 border-purple-500/30' },
 };
 
 export function CxpConciliacionContablePanel({ proveedores }: CxpConciliacionContablePanelProps) {
@@ -101,6 +114,19 @@ export function CxpConciliacionContablePanel({ proveedores }: CxpConciliacionCon
   const [pagoAnular, setPagoAnular] = useState<any>(null);
   const [motivoAnular, setMotivoAnular] = useState<string>('');
   const [anulandoPago, setAnulandoPago] = useState(false);
+
+  // Modales Bloque 2
+  const [modalNotasOpen, setModalNotasOpen] = useState(false);
+  const [modalBancoOpen, setModalBancoOpen] = useState(false);
+  const [modalPedirRepOpen, setModalPedirRepOpen] = useState(false);
+  const [notaConvertir, setNotaConvertir] = useState<any>(null);
+
+  // Comparar estado de cuenta del proveedor (estados_cuenta_proveedor) y cuentas bancarias en detalle
+  const [ecProvSaldo, setEcProvSaldo] = useState('');
+  const [ecProvFecha, setEcProvFecha] = useState(hoy);
+  const [ecComparacion, setEcComparacion] = useState<any>(null);
+  const [cuentasProv, setCuentasProv] = useState<any[]>([]);
+  const [nuevaCuenta, setNuevaCuenta] = useState({ banco: 'BBVA', cuenta: '', clabe: '', alias: '' });
 
   useEffect(() => {
     const t = setTimeout(() => {
@@ -170,7 +196,20 @@ export function CxpConciliacionContablePanel({ proveedores }: CxpConciliacionCon
         const err = await res.json().catch(() => ({}));
         throw new Error(err.error || `Error ${res.status}`);
       }
-      setDetalleData(await res.json());
+      const jsonDetalle = await res.json();
+      setDetalleData(jsonDetalle);
+
+      // Cargar comparación contra estados_cuenta_proveedor y cuentas bancarias del proveedor
+      const [resConc, resCtas] = await Promise.all([
+        fetch(`${BASE_URL}/cxp/proveedores/${provId}/conciliacion?corte=${hasta}`, {
+          headers: { Authorization: `Bearer ${token}` },
+        }),
+        fetch(`${BASE_URL}/cxp/proveedores/${provId}/cuentas-bancarias`, {
+          headers: { Authorization: `Bearer ${token}` },
+        }),
+      ]);
+      if (resConc.ok) setEcComparacion(await resConc.json());
+      if (resCtas.ok) setCuentasProv(await resCtas.json());
     } catch (err: any) {
       setErrorDetalle(err?.message || 'No se pudo cargar el detalle del proveedor');
     } finally {
@@ -464,6 +503,70 @@ export function CxpConciliacionContablePanel({ proveedores }: CxpConciliacionCon
     }
   };
 
+  // ── Guardar estado de cuenta reportado por el proveedor (reusa estados_cuenta_proveedor) ──
+  const handleGuardarEstadoCuentaProv = async () => {
+    if (!detalleProvId) return;
+    const saldoNum = Number(ecProvSaldo);
+    if (!Number.isFinite(saldoNum)) return toast.error('Captura un saldo válido');
+    try {
+      const token = await getToken();
+      const res = await fetch(`${BASE_URL}/cxp/proveedores/${detalleProvId}/estados-cuenta`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+        body: JSON.stringify({ fecha: ecProvFecha, moneda: 'MXN', saldo: saldoNum }),
+      });
+      if (!res.ok) throw new Error('No se pudo guardar el estado de cuenta');
+      toast.success('Saldo del estado de cuenta guardado');
+      setEcProvSaldo('');
+      const resConc = await fetch(`${BASE_URL}/cxp/proveedores/${detalleProvId}/conciliacion?corte=${ecProvFecha}`, {
+        headers: { Authorization: `Bearer ${token}` },
+      });
+      if (resConc.ok) setEcComparacion(await resConc.json());
+    } catch (err: any) {
+      toast.error(err.message);
+    }
+  };
+
+  // ── Agregar cuenta bancaria al proveedor ──
+  const handleAgregarCuentaProv = async () => {
+    if (!detalleProvId) return;
+    if (!nuevaCuenta.cuenta && !nuevaCuenta.clabe) return toast.error('Captura cuenta o CLABE');
+    try {
+      const token = await getToken();
+      const res = await fetch(`${BASE_URL}/cxp/proveedores/${detalleProvId}/cuentas-bancarias`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+        body: JSON.stringify(nuevaCuenta),
+      });
+      const j = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(j.error || 'No se pudo guardar la cuenta');
+      toast.success('Cuenta bancaria guardada');
+      setNuevaCuenta({ banco: 'BBVA', cuenta: '', clabe: '', alias: '' });
+      const resCtas = await fetch(`${BASE_URL}/cxp/proveedores/${detalleProvId}/cuentas-bancarias`, {
+        headers: { Authorization: `Bearer ${token}` },
+      });
+      if (resCtas.ok) setCuentasProv(await resCtas.json());
+    } catch (err: any) {
+      toast.error(err.message);
+    }
+  };
+
+  // ── Exportar Estado de Cuenta de un proveedor (Excel) ──
+  const handleExportarEstadoCuentaProveedor = () => {
+    if (!detalleData) return;
+    const wb = XLSX.utils.book_new();
+    const filas = construirFilasEstadoCuentaExcel({
+      saldo_inicial: detalleData.resumen?.MXN?.saldo_inicial ?? 0,
+      fecha_desde: desde,
+      facturas: detalleData.facturas_todas || detalleData.facturas || [],
+      pagos: detalleData.pagos || [],
+      notas_credito: detalleData.notas_credito || [],
+    });
+    XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(filas), 'Estado de cuenta');
+    const slug = String(detalleData.proveedor?.nombre || 'Proveedor').replace(/[^a-zA-Z0-9]+/g, '_').slice(0, 30);
+    XLSX.writeFile(wb, `Estado_Cuenta_${slug}_${desde}_a_${hasta}.xlsx`);
+  };
+
   // ── Exportar Conciliación a Excel ──
   const handleExportarExcel = () => {
     if (!data) return;
@@ -478,6 +581,7 @@ export function CxpConciliacionContablePanel({ proveedores }: CxpConciliacionCon
       'Saldo inicial': hayFiltroFiscal ? '' : p.saldo_inicial ?? 0,
       Facturado: p.total_facturado,
       Pagado: hayFiltroFiscal ? '' : p.total_pagado,
+      'Notas de crédito': hayFiltroFiscal ? '' : p.total_notas_credito ?? 0,
       'Saldo final': hayFiltroFiscal ? '' : p.saldo,
       'Saldo a favor': hayFiltroFiscal ? '' : p.saldo_a_favor,
       PUE: p.pue,
@@ -489,7 +593,7 @@ export function CxpConciliacionContablePanel({ proveedores }: CxpConciliacionCon
 
     const tMxn = data?.totales_generales?.MXN;
     const tUsd = data?.totales_generales?.USD;
-    if (tMxn && (tMxn.num_facturas > 0 || tMxn.total_pagado > 0 || Math.abs(tMxn.saldo_inicial || 0) > 0.005)) {
+    if (tMxn && (tMxn.num_facturas > 0 || tMxn.total_pagado > 0 || (tMxn.total_notas_credito || 0) > 0 || Math.abs(tMxn.saldo_inicial || 0) > 0.005)) {
       hojaProv.push({
         Proveedor: 'TOTAL GENERAL MXN',
         RFC: '',
@@ -498,6 +602,7 @@ export function CxpConciliacionContablePanel({ proveedores }: CxpConciliacionCon
         'Saldo inicial': hayFiltroFiscal ? '' : tMxn.saldo_inicial ?? 0,
         Facturado: tMxn.total_facturado,
         Pagado: hayFiltroFiscal ? '' : tMxn.total_pagado,
+        'Notas de crédito': hayFiltroFiscal ? '' : tMxn.total_notas_credito ?? 0,
         'Saldo final': hayFiltroFiscal ? '' : tMxn.saldo,
         'Saldo a favor': hayFiltroFiscal ? '' : tMxn.saldo_a_favor,
         PUE: '',
@@ -507,7 +612,7 @@ export function CxpConciliacionContablePanel({ proveedores }: CxpConciliacionCon
         'Sin XML': '',
       });
     }
-    if (tUsd && (tUsd.num_facturas > 0 || tUsd.total_pagado > 0 || Math.abs(tUsd.saldo_inicial || 0) > 0.005)) {
+    if (tUsd && (tUsd.num_facturas > 0 || tUsd.total_pagado > 0 || (tUsd.total_notas_credito || 0) > 0 || Math.abs(tUsd.saldo_inicial || 0) > 0.005)) {
       hojaProv.push({
         Proveedor: 'TOTAL GENERAL USD',
         RFC: '',
@@ -516,6 +621,7 @@ export function CxpConciliacionContablePanel({ proveedores }: CxpConciliacionCon
         'Saldo inicial': hayFiltroFiscal ? '' : tUsd.saldo_inicial ?? 0,
         Facturado: tUsd.total_facturado,
         Pagado: hayFiltroFiscal ? '' : tUsd.total_pagado,
+        'Notas de crédito': hayFiltroFiscal ? '' : tUsd.total_notas_credito ?? 0,
         'Saldo final': hayFiltroFiscal ? '' : tUsd.saldo,
         'Saldo a favor': hayFiltroFiscal ? '' : tUsd.saldo_a_favor,
         PUE: '',
@@ -533,18 +639,22 @@ export function CxpConciliacionContablePanel({ proveedores }: CxpConciliacionCon
       'Saldo inicial': m.saldo_inicial ?? 0,
       Facturado: m.facturado,
       Pagado: m.pagado,
+      'Notas de crédito': m.notas_credito ?? 0,
       'Saldo del mes': m.saldo_mes,
       'Saldo acumulado': m.saldo_acumulado,
     }));
     XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(hojaMes), 'Por Mes');
+
+    const hojaFacturas = construirFilasFacturasGeneralExcel(data.facturas_rango || []);
+    XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(hojaFacturas), 'Facturas');
 
     XLSX.writeFile(wb, `Conciliacion_CxP_${desde}_a_${hasta}.xlsx`);
   };
 
   const rf = data?.resumen_fiscal || {};
   const filtroFiscalActivo = estadoFiscal !== 'todos';
-  const totMXN = data?.totales_generales?.MXN || { num_facturas: 0, saldo_inicial: 0, total_facturado: 0, total_pagado: 0, saldo: 0, saldo_a_favor: 0 };
-  const totUSD = data?.totales_generales?.USD || { num_facturas: 0, saldo_inicial: 0, total_facturado: 0, total_pagado: 0, saldo: 0, saldo_a_favor: 0 };
+  const totMXN = data?.totales_generales?.MXN || { num_facturas: 0, saldo_inicial: 0, total_facturado: 0, total_pagado: 0, total_notas_credito: 0, saldo: 0, saldo_a_favor: 0 };
+  const totUSD = data?.totales_generales?.USD || { num_facturas: 0, saldo_inicial: 0, total_facturado: 0, total_pagado: 0, total_notas_credito: 0, saldo: 0, saldo_a_favor: 0 };
 
   return (
     <div className="space-y-5">
@@ -562,11 +672,20 @@ export function CxpConciliacionContablePanel({ proveedores }: CxpConciliacionCon
               <Button size="sm" onClick={() => setModalPagoOpen(true)}>
                 <Plus className="h-4 w-4 mr-1.5" /> Registrar pago
               </Button>
+              <Button size="sm" variant="outline" onClick={() => setModalNotasOpen(true)}>
+                <ReceiptText className="h-4 w-4 mr-1.5" /> Notas de crédito
+              </Button>
+              <Button size="sm" variant="outline" onClick={() => setModalBancoOpen(true)}>
+                <Building2 className="h-4 w-4 mr-1.5" /> Banco (BBVA/HSBC)
+              </Button>
               <Button size="sm" variant="outline" onClick={() => setModalExcelOpen(true)}>
                 <FileSpreadsheet className="h-4 w-4 mr-1.5" /> Importar pagos Excel
               </Button>
               <Button size="sm" variant="outline" onClick={() => setModalRepOpen(true)}>
                 <FileUp className="h-4 w-4 mr-1.5" /> Importar REP (XML)
+              </Button>
+              <Button size="sm" variant="outline" onClick={() => setModalPedirRepOpen(true)}>
+                <AlertTriangle className="h-4 w-4 mr-1.5" /> Complementos por pedir
               </Button>
               <Button size="sm" variant="outline" onClick={handleExportarExcel} disabled={!data}>
                 <Download className="h-4 w-4 mr-1.5" /> Exportar Excel
@@ -605,6 +724,7 @@ export function CxpConciliacionContablePanel({ proveedores }: CxpConciliacionCon
                 <SelectItem value="ppd_parcial">PPD parcial</SelectItem>
                 <SelectItem value="ppd_sin_complemento">PPD sin complemento</SelectItem>
                 <SelectItem value="sin_xml">Sin XML</SelectItem>
+                <SelectItem value="nota_sin_cfdi">Nota (sin CFDI)</SelectItem>
                 <SelectItem value="alerta_sin_rep">Alerta: pagada sin REP</SelectItem>
                 <SelectItem value="alerta_diferencia">Alerta: diferencia REP</SelectItem>
               </SelectContent>
@@ -709,6 +829,7 @@ export function CxpConciliacionContablePanel({ proveedores }: CxpConciliacionCon
                     <th className="py-2.5 px-3 text-right">Saldo inicial</th>
                     <th className="py-2.5 px-3 text-right">Facturado</th>
                     <th className="py-2.5 px-3 text-right">Pagado</th>
+                    <th className="py-2.5 px-3 text-right">Notas de crédito</th>
                     <th className="py-2.5 px-3 text-right">Saldo final</th>
                     <th className="py-2.5 px-3 text-right">Saldo a favor</th>
                     <th className="py-2.5 px-3 text-left">PPD (Cerr / Parc / Sin REP)</th>
@@ -718,7 +839,7 @@ export function CxpConciliacionContablePanel({ proveedores }: CxpConciliacionCon
                 <tbody className="divide-y divide-border/60">
                   {(data?.proveedores || []).length === 0 ? (
                     <tr>
-                      <td colSpan={10} className="py-8 text-center text-muted-foreground">
+                      <td colSpan={11} className="py-8 text-center text-muted-foreground">
                         Sin movimientos en el rango seleccionado.
                       </td>
                     </tr>
@@ -739,6 +860,9 @@ export function CxpConciliacionContablePanel({ proveedores }: CxpConciliacionCon
                         <td className="py-2.5 px-3 text-right font-mono">{formatearMonedaDe(p.total_facturado, p.moneda)}</td>
                         <td className="py-2.5 px-3 text-right font-mono text-emerald-600 dark:text-emerald-400">
                           {filtroFiscalActivo ? '—' : formatearMonedaDe(p.total_pagado, p.moneda)}
+                        </td>
+                        <td className="py-2.5 px-3 text-right font-mono text-purple-600 dark:text-purple-400">
+                          {filtroFiscalActivo ? '—' : (p.total_notas_credito ?? 0) > 0 ? formatearMonedaDe(p.total_notas_credito, p.moneda) : '—'}
                         </td>
                         <td className="py-2.5 px-3 text-right font-mono font-semibold text-foreground">
                           {filtroFiscalActivo ? '—' : formatearMonedaDe(p.saldo, p.moneda)}
@@ -770,25 +894,27 @@ export function CxpConciliacionContablePanel({ proveedores }: CxpConciliacionCon
                   )}
                 </tbody>
                 <tfoot className="bg-muted/50 border-t-2 border-border font-semibold text-xs">
-                  {(totMXN.num_facturas > 0 || totMXN.total_pagado > 0 || Math.abs(totMXN.saldo_inicial || 0) > 0.005) && (
+                  {(totMXN.num_facturas > 0 || totMXN.total_pagado > 0 || (totMXN.total_notas_credito || 0) > 0 || Math.abs(totMXN.saldo_inicial || 0) > 0.005) && (
                     <tr>
                       <td className="py-2.5 px-3" colSpan={2}>TOTAL GENERAL MXN</td>
                       <td className="py-2.5 px-3 text-right font-mono">{totMXN.num_facturas}</td>
                       <td className="py-2.5 px-3 text-right font-mono">{filtroFiscalActivo ? '—' : formatearMonedaDe(totMXN.saldo_inicial ?? 0, 'MXN')}</td>
                       <td className="py-2.5 px-3 text-right font-mono">{formatearMonedaDe(totMXN.total_facturado, 'MXN')}</td>
                       <td className="py-2.5 px-3 text-right font-mono">{filtroFiscalActivo ? '—' : formatearMonedaDe(totMXN.total_pagado, 'MXN')}</td>
+                      <td className="py-2.5 px-3 text-right font-mono">{filtroFiscalActivo ? '—' : formatearMonedaDe(totMXN.total_notas_credito ?? 0, 'MXN')}</td>
                       <td className="py-2.5 px-3 text-right font-mono">{filtroFiscalActivo ? '—' : formatearMonedaDe(totMXN.saldo, 'MXN')}</td>
                       <td className="py-2.5 px-3 text-right font-mono">{filtroFiscalActivo ? '—' : formatearMonedaDe(totMXN.saldo_a_favor, 'MXN')}</td>
                       <td colSpan={2} />
                     </tr>
                   )}
-                  {(totUSD.num_facturas > 0 || totUSD.total_pagado > 0 || Math.abs(totUSD.saldo_inicial || 0) > 0.005) && (
+                  {(totUSD.num_facturas > 0 || totUSD.total_pagado > 0 || (totUSD.total_notas_credito || 0) > 0 || Math.abs(totUSD.saldo_inicial || 0) > 0.005) && (
                     <tr>
                       <td className="py-2.5 px-3" colSpan={2}>TOTAL GENERAL USD</td>
                       <td className="py-2.5 px-3 text-right font-mono">{totUSD.num_facturas}</td>
                       <td className="py-2.5 px-3 text-right font-mono">{filtroFiscalActivo ? '—' : formatearMonedaDe(totUSD.saldo_inicial ?? 0, 'USD')}</td>
                       <td className="py-2.5 px-3 text-right font-mono">{formatearMonedaDe(totUSD.total_facturado, 'USD')}</td>
                       <td className="py-2.5 px-3 text-right font-mono">{filtroFiscalActivo ? '—' : formatearMonedaDe(totUSD.total_pagado, 'USD')}</td>
+                      <td className="py-2.5 px-3 text-right font-mono">{filtroFiscalActivo ? '—' : formatearMonedaDe(totUSD.total_notas_credito ?? 0, 'USD')}</td>
                       <td className="py-2.5 px-3 text-right font-mono">{filtroFiscalActivo ? '—' : formatearMonedaDe(totUSD.saldo, 'USD')}</td>
                       <td className="py-2.5 px-3 text-right font-mono">{filtroFiscalActivo ? '—' : formatearMonedaDe(totUSD.saldo_a_favor, 'USD')}</td>
                       <td colSpan={2} />
@@ -1070,11 +1196,20 @@ export function CxpConciliacionContablePanel({ proveedores }: CxpConciliacionCon
       <Dialog open={Boolean(detalleProvId)} onOpenChange={(o) => { if (!o) setDetalleProvId(null); }}>
         <DialogContent className="bg-card border-border w-[96vw] max-w-5xl max-h-[90vh] overflow-y-auto">
           <DialogHeader>
-            <DialogTitle>{detalleData?.proveedor?.nombre || 'Detalle del proveedor'}</DialogTitle>
-            <DialogDescription>
-              {detalleData?.proveedor?.rfc ? `RFC: ${detalleData.proveedor.rfc} · ` : ''}
-              Rango: {desde} a {hasta}
-            </DialogDescription>
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <DialogTitle>{detalleData?.proveedor?.nombre || 'Detalle del proveedor'}</DialogTitle>
+                <DialogDescription>
+                  {detalleData?.proveedor?.rfc ? `RFC: ${detalleData.proveedor.rfc} · ` : ''}
+                  Rango: {desde} a {hasta}
+                </DialogDescription>
+              </div>
+              {detalleData && (
+                <Button size="sm" variant="outline" onClick={handleExportarEstadoCuentaProveedor}>
+                  <Download className="h-3.5 w-3.5 mr-1.5" /> Exportar Estado de cuenta
+                </Button>
+              )}
+            </div>
           </DialogHeader>
           {errorDetalle && (
             <div role="alert" className="rounded border border-destructive/30 bg-destructive/10 p-3 text-xs text-destructive flex items-center justify-between">
@@ -1094,6 +1229,7 @@ export function CxpConciliacionContablePanel({ proveedores }: CxpConciliacionCon
                 <TabsTrigger value="facturas">Facturas ({detalleData.total_facturas})</TabsTrigger>
                 <TabsTrigger value="pagos">Pagos ({detalleData.pagos?.length || 0})</TabsTrigger>
                 <TabsTrigger value="reps">Complementos REP ({detalleData.complementos?.length || 0})</TabsTrigger>
+                <TabsTrigger value="estado_cuenta">Estado de cuenta / Cuentas</TabsTrigger>
               </TabsList>
 
               <TabsContent value="facturas" className="space-y-3">
@@ -1122,7 +1258,7 @@ export function CxpConciliacionContablePanel({ proveedores }: CxpConciliacionCon
                             <td className="p-2 space-y-1">
                               <div className="flex flex-wrap items-center gap-1.5">
                                 <Badge variant="outline" className={badge.clase}>{badge.texto}</Badge>
-                                {f.estado_fiscal === 'sin_xml' && (
+                                {(f.estado_fiscal === 'sin_xml' || f.estado_fiscal === 'nota_sin_cfdi') && (
                                   <>
                                     <Button size="sm" variant="ghost" className="h-6 px-2 text-[11px]" onClick={() => handleMarcarMetodo(f.id, 'PUE')}>
                                       Marcar PUE
@@ -1130,17 +1266,22 @@ export function CxpConciliacionContablePanel({ proveedores }: CxpConciliacionCon
                                     <Button size="sm" variant="ghost" className="h-6 px-2 text-[11px]" onClick={() => handleMarcarMetodo(f.id, 'PPD')}>
                                       Marcar PPD
                                     </Button>
+                                    {!f.uuid_fiscal && (
+                                      <Button size="sm" variant="outline" className="h-6 px-2 text-[11px]" onClick={() => setNotaConvertir(f)}>
+                                        <FileUp className="h-3 w-3 mr-1" /> Convertir con XML
+                                      </Button>
+                                    )}
                                   </>
                                 )}
                               </div>
                               {f.alerta_pagada_sin_rep && (
                                 <div className="text-[11px] text-destructive flex items-center gap-1">
-                                  <AlertTriangle className="h-3 w-3" /> Pagada sin REP (plazo vencido {f.fecha_limite_rep})
+                                  <AlertTriangle className="h-3 w-3" /> Pedir complemento al proveedor (plazo vencido {f.fecha_limite_rep})
                                 </div>
                               )}
                               {f.alerta_diferencia_rep && (
                                 <div className="text-[11px] text-amber-600 flex items-center gap-1">
-                                  <AlertTriangle className="h-3 w-3" /> Diferencia REP: pagado {formatearMonedaDe(f.pagado, f.moneda)} vs REP {formatearMonedaDe(f.total_pagado_rep, f.moneda)}
+                                  <AlertTriangle className="h-3 w-3" /> Pedir complemento al proveedor: pagado {formatearMonedaDe(f.pagado, f.moneda)} vs REP {formatearMonedaDe(f.total_pagado_rep, f.moneda)}
                                 </div>
                               )}
                             </td>
@@ -1237,6 +1378,64 @@ export function CxpConciliacionContablePanel({ proveedores }: CxpConciliacionCon
                   ))
                 )}
               </TabsContent>
+
+              <TabsContent value="estado_cuenta" className="space-y-4">
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                  <Card className="bg-muted/20 border-border">
+                    <CardHeader className="pb-2">
+                      <CardTitle className="text-sm">Comparar contra estado de cuenta del proveedor</CardTitle>
+                    </CardHeader>
+                    <CardContent className="space-y-3 text-xs">
+                      <div className="grid grid-cols-2 gap-2">
+                        <div className="space-y-1">
+                          <Label className="text-xs">Fecha de corte</Label>
+                          <Input type="date" value={ecProvFecha} onChange={(e) => setEcProvFecha(e.target.value)} />
+                        </div>
+                        <div className="space-y-1">
+                          <Label className="text-xs">Saldo reportado (MXN)</Label>
+                          <Input type="number" step="0.01" placeholder="0.00" value={ecProvSaldo} onChange={(e) => setEcProvSaldo(e.target.value)} />
+                        </div>
+                      </div>
+                      <Button size="sm" onClick={handleGuardarEstadoCuentaProv}>Guardar y comparar</Button>
+                      {ecComparacion?.mxn && (
+                        <div className="rounded border border-border bg-card p-2.5 space-y-1 font-mono">
+                          <div>Saldo sistema ({ecComparacion.corte}): <strong>{formatearMonedaDe(ecComparacion.mxn.saldoLeolca ?? 0, 'MXN')}</strong></div>
+                          <div>Saldo proveedor: <strong>{ecComparacion.mxn.saldoProveedor !== null ? formatearMonedaDe(ecComparacion.mxn.saldoProveedor, 'MXN') : 'Sin capturar'}</strong></div>
+                          {ecComparacion.mxn.diferencia !== null && (
+                            <div className={Math.abs(ecComparacion.mxn.diferencia) > 0.05 ? 'text-destructive font-semibold' : 'text-emerald-600'}>
+                              Diferencia: {formatearMonedaDe(ecComparacion.mxn.diferencia, 'MXN')}
+                            </div>
+                          )}
+                        </div>
+                      )}
+                    </CardContent>
+                  </Card>
+
+                  <Card className="bg-muted/20 border-border">
+                    <CardHeader className="pb-2">
+                      <CardTitle className="text-sm">Cuentas bancarias del proveedor</CardTitle>
+                    </CardHeader>
+                    <CardContent className="space-y-3 text-xs">
+                      <div className="grid grid-cols-2 gap-2">
+                        <Input placeholder="Banco (BBVA/HSBC)" value={nuevaCuenta.banco} onChange={(e) => setNuevaCuenta({ ...nuevaCuenta, banco: e.target.value })} />
+                        <Input placeholder="Alias (opcional)" value={nuevaCuenta.alias} onChange={(e) => setNuevaCuenta({ ...nuevaCuenta, alias: e.target.value })} />
+                        <Input placeholder="Cuenta (10 dígitos)" value={nuevaCuenta.cuenta} onChange={(e) => setNuevaCuenta({ ...nuevaCuenta, cuenta: e.target.value })} />
+                        <Input placeholder="CLABE (18 dígitos)" value={nuevaCuenta.clabe} onChange={(e) => setNuevaCuenta({ ...nuevaCuenta, clabe: e.target.value })} />
+                      </div>
+                      <Button size="sm" variant="outline" onClick={handleAgregarCuentaProv}>
+                        <Plus className="h-3.5 w-3.5 mr-1" /> Agregar cuenta
+                      </Button>
+                      <div className="space-y-1">
+                        {cuentasProv.map((c) => (
+                          <div key={c.id} className="flex items-center justify-between border-t border-border/50 pt-1 font-mono">
+                            <span>{c.banco} · {c.clabe || c.cuenta} {c.alias ? `(${c.alias})` : ''}</span>
+                          </div>
+                        ))}
+                      </div>
+                    </CardContent>
+                  </Card>
+                </div>
+              </TabsContent>
             </Tabs>
           )}
         </DialogContent>
@@ -1301,6 +1500,40 @@ export function CxpConciliacionContablePanel({ proveedores }: CxpConciliacionCon
           </DialogFooter>
         </DialogContent>
       </Dialog>
+
+      {/* Modales Bloque 2 */}
+      <ModalNotasCredito
+        open={modalNotasOpen}
+        onOpenChange={setModalNotasOpen}
+        proveedores={proveedores}
+        onActualizado={() => {
+          cargarConciliacion();
+          if (detalleProvId) cargarDetalleProveedor(detalleProvId, detallePage);
+        }}
+      />
+      <ModalEstadoCuentaBanco
+        open={modalBancoOpen}
+        onOpenChange={setModalBancoOpen}
+        proveedores={proveedores}
+        onActualizado={() => {
+          cargarConciliacion();
+          if (detalleProvId) cargarDetalleProveedor(detalleProvId, detallePage);
+        }}
+      />
+      <ModalComplementosPorPedir
+        open={modalPedirRepOpen}
+        onOpenChange={setModalPedirRepOpen}
+        desde={desde}
+        hasta={hasta}
+      />
+      <ModalConvertirNotaRemision
+        factura={notaConvertir}
+        onClose={() => setNotaConvertir(null)}
+        onConvertida={() => {
+          cargarConciliacion();
+          if (detalleProvId) cargarDetalleProveedor(detalleProvId, detallePage);
+        }}
+      />
     </div>
   );
 }
