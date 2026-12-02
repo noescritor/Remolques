@@ -1047,14 +1047,17 @@ export async function cancelarFactura(
       throw err;
     }
 
-    // D4: Bloquear cancelación si la factura tiene notas de crédito activas aplicadas
+    // D4 + R2: Bloquear cancelación si la factura tiene notas de crédito activas aplicadas (y propagar error si falla la consulta)
     const ncRes = await supabase
       .from("cxp_notas_credito_aplicaciones")
       .select("id, anulada, nota:cxp_notas_credito(anulada)")
       .eq("organizacion_id", orgId)
       .eq("factura_id", facturaId)
       .eq("anulada", false);
-    if (!ncRes?.error && Array.isArray(ncRes?.data)) {
+    if (ncRes?.error) {
+      throw new Error(`Error al verificar notas de crédito aplicadas: ${ncRes.error.message || "Error de base de datos"}`);
+    }
+    if (Array.isArray(ncRes?.data)) {
       const tieneNotasActivas = ncRes.data.some((na: any) => na?.anulada !== true && na?.nota?.anulada !== true);
       if (tieneNotasActivas) {
         const err: any = new Error("Cancela o reasigna las notas de crédito antes de cancelar la factura");
@@ -2079,17 +2082,22 @@ export async function guardarFacturaConPartidasMotor(
       throw err;
     }
     if (msg.includes("no_se_puede_cambiar_moneda_con_pagos")) {
-      const err: any = new Error("No se puede cambiar la moneda de una factura que ya tiene pagos registrados");
+      const err: any = new Error("No se puede cambiar la moneda de una factura que ya tiene pagos o notas de crédito registrados");
       err.status = 409;
       throw err;
     }
     if (msg.includes("no_se_puede_cambiar_proveedor_con_pagos")) {
-      const err: any = new Error("No se puede cambiar el proveedor de una factura que ya tiene pagos registrados");
+      const err: any = new Error("No se puede cambiar el proveedor de una factura que ya tiene pagos o notas de crédito registrados");
       err.status = 409;
       throw err;
     }
     if (msg.includes("nuevo_total_menor_que_pagado")) {
-      const err: any = new Error("El nuevo importe de la factura no puede ser menor a lo ya pagado");
+      const err: any = new Error("El nuevo importe de la factura no puede ser menor a lo ya pagado o acreditado con notas");
+      err.status = 409;
+      throw err;
+    }
+    if (msg.includes("notas_asignadas_activas")) {
+      const err: any = new Error("Cancela las notas de crédito aplicadas antes de modificar las partidas");
       err.status = 409;
       throw err;
     }

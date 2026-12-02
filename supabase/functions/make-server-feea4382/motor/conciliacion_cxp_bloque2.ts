@@ -1094,20 +1094,30 @@ export async function importarMovimientosBancariosMotor(
 
       const provAutoId = buscarProveedorAuto(cuenta_destino, concepto);
       let pagoProvId: string | null = null;
+      let provFinalId: string | null = null;
       let estadoMov: "asignado" | "pendiente" = "pendiente";
+      let motivoPendiente: string | undefined = undefined;
 
-      // Si hubo proveedor automático, asignar el movimiento ya guardado (registra el pago y lo marca asignado)
+      // R3: Si el movimiento ya se guardó y falla la asignación automática, queda en bandeja como pendiente (no error ni duplicado)
       if (provAutoId) {
-        const resAsig = await asignarMovimientoBancarioMotor(
-          supabase,
-          orgId,
-          userId,
-          movCreado.id,
-          { proveedor_id: provAutoId, guardar_cuenta: false },
-          serviceClient
-        );
-        pagoProvId = resAsig.pago_proveedor_id;
-        estadoMov = "asignado";
+        try {
+          const resAsig = await asignarMovimientoBancarioMotor(
+            supabase,
+            orgId,
+            userId,
+            movCreado.id,
+            { proveedor_id: provAutoId, guardar_cuenta: false },
+            serviceClient
+          );
+          pagoProvId = resAsig.pago_proveedor_id;
+          provFinalId = provAutoId;
+          estadoMov = "asignado";
+        } catch (errAsig: any) {
+          estadoMov = "pendiente";
+          pagoProvId = null;
+          provFinalId = null;
+          motivoPendiente = errAsig?.message || "No se pudo asignar automáticamente; quedó en bandeja";
+        }
       }
 
       importados++;
@@ -1118,8 +1128,9 @@ export async function importarMovimientosBancariosMotor(
         fila: numFila,
         estado: estadoMov,
         movimiento_id: movCreado.id,
-        proveedor_id: provAutoId,
+        proveedor_id: provFinalId,
         pago_proveedor_id: pagoProvId,
+        ...(motivoPendiente ? { motivo: motivoPendiente } : {}),
       });
     } catch (err: any) {
       if (err?.status === 409) {

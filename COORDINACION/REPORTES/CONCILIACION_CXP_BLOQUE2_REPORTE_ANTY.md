@@ -110,3 +110,14 @@
 - **Postgres 17 local:** migración `20261202_02_conciliacion_cxp_bloque2.sql` corrida **2 veces seguidas** (`OK`); D1a rechaza con `"Cancela las notas de crédito aplicadas antes de modificar las partidas"`; D2 rechaza bajar importe a 100 con nota de 160; D1b tras cancelar nota permite editar partidas (`ok = true`); D3 guarda `proveedor_id` en la nota y rechaza mezcla de proveedores (`proveedor_distinto`); D6 bloquea doble clic (`ya_asignado`).
 - **Pruebas Deno (`conciliacion_cxp_bloque2.test.ts`):** 11/11 pasan (incluyendo `B2-R2-D3/D4`, `B2-R2-D5`, `B2-R2-D6`, `B2-R2-D7` con 700 pendientes y `B2-R2-D8`).
 - **`node scripts/verificar.mjs --limpio`:** 11/11 TODO OK.
+
+
+---
+
+## Ronda 3 — Correcciones finales (R1, R2, R3 sobre `8d63d7c`)
+
+- **R1 (`guardarFacturaConPartidasMotor` en `motor/cuentas_por_pagar.ts`):** reconoce `notas_asignadas_activas` devolviendo HTTP 409 con `"Cancela las notas de crédito aplicadas antes de modificar las partidas"`, y actualiza los textos de moneda, proveedor e importe para mencionar `"pagos o notas de crédito"` / `"lo ya pagado o acreditado con notas"`.
+- **R2 (`cancelarFactura` en `motor/cuentas_por_pagar.ts`):** si falla la consulta a `cxp_notas_credito_aplicaciones`, propaga el error y no ejecuta el `UPDATE` de cancelación.
+- **R3 (`importarMovimientosBancariosMotor` en `motor/conciliacion_cxp_bloque2.ts`):** si el movimiento ya quedó guardado como `pendiente` y falla la asignación automática, se cuenta en `en_bandeja` (no en `errores` ni en `duplicados`) y se devuelve en `detalles` con `estado: "pendiente"`, `movimiento_id` y `motivo`.
+- **Pruebas Deno (`conciliacion_cxp_bloque2.test.ts`):** 14/14 pasan (incluyendo `B2-R3-R1`, `B2-R3-R2` y `B2-R3-R3`).
+- **`node scripts/verificar.mjs --limpio`:** 11/11 TODO OK.

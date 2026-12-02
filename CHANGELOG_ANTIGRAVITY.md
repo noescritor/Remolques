@@ -3,6 +3,17 @@
 Bitácora obligatoria para cualquier cambio hecho con Antigravity o Claude Code.
 Formato: entradas nuevas **arriba**.
 
+## 2026-12-02 - Conciliación de proveedores CxP (Bloque 2 · Ronda 3: R1, R2 y R3)
+**Herramienta:** Antigravity  
+**Tipo:** fix (R1: `guardarFacturaConPartidasMotor` en `motor/cuentas_por_pagar.ts` traduce `notas_asignadas_activas` a HTTP 409 con mensaje exacto y actualiza los mensajes de moneda/proveedor/importe para mencionar pagos o notas de crédito; R2: `cancelarFactura` propaga error y no cancela si falla la consulta a `cxp_notas_credito_aplicaciones`; R3: `importarMovimientosBancariosMotor` cuenta en `en_bandeja` con `estado: "pendiente"`, `movimiento_id` y `motivo` cuando falla la asignación automática tras guardar el movimiento; pruebas Deno `B2-R3-R1/R2/R3`)  
+**Rama:** `conciliacion-cxp-bloque2-2026-12-02`  
+**Referencia auditoría:** `COORDINACION/REVISIONES/CONCILIACION_CXP_BLOQUE2_REVISION_CLAUDE.md`, `COORDINACION/REPORTES/CONCILIACION_CXP_BLOQUE2_REPORTE_ANTY.md`  
+**Archivos tocados:**  
+- `supabase/functions/make-server-feea4382/motor/cuentas_por_pagar.ts`, `supabase/functions/make-server-feea4382/motor/conciliacion_cxp_bloque2.ts`, `supabase/functions/make-server-feea4382/motor/conciliacion_cxp_bloque2.test.ts`
+- `COORDINACION/REPORTES/CONCILIACION_CXP_BLOQUE2_REPORTE_ANTY.md`, `CHANGELOG_ANTIGRAVITY.md`
+**Acciones manuales pendientes:**  
+- Sin cambios SQL respecto a Ronda 2; desplegar migraciones `20261202_01` y `20261202_02`, Rebuild API y Rebuild Web al aprobar merge.
+
 ## 2026-12-02 - Conciliación de proveedores CxP (Bloque 2 · Ronda 2: D1-D8)
 **Herramienta:** Antigravity  
 **Tipo:** fix (D1/D2: `guardar_factura_con_partidas` actualizada en `20261202_02_conciliacion_cxp_bloque2.sql` para validar importe/moneda/proveedor contra `pagado + notas`, tratar notas activas igual que pagos activos en partidas y limpiar `cxp_notas_credito_partidas` de notas anuladas antes de borrar partidas; D3: `registrar_nota_credito`/`aplicar_nota_credito` heredan y exigen proveedor único de las facturas si venía `NULL`; D4: `cancelarFactura` bloquea si hay notas de crédito activas aplicadas; D5: huella con ocurrencia cuando falta referencia + referencia de respaldo con id de movimiento; D6: guardar primero el movimiento bancario y asignar vía RPC `asignar_movimiento_bancario` con `FOR UPDATE`; D7: `listarMovimientosBancariosMotor` en lotes sin corte en 500; D8: removidos `.catch(() => [])` en cargas de `cxp_notas_credito` en `conciliacion_cxp.ts`; 11 pruebas Deno y verificación completa en Postgres 17 local)  

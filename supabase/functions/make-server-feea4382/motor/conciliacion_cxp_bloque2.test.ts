@@ -20,7 +20,7 @@ import {
   obtenerDetalleConciliacionProveedorMotor,
   calcularEstadoFiscalFactura,
 } from "./conciliacion_cxp.ts";
-import { cancelarFactura } from "./cuentas_por_pagar.ts";
+import { cancelarFactura, guardarFacturaConPartidasMotor } from "./cuentas_por_pagar.ts";
 import { importarPagosEnLotes } from "../../../../src/app/utils/conciliacionLotes.ts";
 import {
   construirFilasEstadoCuentaExcel,
@@ -685,4 +685,110 @@ Deno.test("B2-R2-D8: Falla inyectada en cxp_notas_credito propaga error en conci
     Error,
     "Falla simulada en tabla cxp_notas_credito"
   );
+});
+
+// ── PRUEBAS BLOQUE 2 · RONDA 3 (R1, R2, R3) ──
+
+Deno.test("B2-R3-R1: guardarFacturaConPartidas traduce notas_asignadas_activas a 409 con mensaje exacto", async () => {
+  const fakeService: any = {
+    rpc(name: string) {
+      if (name === "guardar_factura_con_partidas") {
+        return Promise.resolve({
+          data: null,
+          error: { message: "notas_asignadas_activas: Cancela las notas de crédito aplicadas antes de modificar las partidas" },
+        });
+      }
+      return Promise.resolve({ data: null, error: null });
+    },
+  };
+
+  let capturado: any = null;
+  try {
+    await guardarFacturaConPartidasMotor(fakeService, ORG_ID, "fac-1", {
+      proveedor_id: "prov-1",
+      folio: "F-1160",
+      fecha_emision: "2026-01-10",
+      dias_credito: 30,
+      fecha_vencimiento: "2026-02-09",
+      moneda: "MXN",
+      importe: 1160,
+      partidas: [{ tipo: "concepto", descripcion: "Acero", cantidad: 1, precio_unitario: 1160, importe: 1160 }],
+    });
+  } catch (err: any) {
+    capturado = err;
+  }
+
+  assert(capturado !== null);
+  assertEquals(capturado.status, 409);
+  assertEquals(capturado.message, "Cancela las notas de crédito aplicadas antes de modificar las partidas");
+});
+
+Deno.test("B2-R3-R2: cancelarFactura lanza error y NO actualiza la factura si falla la consulta de cxp_notas_credito_aplicaciones", async () => {
+  const client = createFakeB2Client(
+    {
+      facturas_proveedor: [
+        { id: "f-r2", organizacion_id: ORG_ID, proveedor_id: "p1", folio: "F-R2", fecha_emision: "2026-01-10", fecha_vencimiento: "2026-02-09", moneda: "MXN", importe: 1000, estado: "abierta" },
+      ],
+    },
+    {
+      onSelect(table) {
+        if (table === "cxp_notas_credito_aplicaciones") {
+          return { message: "Falla simulada leyendo cxp_notas_credito_aplicaciones" };
+        }
+        return null;
+      },
+    }
+  );
+
+  await assertRejects(
+    async () => {
+      await cancelarFactura(client, ORG_ID, "f-r2");
+    },
+    Error,
+    "Falla simulada leyendo cxp_notas_credito_aplicaciones"
+  );
+
+  // Confirmar que la factura NO fue cancelada
+  assertEquals(client.db.facturas_proveedor[0].estado, "abierta");
+});
+
+Deno.test("B2-R3-R3: Si falla la asignación automática tras guardar el movimiento bancario, queda en_bandeja=1, errores=0 y estado pendiente", async () => {
+  const client = createFakeB2Client({
+    proveedores: [{ id: "p1", organizacion_id: ORG_ID, nombre: "LAMINAS DEL NORTE", rfc: "LAM010101AAA", activo: true }],
+  });
+
+  // serviceClient cuyo RPC asignar_movimiento_bancario falla después de que el movimiento ya fue insertado como pendiente
+  const fakeServiceFail = {
+    rpc(name: string) {
+      if (name === "asignar_movimiento_bancario") {
+        return Promise.resolve({
+          data: { exito: false, error: "error_pago", mensaje: "Falla simulada al asignar automáticamente" },
+          error: null,
+        });
+      }
+      return Promise.resolve({ data: null, error: null });
+    },
+  };
+
+  const res = await importarMovimientosBancariosMotor(
+    client,
+    ORG_ID,
+    "u1",
+    {
+      banco: "BBVA",
+      filas: [{ fila: 2, fecha: "01/12/2026", cargo: 18000, concepto: "SPEI LAMINAS DEL NORTE", referencia: "REF-R3" }],
+    },
+    fakeServiceFail
+  );
+
+  assertEquals(res.importados, 1);
+  assertEquals(res.en_bandeja, 1);
+  assertEquals(res.asignados_auto, 0);
+  assertEquals(res.errores, 0);
+  assertEquals(res.duplicados, 0);
+  assertEquals(res.detalles[0].estado, "pendiente");
+  assert(Boolean(res.detalles[0].movimiento_id));
+  assert(String(res.detalles[0].motivo || "").includes("Falla simulada al asignar automáticamente"));
+  assertEquals(client.db.cxp_movimientos_bancarios.length, 1);
+  assertEquals(client.db.cxp_movimientos_bancarios[0].estado, "pendiente");
 });
