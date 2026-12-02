@@ -3,6 +3,21 @@
 Bitácora obligatoria para cualquier cambio hecho con Antigravity o Claude Code.
 Formato: entradas nuevas **arriba**.
 
+## 2026-12-01 - Decisiones de costeo de Leolca (indirectos 2.5%, utilidad 22%, IVA góndola, frentes por medida y ejes/suspensiones cliente/usado)
+**Herramienta:** Antigravity  
+**Tipo:** feat / fix (motor de costeo actualizado a `costo → indirectos (2.5%) → costo_con_indirectos → utilidad (22%) → precio_sugerido` redondeando cada paso a 2 decimales y leyendo `indirectos_pct`/`utilidad_pct` de `parametros_costeo`; eliminado pendiente `iva_gondola`; frentes `unica_con_medida` resueltos desde `opciones_configuracion.medidas` con normalización de medida y fuente `Tarifario` cuando no hay `opcion_costos`; soporte completo para `eje`/`suspension` `cliente` ($0 sin pendiente) y `usado` ($0 con pendiente `costo_manual`, sin pedir en surtido/BOM, texto `"Proporcionados por el cliente"` / `"Usados"` en PDF); lectores actualizados en `presupuesto_desde_costeo.ts`, `catalogo_costos.ts`, `CatalogoCostosMain.tsx`, `ConfiguradorEquipo.tsx` y `CotizacionEditor.tsx`; migración idempotente `20261201_01_costeo_decisiones.sql`)  
+**Rama:** `costeo-decisiones-2026-12-01`  
+**Referencia auditoría:** `PROMPT_ANTY_COSTEO_DECISIONES_2026-12-01.md`, `PROMPT_ANTY_COSTEO_EJES_CLIENTE_2026-12-01.md`, `COORDINACION/REPORTES/COSTEO_DECISIONES_REPORTE_ANTY.md`  
+**Archivos tocados:**  
+- `supabase/migrations/20261201_01_costeo_decisiones.sql`
+- `supabase/functions/make-server-feea4382/motor/{tipos,cargar_costos,costeo,presupuesto_desde_costeo,catalogo_costos,resolver_receta,texto_especificacion}.ts`
+- `supabase/functions/make-server-feea4382/motor/{costeo,cargar_costos,presupuesto_desde_costeo,generar_presupuesto_cotizacion}.test.ts` y `motor/fixtures/datos_costeo_*.json`
+- `src/app/utils/costeo.ts`, `src/app/components/Cotizaciones/{ConfiguradorEquipo,CotizacionEditor}.tsx`, `src/app/components/CatalogoCostos/CatalogoCostosMain.tsx`
+- `COORDINACION/REPORTES/COSTEO_DECISIONES_REPORTE_ANTY.md`, `CHANGELOG_ANTIGRAVITY.md`
+**Acciones manuales pendientes:**  
+- **SQL primero:** ejecutar `supabase/migrations/20261201_01_costeo_decisiones.sql` en el SQL Editor de Supabase.
+- **Después Rebuild:** hacer Rebuild de `remolques-api` y luego `remolques-web` en EasyPanel tras aprobar el merge.
+
 ## 2026-11-28 - Proveedores y CxP (Ronda 2: D1–D9 — XML real, payload completo al confirmar repetida, sin refiltro local, importe en SQL >20 candidatas, limpieza de filtros, debounce+AbortController, inactivos, 3_verificar.sql una tabla y Abonos >200)
 **Herramienta:** Antigravity  
 **Tipo:** fix (D1: `interpretarResultadoImportacionCfdi` lee `ok`/`error`/`ya_importado`/`uuid_fiscal`/`folio` reales del motor y mapea nombre de archivo por posición en `CxpCfdiModal.tsx`; D2: `construirPayloadConfirmarDuplicado` reenvía `payloadEnvio` intacto con `subtotal`, `impuestos_trasladados`, `impuestos_retenidos`, `descuento` y `partidas`; D3: eliminado refiltrado local en `CxpFacturasTab.tsx` para que búsqueda por RFC/razón social no vacíe la tabla; D4: `verificarPosibleFacturaDuplicada` filtra importe ±0.01 en SQL antes de `limit(20)` y propaga errores; D5: `calcularFiltrosTrasCrearFactura` limpia filtros que oculten la factura nueva y `?proveedor=`, y `handleSeleccionarProveedorParaFacturas` actualiza URL y `page=1`; D6: debounce 300ms + `AbortController` + secuencia en Facturas, Abonos y Reporte; D7: inactivos filtrados en `GenerarRequisicionModal` y `CxpConciliacionTab`; D8: `3_verificar.sql` unificado en 1 sola tabla con columna `ok`; D9: búsqueda de Abonos sin corte en 200 facturas y errores de `provsMatch`/`pagosData` propagados; 4 pruebas en `cxpPantallaHelpers.test.ts` + 7 en `proveedores_cxp_rutas.test.ts` + 12/12 mutaciones muertas)  

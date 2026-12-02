@@ -320,11 +320,15 @@ export function CotizacionEditor({
     costoParcial: number,
     costeo: ResultadoCosteo | null
   ) => {
-    const nuevoCosto = (costeo && costeo.confianza !== 'incompleta') ? costeo.costo : undefined;
+    const nuevoCosto = (costeo && costeo.confianza !== 'incompleta')
+      ? (costeo.costo_con_indirectos ?? costeo.costo)
+      : undefined;
 
     if (costeo) {
       configuracion.costeo = {
         costo: costeo.costo,
+        indirectos: costeo.indirectos ?? null,
+        costo_con_indirectos: costeo.costo_con_indirectos ?? null,
         ganancia: costeo.ganancia,
         precio_sugerido: costeo.precio_sugerido,
         confianza: costeo.confianza,

@@ -96,18 +96,20 @@ Deno.test("Prueba dorada: Plataforma 40 ft 2 ejes - presupuesto exacto desde cos
   assertEquals(datos.rines.total, 0);
   assertEquals(datos.extras.total, 0);
   assertEquals(datos.piramide.total, 0);
-  assertEquals(datos.indirectos.total, 0);
+  assertEquals(datos.indirectos.total, 9942.84);
 
-  // total_costo exactamente igual a costeo.costo
-  assertEquals(total_costo, 397713.63);
-  assertEquals(total_costo, costeoRes.costo);
+  // total_costo exactamente igual a costeo.costo_con_indirectos (costo directo + indirectos)
+  assertEquals(total_costo, 407656.47);
+  assertEquals(total_costo, costeoRes.costo_con_indirectos);
 
   // Metadatos
   assertEquals(meta.origen, "costeo");
   assertEquals(meta.cotizacion_id, "cot-12345");
   assertEquals(meta.conceptos_incluidos.length, 1);
   assertEquals(meta.conceptos_incluidos[0].costo, 397713.63);
-  assertEquals(meta.conceptos_incluidos[0].precio_sugerido, 507713.63);
+  assertEquals(meta.conceptos_incluidos[0].indirectos, 9942.84);
+  assertEquals(meta.conceptos_incluidos[0].costo_con_indirectos, 407656.47);
+  assertEquals(meta.conceptos_incluidos[0].precio_sugerido, 497340.89);
   assertEquals(meta.conceptos_omitidos.length, 0);
   assertEquals(meta.confianza, "estimada"); // por PUENTES DE SUSPENSIÓN sin precio
   assertEquals(meta.pendientes.length, 1);
@@ -379,7 +381,7 @@ Deno.test("Sub-bloque 2R-1g: Presupuesto incluye pendiente costo_no_factura y to
     cotizacion_id: "cot-test-2r1g"
   });
 
-  assertEquals(res.total_costo, costeoRes.costo);
+  assertEquals(res.total_costo, costeoRes.costo_con_indirectos);
   assert(res.meta.pendientes.some((d: string) => d.includes("Tarifario")));
   assert(res.meta.pendientes.some((d: string) => d.includes("Supuesto: sin costo adicional")));
 });
@@ -455,8 +457,8 @@ Deno.test("Sub-bloque 2R-8: Presupuesto con rines y llantas mixtos genera una l�
     cotizacion_id: "cot-test-2r8"
   });
 
-  // El total coincide con el costeo
-  assertEquals(res.total_costo, costeoRes.costo);
+  // El total coincide con el costeo con indirectos
+  assertEquals(res.total_costo, costeoRes.costo_con_indirectos);
 
   // La sección 'rines' contiene las 4 líneas (2 de rines + 2 de llantas)
   const itemsRines = res.datos.rines.items;
@@ -541,8 +543,8 @@ Deno.test("Sub-bloque 2R-10: Presupuesto con 2 retráctiles - caen en truckzone 
     cotizacion_id: "cot-test-2r10"
   });
 
-  // El total coincide exactamente con el costeo
-  assertEquals(res.total_costo, costeoRes.costo);
+  // El total coincide exactamente con el costeo con indirectos
+  assertEquals(res.total_costo, costeoRes.costo_con_indirectos);
 
   // La sección truckzone contiene la línea de los 2 retráctiles
   const itemsTruckzone = res.datos.truckzone.items;
