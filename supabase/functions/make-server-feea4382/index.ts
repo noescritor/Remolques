@@ -4857,8 +4857,9 @@ app.post("/cxp/pagos-proveedor", async (c) => {
     const supabase = (c as any).get("supabase") as any;
     const orgId = (c as any).get("organizacionId") as string;
     const userId = (c as any).get("user")?.id || null;
+    const serviceClient = getServiceClient();
     const body = await c.req.json();
-    const resultado = await registrarPagoProveedorMotor(supabase, orgId, userId, body);
+    const resultado = await registrarPagoProveedorMotor(supabase, orgId, userId, body, serviceClient);
     return c.json(resultado, 201);
   } catch (err: any) {
     const { status, body } = formatearErrorRespuesta(err);
@@ -4870,9 +4871,17 @@ app.put("/cxp/pagos-proveedor/:id/aplicacion", async (c) => {
   try {
     const supabase = (c as any).get("supabase") as any;
     const orgId = (c as any).get("organizacionId") as string;
+    const serviceClient = getServiceClient();
     const id = c.req.param("id");
     const body = await c.req.json();
-    const resultado = await reaplicarPagoProveedorMotor(supabase, orgId, id, body?.aplicaciones || []);
+    const resultado = await reaplicarPagoProveedorMotor(
+      supabase,
+      orgId,
+      id,
+      body?.aplicaciones || [],
+      serviceClient,
+      body?.tipo_cambio ?? null
+    );
     return c.json(resultado);
   } catch (err: any) {
     const { status, body } = formatearErrorRespuesta(err);
@@ -4884,9 +4893,10 @@ app.post("/cxp/pagos-proveedor/:id/anular", async (c) => {
   try {
     const supabase = (c as any).get("supabase") as any;
     const orgId = (c as any).get("organizacionId") as string;
+    const serviceClient = getServiceClient();
     const id = c.req.param("id");
     const body = await c.req.json();
-    const resultado = await anularPagoProveedorMotor(supabase, orgId, id, body?.motivo || "");
+    const resultado = await anularPagoProveedorMotor(supabase, orgId, id, body?.motivo || "", serviceClient);
     return c.json(resultado);
   } catch (err: any) {
     const { status, body } = formatearErrorRespuesta(err);
@@ -4912,8 +4922,9 @@ app.post("/cxp/pagos-proveedor/importar", async (c) => {
     const supabase = (c as any).get("supabase") as any;
     const orgId = (c as any).get("organizacionId") as string;
     const userId = (c as any).get("user")?.id || null;
+    const serviceClient = getServiceClient();
     const body = await c.req.json();
-    const resultado = await importarPagosProveedorMotor(supabase, orgId, userId, body?.filas || []);
+    const resultado = await importarPagosProveedorMotor(supabase, orgId, userId, body?.filas || [], serviceClient);
     return c.json(resultado);
   } catch (err: any) {
     const { status, body } = formatearErrorRespuesta(err);
@@ -4925,8 +4936,9 @@ app.post("/cxp/rep/importar", async (c) => {
   try {
     const supabase = (c as any).get("supabase") as any;
     const orgId = (c as any).get("organizacionId") as string;
+    const serviceClient = getServiceClient();
     const body = await c.req.json();
-    const resultado = await importarComplementosPagoMotor(supabase, orgId, body?.archivos || []);
+    const resultado = await importarComplementosPagoMotor(supabase, orgId, body?.archivos || [], undefined, serviceClient);
     return c.json(resultado);
   } catch (err: any) {
     const { status, body } = formatearErrorRespuesta(err);

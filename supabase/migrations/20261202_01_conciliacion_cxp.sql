@@ -160,9 +160,599 @@ CREATE INDEX IF NOT EXISTS idx_cxp_rep_doctos_factura
 CREATE INDEX IF NOT EXISTS idx_cxp_rep_doctos_comp
     ON cxp_complementos_pago_doctos (complemento_id);
 
+-- 7. RPCs atómicas para pagos al proveedor (D1) y complementos REP (D2)
+--    Reusan registrar_pago_factura y anular_pago_factura para mantener
+--    bloqueos FOR UPDATE, tipo_cambio en USD y pagos_factura_partidas sincronizados.
+
+CREATE OR REPLACE FUNCTION registrar_pago_proveedor(
+    p_org UUID,
+    p_proveedor_id UUID,
+    p_fecha DATE,
+    p_monto NUMERIC,
+    p_moneda TEXT,
+    p_tipo_cambio NUMERIC,
+    p_forma_pago TEXT,
+    p_referencia TEXT,
+    p_notas TEXT,
+    p_aplicaciones JSONB DEFAULT NULL,
+    p_aplicar_fifo BOOLEAN DEFAULT TRUE,
+    p_usuario_id UUID DEFAULT NULL
+) RETURNS JSONB LANGUAGE plpgsql SECURITY DEFINER SET search_path = public AS $$
+DECLARE
+    v_monto NUMERIC(14,2);
+    v_moneda TEXT;
+    v_forma TEXT;
+    v_prov_id UUID;
+    v_pago_prov_id UUID;
+    v_aplicado NUMERIC(14,2) := 0;
+    v_restante NUMERIC(14,2);
+    v_aplicaciones_out JSONB := '[]'::jsonb;
+    v_ap RECORD;
+    v_fac RECORD;
+    v_saldo NUMERIC(14,2);
+    v_a_aplicar NUMERIC(14,2);
+    v_res JSONB;
+    v_pf_id UUID;
+    v_err_parts TEXT[];
+BEGIN
+    v_monto := ROUND(COALESCE(p_monto, 0), 2);
+    IF v_monto <= 0 THEN
+        RETURN jsonb_build_object('exito', false, 'error', 'monto_invalido', 'mensaje', 'El monto del pago debe ser mayor a 0');
+    END IF;
+
+    IF p_fecha IS NULL THEN
+        RETURN jsonb_build_object('exito', false, 'error', 'fecha_invalida', 'mensaje', 'La fecha de pago es obligatoria');
+    END IF;
+
+    v_moneda := UPPER(COALESCE(NULLIF(BTRIM(p_moneda), ''), 'MXN'));
+    IF v_moneda NOT IN ('MXN', 'USD') THEN
+        RETURN jsonb_build_object('exito', false, 'error', 'moneda_invalida', 'mensaje', 'La moneda debe ser MXN o USD');
+    END IF;
+
+    IF v_moneda = 'USD' AND (p_tipo_cambio IS NULL OR p_tipo_cambio <= 0) THEN
+        RETURN jsonb_build_object('exito', false, 'error', 'tipo_cambio_requerido', 'mensaje', 'El tipo de cambio es obligatorio para pagos en dólares');
+    END IF;
+
+    v_forma := COALESCE(NULLIF(BTRIM(p_forma_pago), ''), 'transferencia');
+
+    BEGIN
+        -- Bloquear al proveedor para serializar pagos simultáneos y evitar sobreaplicación FIFO
+        SELECT id INTO v_prov_id
+        FROM proveedores
+        WHERE id = p_proveedor_id AND organizacion_id = p_org
+        FOR UPDATE;
+
+        IF v_prov_id IS NULL THEN
+            RAISE EXCEPTION 'CXP_ERR|proveedor_no_encontrado|Proveedor no encontrado en la organización';
+        END IF;
+
+        INSERT INTO cxp_pagos_proveedor (
+            organizacion_id, proveedor_id, fecha_pago, monto, moneda,
+            tipo_cambio, forma_pago, referencia, notas, anulado, usuario_id
+        ) VALUES (
+            p_org, p_proveedor_id, p_fecha, v_monto, v_moneda,
+            CASE WHEN v_moneda = 'USD' THEN p_tipo_cambio ELSE NULL END,
+            v_forma, NULLIF(BTRIM(p_referencia), ''), NULLIF(BTRIM(p_notas), ''), false, p_usuario_id
+        )
+        RETURNING id INTO v_pago_prov_id;
+
+        IF p_aplicaciones IS NOT NULL AND jsonb_typeof(p_aplicaciones) = 'array' AND jsonb_array_length(p_aplicaciones) > 0 THEN
+            FOR v_ap IN
+                SELECT
+                    (elem->>'factura_id')::UUID AS factura_id,
+                    ROUND(COALESCE((elem->>'monto')::NUMERIC, 0), 2) AS monto
+                FROM jsonb_array_elements(p_aplicaciones) AS elem
+            LOOP
+                IF v_ap.factura_id IS NULL OR v_ap.monto <= 0 THEN
+                    RAISE EXCEPTION 'CXP_ERR|aplicacion_invalida|Cada aplicación requiere factura_id y monto mayor a 0';
+                END IF;
+
+                v_aplicado := ROUND(v_aplicado + v_ap.monto, 2);
+                IF v_aplicado > v_monto + 0.001 THEN
+                    RAISE EXCEPTION 'CXP_ERR|excede_monto_pago|La suma de aplicaciones (%) excede el monto del pago (%)', v_aplicado, v_monto;
+                END IF;
+
+                SELECT * INTO v_fac
+                FROM facturas_proveedor
+                WHERE id = v_ap.factura_id AND organizacion_id = p_org
+                FOR UPDATE;
+
+                IF v_fac.id IS NULL THEN
+                    RAISE EXCEPTION 'CXP_ERR|factura_no_encontrada|Factura no encontrada en la organización';
+                END IF;
+                IF v_fac.proveedor_id <> p_proveedor_id THEN
+                    RAISE EXCEPTION 'CXP_ERR|proveedor_distinto|La factura % pertenece a otro proveedor', COALESCE(v_fac.folio, v_fac.id::text);
+                END IF;
+                IF UPPER(COALESCE(v_fac.moneda, 'MXN')) <> v_moneda THEN
+                    RAISE EXCEPTION 'CXP_ERR|moneda_distinta|La factura % está en % y el pago es en %', COALESCE(v_fac.folio, v_fac.id::text), v_fac.moneda, v_moneda;
+                END IF;
+
+                v_res := registrar_pago_factura(
+                    p_org,
+                    v_fac.id,
+                    p_fecha,
+                    v_ap.monto,
+                    CASE WHEN v_moneda = 'USD' THEN p_tipo_cambio ELSE NULL END,
+                    v_forma,
+                    p_referencia,
+                    NULL,
+                    p_notas,
+                    NULL
+                );
+
+                IF NOT COALESCE((v_res->>'exito')::BOOLEAN, false) THEN
+                    RAISE EXCEPTION 'CXP_ERR|%|%', COALESCE(v_res->>'error', 'error_aplicacion'), COALESCE(v_res->>'mensaje', 'No se pudo aplicar el pago a la factura');
+                END IF;
+
+                v_pf_id := (v_res->>'pago_id')::UUID;
+                UPDATE pagos_factura
+                SET pago_proveedor_id = v_pago_prov_id
+                WHERE id = v_pf_id AND organizacion_id = p_org;
+
+                v_aplicaciones_out := v_aplicaciones_out || jsonb_build_array(
+                    jsonb_build_object(
+                        'pago_factura_id', v_pf_id,
+                        'factura_id', v_fac.id,
+                        'folio', v_fac.folio,
+                        'monto', v_ap.monto
+                    )
+                );
+            END LOOP;
+        ELSIF COALESCE(p_aplicar_fifo, TRUE) THEN
+            v_restante := v_monto;
+
+            FOR v_fac IN
+                SELECT *
+                FROM facturas_proveedor
+                WHERE organizacion_id = p_org
+                  AND proveedor_id = p_proveedor_id
+                  AND UPPER(COALESCE(moneda, 'MXN')) = v_moneda
+                  AND estado <> 'cancelada'
+                ORDER BY fecha_vencimiento ASC NULLS LAST, fecha_emision ASC, id ASC
+                FOR UPDATE
+            LOOP
+                EXIT WHEN v_restante <= 0.009;
+
+                SELECT ROUND(v_fac.importe - COALESCE(SUM(monto), 0), 2) INTO v_saldo
+                FROM pagos_factura
+                WHERE factura_id = v_fac.id AND organizacion_id = p_org AND anulado = false;
+
+                IF COALESCE(v_saldo, 0) > 0.009 THEN
+                    v_a_aplicar := ROUND(LEAST(v_restante, v_saldo), 2);
+                    IF v_a_aplicar > 0 THEN
+                        v_res := registrar_pago_factura(
+                            p_org,
+                            v_fac.id,
+                            p_fecha,
+                            v_a_aplicar,
+                            CASE WHEN v_moneda = 'USD' THEN p_tipo_cambio ELSE NULL END,
+                            v_forma,
+                            p_referencia,
+                            NULL,
+                            p_notas,
+                            NULL
+                        );
+
+                        IF NOT COALESCE((v_res->>'exito')::BOOLEAN, false) THEN
+                            RAISE EXCEPTION 'CXP_ERR|%|%', COALESCE(v_res->>'error', 'error_aplicacion'), COALESCE(v_res->>'mensaje', 'No se pudo aplicar el pago FIFO');
+                        END IF;
+
+                        v_pf_id := (v_res->>'pago_id')::UUID;
+                        UPDATE pagos_factura
+                        SET pago_proveedor_id = v_pago_prov_id
+                        WHERE id = v_pf_id AND organizacion_id = p_org;
+
+                        v_aplicado := ROUND(v_aplicado + v_a_aplicar, 2);
+                        v_restante := ROUND(v_restante - v_a_aplicar, 2);
+                        v_aplicaciones_out := v_aplicaciones_out || jsonb_build_array(
+                            jsonb_build_object(
+                                'pago_factura_id', v_pf_id,
+                                'factura_id', v_fac.id,
+                                'folio', v_fac.folio,
+                                'monto', v_a_aplicar
+                            )
+                        );
+                    END IF;
+                END IF;
+            END LOOP;
+        END IF;
+
+        RETURN jsonb_build_object(
+            'exito', true,
+            'pago_proveedor_id', v_pago_prov_id,
+            'monto', v_monto,
+            'moneda', v_moneda,
+            'monto_aplicado', v_aplicado,
+            'saldo_a_favor', GREATEST(0, ROUND(v_monto - v_aplicado, 2)),
+            'aplicaciones', v_aplicaciones_out
+        );
+    EXCEPTION
+        WHEN unique_violation THEN
+            RETURN jsonb_build_object('exito', false, 'error', 'duplicado', 'mensaje', 'Ya existe un pago activo con el mismo proveedor, fecha, monto y referencia');
+        WHEN OTHERS THEN
+            IF SQLERRM LIKE 'CXP_ERR|%' THEN
+                v_err_parts := string_to_array(SQLERRM, '|');
+                RETURN jsonb_build_object(
+                    'exito', false,
+                    'error', COALESCE(v_err_parts[2], 'error_validacion'),
+                    'mensaje', COALESCE(v_err_parts[3], SQLERRM)
+                );
+            END IF;
+            RETURN jsonb_build_object('exito', false, 'error', 'error_interno', 'mensaje', SQLERRM);
+    END;
+END;
+$$;
+
+CREATE OR REPLACE FUNCTION reaplicar_pago_proveedor(
+    p_org UUID,
+    p_pago_proveedor_id UUID,
+    p_aplicaciones JSONB,
+    p_tipo_cambio NUMERIC DEFAULT NULL
+) RETURNS JSONB LANGUAGE plpgsql SECURITY DEFINER SET search_path = public AS $$
+DECLARE
+    v_pago RECORD;
+    v_tc NUMERIC(12,4);
+    v_aplicado NUMERIC(14,2) := 0;
+    v_aplicaciones_out JSONB := '[]'::jsonb;
+    v_pf RECORD;
+    v_ap RECORD;
+    v_fac RECORD;
+    v_res JSONB;
+    v_pf_id UUID;
+    v_err_parts TEXT[];
+BEGIN
+    IF p_aplicaciones IS NULL OR jsonb_typeof(p_aplicaciones) <> 'array' THEN
+        RETURN jsonb_build_object('exito', false, 'error', 'aplicaciones_invalidas', 'mensaje', 'Las aplicaciones deben enviarse como una lista');
+    END IF;
+
+    BEGIN
+        SELECT * INTO v_pago
+        FROM cxp_pagos_proveedor
+        WHERE id = p_pago_proveedor_id AND organizacion_id = p_org
+        FOR UPDATE;
+
+        IF v_pago.id IS NULL THEN
+            RAISE EXCEPTION 'CXP_ERR|no_encontrado|Pago al proveedor no encontrado';
+        END IF;
+
+        IF v_pago.anulado THEN
+            RAISE EXCEPTION 'CXP_ERR|ya_anulado|No se puede re-aplicar un pago anulado';
+        END IF;
+
+        -- Bloquear al proveedor para serializar operaciones concurrentes
+        PERFORM 1 FROM proveedores WHERE id = v_pago.proveedor_id AND organizacion_id = p_org FOR UPDATE;
+
+        v_tc := COALESCE(p_tipo_cambio, v_pago.tipo_cambio);
+        IF UPPER(COALESCE(v_pago.moneda, 'MXN')) = 'USD' AND (v_tc IS NULL OR v_tc <= 0) THEN
+            RAISE EXCEPTION 'CXP_ERR|tipo_cambio_requerido|El tipo de cambio es obligatorio para pagos en dólares';
+        END IF;
+
+        -- 1. Anular aplicaciones vigentes previas dentro de la misma transacción
+        FOR v_pf IN
+            SELECT id
+            FROM pagos_factura
+            WHERE pago_proveedor_id = p_pago_proveedor_id
+              AND organizacion_id = p_org
+              AND anulado = false
+            FOR UPDATE
+        LOOP
+            v_res := anular_pago_factura(p_org, v_pf.id, 'Re-aplicación de pago al proveedor');
+            IF NOT COALESCE((v_res->>'exito')::BOOLEAN, false) THEN
+                RAISE EXCEPTION 'CXP_ERR|%|%', COALESCE(v_res->>'error', 'error_anulacion'), COALESCE(v_res->>'mensaje', 'No se pudo revertir una aplicación previa');
+            END IF;
+        END LOOP;
+
+        -- 2. Aplicar las nuevas asignaciones vía registrar_pago_factura
+        FOR v_ap IN
+            SELECT
+                (elem->>'factura_id')::UUID AS factura_id,
+                ROUND(COALESCE((elem->>'monto')::NUMERIC, 0), 2) AS monto
+            FROM jsonb_array_elements(p_aplicaciones) AS elem
+        LOOP
+            IF v_ap.factura_id IS NULL OR v_ap.monto <= 0 THEN
+                RAISE EXCEPTION 'CXP_ERR|aplicacion_invalida|Cada aplicación requiere factura_id y monto mayor a 0';
+            END IF;
+
+            v_aplicado := ROUND(v_aplicado + v_ap.monto, 2);
+            IF v_aplicado > v_pago.monto + 0.001 THEN
+                RAISE EXCEPTION 'CXP_ERR|excede_monto_pago|La suma de aplicaciones (%) excede el monto del pago (%)', v_aplicado, v_pago.monto;
+            END IF;
+
+            SELECT * INTO v_fac
+            FROM facturas_proveedor
+            WHERE id = v_ap.factura_id AND organizacion_id = p_org
+            FOR UPDATE;
+
+            IF v_fac.id IS NULL THEN
+                RAISE EXCEPTION 'CXP_ERR|factura_no_encontrada|Factura no encontrada en la organización';
+            END IF;
+            IF v_fac.proveedor_id <> v_pago.proveedor_id THEN
+                RAISE EXCEPTION 'CXP_ERR|proveedor_distinto|La factura % pertenece a otro proveedor', COALESCE(v_fac.folio, v_fac.id::text);
+            END IF;
+            IF UPPER(COALESCE(v_fac.moneda, 'MXN')) <> UPPER(COALESCE(v_pago.moneda, 'MXN')) THEN
+                RAISE EXCEPTION 'CXP_ERR|moneda_distinta|La factura % está en % y el pago es en %', COALESCE(v_fac.folio, v_fac.id::text), v_fac.moneda, v_pago.moneda;
+            END IF;
+
+            v_res := registrar_pago_factura(
+                p_org,
+                v_fac.id,
+                v_pago.fecha_pago,
+                v_ap.monto,
+                CASE WHEN UPPER(COALESCE(v_pago.moneda, 'MXN')) = 'USD' THEN v_tc ELSE NULL END,
+                v_pago.forma_pago,
+                v_pago.referencia,
+                NULL,
+                v_pago.notas,
+                NULL
+            );
+
+            IF NOT COALESCE((v_res->>'exito')::BOOLEAN, false) THEN
+                RAISE EXCEPTION 'CXP_ERR|%|%', COALESCE(v_res->>'error', 'error_aplicacion'), COALESCE(v_res->>'mensaje', 'No se pudo aplicar el pago a la factura');
+            END IF;
+
+            v_pf_id := (v_res->>'pago_id')::UUID;
+            UPDATE pagos_factura
+            SET pago_proveedor_id = p_pago_proveedor_id
+            WHERE id = v_pf_id AND organizacion_id = p_org;
+
+            v_aplicaciones_out := v_aplicaciones_out || jsonb_build_array(
+                jsonb_build_object(
+                    'pago_factura_id', v_pf_id,
+                    'factura_id', v_fac.id,
+                    'folio', v_fac.folio,
+                    'monto', v_ap.monto
+                )
+            );
+        END LOOP;
+
+        UPDATE cxp_pagos_proveedor
+        SET tipo_cambio = CASE WHEN UPPER(COALESCE(moneda, 'MXN')) = 'USD' THEN v_tc ELSE tipo_cambio END,
+            updated_at = now()
+        WHERE id = p_pago_proveedor_id AND organizacion_id = p_org;
+
+        RETURN jsonb_build_object(
+            'exito', true,
+            'pago_proveedor_id', p_pago_proveedor_id,
+            'monto', v_pago.monto,
+            'moneda', v_pago.moneda,
+            'monto_aplicado', v_aplicado,
+            'saldo_a_favor', GREATEST(0, ROUND(v_pago.monto - v_aplicado, 2)),
+            'aplicaciones', v_aplicaciones_out
+        );
+    EXCEPTION
+        WHEN OTHERS THEN
+            IF SQLERRM LIKE 'CXP_ERR|%' THEN
+                v_err_parts := string_to_array(SQLERRM, '|');
+                RETURN jsonb_build_object(
+                    'exito', false,
+                    'error', COALESCE(v_err_parts[2], 'error_validacion'),
+                    'mensaje', COALESCE(v_err_parts[3], SQLERRM)
+                );
+            END IF;
+            RETURN jsonb_build_object('exito', false, 'error', 'error_interno', 'mensaje', SQLERRM);
+    END;
+END;
+$$;
+
+CREATE OR REPLACE FUNCTION anular_pago_proveedor(
+    p_org UUID,
+    p_pago_proveedor_id UUID,
+    p_motivo TEXT
+) RETURNS JSONB LANGUAGE plpgsql SECURITY DEFINER SET search_path = public AS $$
+DECLARE
+    v_motivo TEXT;
+    v_pago RECORD;
+    v_pf RECORD;
+    v_res JSONB;
+    v_count INTEGER := 0;
+    v_err_parts TEXT[];
+BEGIN
+    v_motivo := BTRIM(COALESCE(p_motivo, ''));
+    IF v_motivo = '' THEN
+        RETURN jsonb_build_object('exito', false, 'error', 'motivo_requerido', 'mensaje', 'El motivo de anulación es obligatorio');
+    END IF;
+
+    BEGIN
+        SELECT * INTO v_pago
+        FROM cxp_pagos_proveedor
+        WHERE id = p_pago_proveedor_id AND organizacion_id = p_org
+        FOR UPDATE;
+
+        IF v_pago.id IS NULL THEN
+            RAISE EXCEPTION 'CXP_ERR|no_encontrado|Pago al proveedor no encontrado';
+        END IF;
+
+        IF v_pago.anulado THEN
+            RAISE EXCEPTION 'CXP_ERR|ya_anulado|El pago ya se encuentra anulado';
+        END IF;
+
+        FOR v_pf IN
+            SELECT id
+            FROM pagos_factura
+            WHERE pago_proveedor_id = p_pago_proveedor_id
+              AND organizacion_id = p_org
+              AND anulado = false
+            FOR UPDATE
+        LOOP
+            v_res := anular_pago_factura(p_org, v_pf.id, v_motivo);
+            IF NOT COALESCE((v_res->>'exito')::BOOLEAN, false) THEN
+                RAISE EXCEPTION 'CXP_ERR|%|%', COALESCE(v_res->>'error', 'error_anulacion'), COALESCE(v_res->>'mensaje', 'No se pudo anular una aplicación del pago');
+            END IF;
+            v_count := v_count + 1;
+        END LOOP;
+
+        UPDATE cxp_pagos_proveedor
+        SET anulado = true,
+            anulado_motivo = v_motivo,
+            anulado_at = now(),
+            updated_at = now()
+        WHERE id = p_pago_proveedor_id AND organizacion_id = p_org;
+
+        RETURN jsonb_build_object(
+            'exito', true,
+            'pago_proveedor_id', p_pago_proveedor_id,
+            'aplicaciones_anuladas', v_count
+        );
+    EXCEPTION
+        WHEN OTHERS THEN
+            IF SQLERRM LIKE 'CXP_ERR|%' THEN
+                v_err_parts := string_to_array(SQLERRM, '|');
+                RETURN jsonb_build_object(
+                    'exito', false,
+                    'error', COALESCE(v_err_parts[2], 'error_validacion'),
+                    'mensaje', COALESCE(v_err_parts[3], SQLERRM)
+                );
+            END IF;
+            RETURN jsonb_build_object('exito', false, 'error', 'error_interno', 'mensaje', SQLERRM);
+    END;
+END;
+$$;
+
+CREATE OR REPLACE FUNCTION guardar_complemento_pago_rep(
+    p_org UUID,
+    p_cabecera JSONB,
+    p_pagos JSONB
+) RETURNS JSONB LANGUAGE plpgsql SECURITY DEFINER SET search_path = public AS $$
+DECLARE
+    v_comp_id UUID;
+    v_pago_id UUID;
+    v_pago JSONB;
+    v_doc JSONB;
+    v_pagos_count INTEGER := 0;
+    v_doctos_count INTEGER := 0;
+BEGIN
+    IF p_cabecera IS NULL OR p_pagos IS NULL OR jsonb_typeof(p_pagos) <> 'array' THEN
+        RETURN jsonb_build_object('exito', false, 'error', 'payload_invalido', 'mensaje', 'Datos de complemento inválidos');
+    END IF;
+
+    BEGIN
+        INSERT INTO cxp_complementos_pago (
+            organizacion_id,
+            proveedor_id,
+            uuid_fiscal,
+            version_cfdi,
+            version_pagos,
+            rfc_emisor,
+            nombre_emisor,
+            rfc_receptor,
+            fecha_emision,
+            fecha_timbrado,
+            serie,
+            folio,
+            xml_contenido
+        ) VALUES (
+            p_org,
+            NULLIF(p_cabecera->>'proveedor_id', '')::UUID,
+            UPPER(BTRIM(p_cabecera->>'uuid_fiscal')),
+            p_cabecera->>'version_cfdi',
+            p_cabecera->>'version_pagos',
+            UPPER(BTRIM(p_cabecera->>'rfc_emisor')),
+            NULLIF(p_cabecera->>'nombre_emisor', ''),
+            UPPER(BTRIM(p_cabecera->>'rfc_receptor')),
+            (p_cabecera->>'fecha_emision')::TIMESTAMPTZ,
+            NULLIF(p_cabecera->>'fecha_timbrado', '')::TIMESTAMPTZ,
+            NULLIF(p_cabecera->>'serie', ''),
+            NULLIF(p_cabecera->>'folio', ''),
+            p_cabecera->>'xml_contenido'
+        )
+        RETURNING id INTO v_comp_id;
+
+        FOR v_pago IN SELECT * FROM jsonb_array_elements(p_pagos)
+        LOOP
+            INSERT INTO cxp_complementos_pago_pagos (
+                organizacion_id,
+                complemento_id,
+                fecha_pago,
+                forma_pago_p,
+                moneda_p,
+                tipo_cambio_p,
+                monto,
+                num_operacion
+            ) VALUES (
+                p_org,
+                v_comp_id,
+                (v_pago->>'fecha_pago')::TIMESTAMPTZ,
+                COALESCE(NULLIF(v_pago->>'forma_pago_p', ''), '03'),
+                UPPER(COALESCE(NULLIF(v_pago->>'moneda_p', ''), 'MXN')),
+                COALESCE((v_pago->>'tipo_cambio_p')::NUMERIC, 1),
+                ROUND(COALESCE((v_pago->>'monto')::NUMERIC, 0), 2),
+                NULLIF(v_pago->>'num_operacion', '')
+            )
+            RETURNING id INTO v_pago_id;
+
+            v_pagos_count := v_pagos_count + 1;
+
+            IF v_pago->'doctos' IS NOT NULL AND jsonb_typeof(v_pago->'doctos') = 'array' THEN
+                FOR v_doc IN SELECT * FROM jsonb_array_elements(v_pago->'doctos')
+                LOOP
+                    INSERT INTO cxp_complementos_pago_doctos (
+                        organizacion_id,
+                        complemento_id,
+                        pago_rep_id,
+                        factura_id,
+                        id_documento,
+                        serie,
+                        folio,
+                        moneda_dr,
+                        equivalencia_dr,
+                        num_parcialidad,
+                        imp_saldo_ant,
+                        imp_pagado,
+                        imp_saldo_insoluto
+                    ) VALUES (
+                        p_org,
+                        v_comp_id,
+                        v_pago_id,
+                        NULLIF(v_doc->>'factura_id', '')::UUID,
+                        UPPER(BTRIM(v_doc->>'id_documento')),
+                        NULLIF(v_doc->>'serie', ''),
+                        NULLIF(v_doc->>'folio', ''),
+                        UPPER(COALESCE(NULLIF(v_doc->>'moneda_dr', ''), 'MXN')),
+                        COALESCE((v_doc->>'equivalencia_dr')::NUMERIC, 1),
+                        NULLIF(v_doc->>'num_parcialidad', '')::INTEGER,
+                        NULLIF(v_doc->>'imp_saldo_ant', '')::NUMERIC,
+                        ROUND(COALESCE((v_doc->>'imp_pagado')::NUMERIC, 0), 2),
+                        NULLIF(v_doc->>'imp_saldo_insoluto', '')::NUMERIC
+                    );
+                    v_doctos_count := v_doctos_count + 1;
+                END LOOP;
+            END IF;
+        END LOOP;
+
+        RETURN jsonb_build_object(
+            'exito', true,
+            'complemento_id', v_comp_id,
+            'pagos_guardados', v_pagos_count,
+            'doctos_guardados', v_doctos_count
+        );
+    EXCEPTION
+        WHEN unique_violation THEN
+            RETURN jsonb_build_object('exito', false, 'error', 'duplicado', 'mensaje', 'El complemento ya está registrado');
+        WHEN OTHERS THEN
+            RETURN jsonb_build_object('exito', false, 'error', 'error_guardado_rep', 'mensaje', SQLERRM);
+    END;
+END;
+$$;
+
+REVOKE ALL ON FUNCTION registrar_pago_proveedor(UUID, UUID, DATE, NUMERIC, TEXT, NUMERIC, TEXT, TEXT, TEXT, JSONB, BOOLEAN, UUID) FROM PUBLIC, anon, authenticated;
+GRANT EXECUTE ON FUNCTION registrar_pago_proveedor(UUID, UUID, DATE, NUMERIC, TEXT, NUMERIC, TEXT, TEXT, TEXT, JSONB, BOOLEAN, UUID) TO service_role;
+ALTER FUNCTION registrar_pago_proveedor(UUID, UUID, DATE, NUMERIC, TEXT, NUMERIC, TEXT, TEXT, TEXT, JSONB, BOOLEAN, UUID) SET search_path = public;
+
+REVOKE ALL ON FUNCTION reaplicar_pago_proveedor(UUID, UUID, JSONB, NUMERIC) FROM PUBLIC, anon, authenticated;
+GRANT EXECUTE ON FUNCTION reaplicar_pago_proveedor(UUID, UUID, JSONB, NUMERIC) TO service_role;
+ALTER FUNCTION reaplicar_pago_proveedor(UUID, UUID, JSONB, NUMERIC) SET search_path = public;
+
+REVOKE ALL ON FUNCTION anular_pago_proveedor(UUID, UUID, TEXT) FROM PUBLIC, anon, authenticated;
+GRANT EXECUTE ON FUNCTION anular_pago_proveedor(UUID, UUID, TEXT) TO service_role;
+ALTER FUNCTION anular_pago_proveedor(UUID, UUID, TEXT) SET search_path = public;
+
+REVOKE ALL ON FUNCTION guardar_complemento_pago_rep(UUID, JSONB, JSONB) FROM PUBLIC, anon, authenticated;
+GRANT EXECUTE ON FUNCTION guardar_complemento_pago_rep(UUID, JSONB, JSONB) TO service_role;
+ALTER FUNCTION guardar_complemento_pago_rep(UUID, JSONB, JSONB) SET search_path = public;
+
 COMMIT;
 
--- 7. Diagnóstico de solo lectura: facturas por año, con/sin XML y PUE/PPD
+-- 8. Diagnóstico de solo lectura: facturas por año, con/sin XML y PUE/PPD (1 fila por factura)
 SELECT
   EXTRACT(YEAR FROM f.fecha_emision)::INT AS anio,
   COUNT(*) AS total_facturas,
@@ -173,8 +763,13 @@ SELECT
   COUNT(*) FILTER (WHERE UPPER(COALESCE(c.metodo_pago, f.metodo_pago_manual, '')) = 'PUE') AS pue,
   COUNT(*) FILTER (WHERE UPPER(COALESCE(c.metodo_pago, f.metodo_pago_manual, '')) = 'PPD') AS ppd
 FROM facturas_proveedor f
-LEFT JOIN facturas_proveedor_cfdi c
-  ON c.organizacion_id = f.organizacion_id
- AND (c.factura_id = f.id OR (f.uuid_fiscal IS NOT NULL AND UPPER(c.uuid_fiscal) = UPPER(f.uuid_fiscal)))
+LEFT JOIN LATERAL (
+  SELECT cfdi.id, cfdi.metodo_pago
+  FROM facturas_proveedor_cfdi cfdi
+  WHERE cfdi.organizacion_id = f.organizacion_id
+    AND (cfdi.factura_id = f.id OR (f.uuid_fiscal IS NOT NULL AND UPPER(cfdi.uuid_fiscal) = UPPER(f.uuid_fiscal)))
+  ORDER BY (cfdi.factura_id = f.id) DESC, cfdi.created_at DESC
+  LIMIT 1
+) c ON true
 GROUP BY EXTRACT(YEAR FROM f.fecha_emision)::INT
 ORDER BY anio DESC;

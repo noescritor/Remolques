@@ -27,6 +27,7 @@ import { toast } from 'sonner';
 import { BASE_URL } from '../../utils/api';
 import { supabase } from '../../utils/supabase/client';
 import { formatearMonedaDe, fechaLocalISO } from '../../utils/cuentasPorPagar';
+import { importarPagosEnLotes, TAMANO_LOTE_IMPORTACION_PAGOS } from '../../utils/conciliacionLotes';
 
 interface CxpConciliacionContablePanelProps {
   proveedores: any[];
@@ -76,6 +77,7 @@ export function CxpConciliacionContablePanel({ proveedores }: CxpConciliacionCon
   const [filasExcelRaw, setFilasExcelRaw] = useState<any[]>([]);
   const [previewExcel, setPreviewExcel] = useState<any>(null);
   const [procesandoExcel, setProcesandoExcel] = useState(false);
+  const [progresoExcel, setProgresoExcel] = useState<{ procesados: number; total: number } | null>(null);
 
   // Modal: Importar REP (XML tipo P)
   const [modalRepOpen, setModalRepOpen] = useState(false);
@@ -194,6 +196,13 @@ export function CxpConciliacionContablePanel({ proveedores }: CxpConciliacionCon
       toast.error('El monto debe ser mayor a 0');
       return;
     }
+    if (pagoForm.moneda === 'USD') {
+      const tcNum = Number(pagoForm.tipo_cambio);
+      if (!Number.isFinite(tcNum) || tcNum <= 0) {
+        toast.error('El tipo de cambio es obligatorio para pagos en dólares');
+        return;
+      }
+    }
 
     setGuardandoPago(true);
     try {
@@ -269,6 +278,7 @@ export function CxpConciliacionContablePanel({ proveedores }: CxpConciliacionCon
         fecha: normalizarCol(r, ['fecha']),
         monto: normalizarCol(r, ['monto', 'importe', 'pago']),
         moneda: String(normalizarCol(r, ['moneda']) || 'MXN').trim(),
+        tipo_cambio: normalizarCol(r, ['tipo de cambio', 'tipo_cambio', 'tc']),
         forma_pago: String(normalizarCol(r, ['forma', 'metodo']) || 'transferencia').trim(),
         referencia: String(normalizarCol(r, ['referencia', 'folio', 'operacion']) || '').trim(),
         notas: String(normalizarCol(r, ['nota', 'observacion', 'concepto']) || '').trim(),
@@ -295,18 +305,29 @@ export function CxpConciliacionContablePanel({ proveedores }: CxpConciliacionCon
   const handleConfirmarImportarExcel = async () => {
     if (procesandoExcel || !filasExcelRaw.length) return;
     setProcesandoExcel(true);
+    setProgresoExcel({ procesados: 0, total: filasExcelRaw.length });
     try {
       const token = await getToken();
-      const res = await fetch(`${BASE_URL}/cxp/pagos-proveedor/importar`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
-        body: JSON.stringify({ filas: filasExcelRaw }),
-      });
-      const json = await res.json().catch(() => ({}));
-      if (!res.ok) throw new Error(json.error || `Error ${res.status}`);
+      const resumen = await importarPagosEnLotes(
+        filasExcelRaw,
+        async (lote) => {
+          const res = await fetch(`${BASE_URL}/cxp/pagos-proveedor/importar`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+            body: JSON.stringify({ filas: lote }),
+          });
+          const json = await res.json().catch(() => ({}));
+          if (!res.ok) throw new Error(json.error || `Error ${res.status}`);
+          return json;
+        },
+        {
+          tamanoLote: TAMANO_LOTE_IMPORTACION_PAGOS,
+          onProgreso: (procesados, total) => setProgresoExcel({ procesados, total }),
+        }
+      );
 
-      toast.success(`Importados: ${json.importados} pago(s)`, {
-        description: `Repetidos omitidos: ${json.repetidos} · Errores: ${json.errores}`,
+      toast.success(`Importados: ${resumen.importados} pago(s)`, {
+        description: `Repetidos omitidos: ${resumen.repetidos} · Errores: ${resumen.errores} · Lotes: ${resumen.lotes_enviados}`,
       });
       setModalExcelOpen(false);
       setFilasExcelRaw([]);
@@ -317,6 +338,7 @@ export function CxpConciliacionContablePanel({ proveedores }: CxpConciliacionCon
       toast.error('Error al importar pagos', { description: err.message });
     } finally {
       setProcesandoExcel(false);
+      setProgresoExcel(null);
     }
   };
 
@@ -446,27 +468,69 @@ export function CxpConciliacionContablePanel({ proveedores }: CxpConciliacionCon
   const handleExportarExcel = () => {
     if (!data) return;
     const wb = XLSX.utils.book_new();
+    const hayFiltroFiscal = estadoFiscal !== 'todos';
 
     const hojaProv = (data.proveedores || []).map((p: any) => ({
       Proveedor: p.proveedor_nombre,
       RFC: p.rfc || '',
       Moneda: p.moneda,
       Facturas: p.num_facturas,
+      'Saldo inicial': hayFiltroFiscal ? '' : p.saldo_inicial ?? 0,
       Facturado: p.total_facturado,
-      Pagado: p.total_pagado,
-      Saldo: p.saldo,
-      'Saldo a favor': p.saldo_a_favor,
+      Pagado: hayFiltroFiscal ? '' : p.total_pagado,
+      'Saldo final': hayFiltroFiscal ? '' : p.saldo,
+      'Saldo a favor': hayFiltroFiscal ? '' : p.saldo_a_favor,
       PUE: p.pue,
       'PPD cerradas': p.ppd_cerrada,
       'PPD parciales': p.ppd_parcial,
       'PPD sin REP': p.ppd_sin_complemento,
       'Sin XML': p.sin_xml,
     }));
+
+    const tMxn = data?.totales_generales?.MXN;
+    const tUsd = data?.totales_generales?.USD;
+    if (tMxn && (tMxn.num_facturas > 0 || tMxn.total_pagado > 0 || Math.abs(tMxn.saldo_inicial || 0) > 0.005)) {
+      hojaProv.push({
+        Proveedor: 'TOTAL GENERAL MXN',
+        RFC: '',
+        Moneda: 'MXN',
+        Facturas: tMxn.num_facturas,
+        'Saldo inicial': hayFiltroFiscal ? '' : tMxn.saldo_inicial ?? 0,
+        Facturado: tMxn.total_facturado,
+        Pagado: hayFiltroFiscal ? '' : tMxn.total_pagado,
+        'Saldo final': hayFiltroFiscal ? '' : tMxn.saldo,
+        'Saldo a favor': hayFiltroFiscal ? '' : tMxn.saldo_a_favor,
+        PUE: '',
+        'PPD cerradas': '',
+        'PPD parciales': '',
+        'PPD sin REP': '',
+        'Sin XML': '',
+      });
+    }
+    if (tUsd && (tUsd.num_facturas > 0 || tUsd.total_pagado > 0 || Math.abs(tUsd.saldo_inicial || 0) > 0.005)) {
+      hojaProv.push({
+        Proveedor: 'TOTAL GENERAL USD',
+        RFC: '',
+        Moneda: 'USD',
+        Facturas: tUsd.num_facturas,
+        'Saldo inicial': hayFiltroFiscal ? '' : tUsd.saldo_inicial ?? 0,
+        Facturado: tUsd.total_facturado,
+        Pagado: hayFiltroFiscal ? '' : tUsd.total_pagado,
+        'Saldo final': hayFiltroFiscal ? '' : tUsd.saldo,
+        'Saldo a favor': hayFiltroFiscal ? '' : tUsd.saldo_a_favor,
+        PUE: '',
+        'PPD cerradas': '',
+        'PPD parciales': '',
+        'PPD sin REP': '',
+        'Sin XML': '',
+      });
+    }
     XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(hojaProv), 'Por Proveedor');
 
     const hojaMes = (data.por_mes || []).map((m: any) => ({
       Mes: m.mes,
       Moneda: m.moneda,
+      'Saldo inicial': m.saldo_inicial ?? 0,
       Facturado: m.facturado,
       Pagado: m.pagado,
       'Saldo del mes': m.saldo_mes,
@@ -478,8 +542,9 @@ export function CxpConciliacionContablePanel({ proveedores }: CxpConciliacionCon
   };
 
   const rf = data?.resumen_fiscal || {};
-  const totMXN = data?.totales_generales?.MXN || { num_facturas: 0, total_facturado: 0, total_pagado: 0, saldo: 0, saldo_a_favor: 0 };
-  const totUSD = data?.totales_generales?.USD || { num_facturas: 0, total_facturado: 0, total_pagado: 0, saldo: 0, saldo_a_favor: 0 };
+  const filtroFiscalActivo = estadoFiscal !== 'todos';
+  const totMXN = data?.totales_generales?.MXN || { num_facturas: 0, saldo_inicial: 0, total_facturado: 0, total_pagado: 0, saldo: 0, saldo_a_favor: 0 };
+  const totUSD = data?.totales_generales?.USD || { num_facturas: 0, saldo_inicial: 0, total_facturado: 0, total_pagado: 0, saldo: 0, saldo_a_favor: 0 };
 
   return (
     <div className="space-y-5">
@@ -622,6 +687,11 @@ export function CxpConciliacionContablePanel({ proveedores }: CxpConciliacionCon
           <CardTitle className="text-base text-foreground">
             Resumen por Proveedor ({data?.total_proveedores ?? 0})
           </CardTitle>
+          {filtroFiscalActivo && (
+            <CardDescription className="text-amber-600 dark:text-amber-400">
+              Filtro de estado fiscal activo: aplica solo a las facturas emitidas. Saldo inicial, pagado y saldo final se ocultan porque corresponden a toda la cuenta del proveedor.
+            </CardDescription>
+          )}
         </CardHeader>
         <CardContent className="p-0">
           {cargando ? (
@@ -636,9 +706,10 @@ export function CxpConciliacionContablePanel({ proveedores }: CxpConciliacionCon
                     <th className="py-2.5 px-3 text-left">Proveedor</th>
                     <th className="py-2.5 px-3 text-center">Moneda</th>
                     <th className="py-2.5 px-3 text-right">Facturas</th>
+                    <th className="py-2.5 px-3 text-right">Saldo inicial</th>
                     <th className="py-2.5 px-3 text-right">Facturado</th>
                     <th className="py-2.5 px-3 text-right">Pagado</th>
-                    <th className="py-2.5 px-3 text-right">Saldo</th>
+                    <th className="py-2.5 px-3 text-right">Saldo final</th>
                     <th className="py-2.5 px-3 text-right">Saldo a favor</th>
                     <th className="py-2.5 px-3 text-left">PPD (Cerr / Parc / Sin REP)</th>
                     <th className="py-2.5 px-3 text-right">Acciones</th>
@@ -647,7 +718,7 @@ export function CxpConciliacionContablePanel({ proveedores }: CxpConciliacionCon
                 <tbody className="divide-y divide-border/60">
                   {(data?.proveedores || []).length === 0 ? (
                     <tr>
-                      <td colSpan={9} className="py-8 text-center text-muted-foreground">
+                      <td colSpan={10} className="py-8 text-center text-muted-foreground">
                         Sin movimientos en el rango seleccionado.
                       </td>
                     </tr>
@@ -662,15 +733,18 @@ export function CxpConciliacionContablePanel({ proveedores }: CxpConciliacionCon
                           <Badge variant="outline">{p.moneda}</Badge>
                         </td>
                         <td className="py-2.5 px-3 text-right font-mono">{p.num_facturas}</td>
+                        <td className="py-2.5 px-3 text-right font-mono text-muted-foreground">
+                          {filtroFiscalActivo ? '—' : formatearMonedaDe(p.saldo_inicial ?? 0, p.moneda)}
+                        </td>
                         <td className="py-2.5 px-3 text-right font-mono">{formatearMonedaDe(p.total_facturado, p.moneda)}</td>
                         <td className="py-2.5 px-3 text-right font-mono text-emerald-600 dark:text-emerald-400">
-                          {formatearMonedaDe(p.total_pagado, p.moneda)}
+                          {filtroFiscalActivo ? '—' : formatearMonedaDe(p.total_pagado, p.moneda)}
                         </td>
                         <td className="py-2.5 px-3 text-right font-mono font-semibold text-foreground">
-                          {formatearMonedaDe(p.saldo, p.moneda)}
+                          {filtroFiscalActivo ? '—' : formatearMonedaDe(p.saldo, p.moneda)}
                         </td>
                         <td className="py-2.5 px-3 text-right font-mono text-blue-600 dark:text-blue-400">
-                          {p.saldo_a_favor > 0 ? formatearMonedaDe(p.saldo_a_favor, p.moneda) : '—'}
+                          {filtroFiscalActivo ? '—' : p.saldo_a_favor > 0 ? formatearMonedaDe(p.saldo_a_favor, p.moneda) : '—'}
                         </td>
                         <td className="py-2.5 px-3 text-xs font-mono">
                           <span className="text-emerald-600 dark:text-emerald-400">{p.ppd_cerrada}</span>
@@ -696,25 +770,27 @@ export function CxpConciliacionContablePanel({ proveedores }: CxpConciliacionCon
                   )}
                 </tbody>
                 <tfoot className="bg-muted/50 border-t-2 border-border font-semibold text-xs">
-                  {(totMXN.num_facturas > 0 || totMXN.total_pagado > 0) && (
+                  {(totMXN.num_facturas > 0 || totMXN.total_pagado > 0 || Math.abs(totMXN.saldo_inicial || 0) > 0.005) && (
                     <tr>
                       <td className="py-2.5 px-3" colSpan={2}>TOTAL GENERAL MXN</td>
                       <td className="py-2.5 px-3 text-right font-mono">{totMXN.num_facturas}</td>
+                      <td className="py-2.5 px-3 text-right font-mono">{filtroFiscalActivo ? '—' : formatearMonedaDe(totMXN.saldo_inicial ?? 0, 'MXN')}</td>
                       <td className="py-2.5 px-3 text-right font-mono">{formatearMonedaDe(totMXN.total_facturado, 'MXN')}</td>
-                      <td className="py-2.5 px-3 text-right font-mono">{formatearMonedaDe(totMXN.total_pagado, 'MXN')}</td>
-                      <td className="py-2.5 px-3 text-right font-mono">{formatearMonedaDe(totMXN.saldo, 'MXN')}</td>
-                      <td className="py-2.5 px-3 text-right font-mono">{formatearMonedaDe(totMXN.saldo_a_favor, 'MXN')}</td>
+                      <td className="py-2.5 px-3 text-right font-mono">{filtroFiscalActivo ? '—' : formatearMonedaDe(totMXN.total_pagado, 'MXN')}</td>
+                      <td className="py-2.5 px-3 text-right font-mono">{filtroFiscalActivo ? '—' : formatearMonedaDe(totMXN.saldo, 'MXN')}</td>
+                      <td className="py-2.5 px-3 text-right font-mono">{filtroFiscalActivo ? '—' : formatearMonedaDe(totMXN.saldo_a_favor, 'MXN')}</td>
                       <td colSpan={2} />
                     </tr>
                   )}
-                  {(totUSD.num_facturas > 0 || totUSD.total_pagado > 0) && (
+                  {(totUSD.num_facturas > 0 || totUSD.total_pagado > 0 || Math.abs(totUSD.saldo_inicial || 0) > 0.005) && (
                     <tr>
                       <td className="py-2.5 px-3" colSpan={2}>TOTAL GENERAL USD</td>
                       <td className="py-2.5 px-3 text-right font-mono">{totUSD.num_facturas}</td>
+                      <td className="py-2.5 px-3 text-right font-mono">{filtroFiscalActivo ? '—' : formatearMonedaDe(totUSD.saldo_inicial ?? 0, 'USD')}</td>
                       <td className="py-2.5 px-3 text-right font-mono">{formatearMonedaDe(totUSD.total_facturado, 'USD')}</td>
-                      <td className="py-2.5 px-3 text-right font-mono">{formatearMonedaDe(totUSD.total_pagado, 'USD')}</td>
-                      <td className="py-2.5 px-3 text-right font-mono">{formatearMonedaDe(totUSD.saldo, 'USD')}</td>
-                      <td className="py-2.5 px-3 text-right font-mono">{formatearMonedaDe(totUSD.saldo_a_favor, 'USD')}</td>
+                      <td className="py-2.5 px-3 text-right font-mono">{filtroFiscalActivo ? '—' : formatearMonedaDe(totUSD.total_pagado, 'USD')}</td>
+                      <td className="py-2.5 px-3 text-right font-mono">{filtroFiscalActivo ? '—' : formatearMonedaDe(totUSD.saldo, 'USD')}</td>
+                      <td className="py-2.5 px-3 text-right font-mono">{filtroFiscalActivo ? '—' : formatearMonedaDe(totUSD.saldo_a_favor, 'USD')}</td>
                       <td colSpan={2} />
                     </tr>
                   )}
@@ -748,6 +824,7 @@ export function CxpConciliacionContablePanel({ proveedores }: CxpConciliacionCon
                 <tr className="border-b border-border bg-muted/40 text-xs text-muted-foreground">
                   <th className="py-2 px-3 text-left">Mes</th>
                   <th className="py-2 px-3 text-center">Moneda</th>
+                  <th className="py-2 px-3 text-right">Saldo inicial</th>
                   <th className="py-2 px-3 text-right">Facturado del mes</th>
                   <th className="py-2 px-3 text-right">Pagado del mes</th>
                   <th className="py-2 px-3 text-right">Diferencia mes</th>
@@ -757,13 +834,14 @@ export function CxpConciliacionContablePanel({ proveedores }: CxpConciliacionCon
               <tbody className="divide-y divide-border/60">
                 {(data?.por_mes || []).length === 0 ? (
                   <tr>
-                    <td colSpan={6} className="py-6 text-center text-muted-foreground">Sin movimientos mensuales.</td>
+                    <td colSpan={7} className="py-6 text-center text-muted-foreground">Sin movimientos mensuales.</td>
                   </tr>
                 ) : (
                   (data?.por_mes || []).map((m: any) => (
                     <tr key={`${m.mes}-${m.moneda}`}>
                       <td className="py-2 px-3 font-mono font-medium">{m.mes}</td>
                       <td className="py-2 px-3 text-center"><Badge variant="outline">{m.moneda}</Badge></td>
+                      <td className="py-2 px-3 text-right font-mono text-muted-foreground">{formatearMonedaDe(m.saldo_inicial ?? 0, m.moneda)}</td>
                       <td className="py-2 px-3 text-right font-mono">{formatearMonedaDe(m.facturado, m.moneda)}</td>
                       <td className="py-2 px-3 text-right font-mono text-emerald-600 dark:text-emerald-400">{formatearMonedaDe(m.pagado, m.moneda)}</td>
                       <td className="py-2 px-3 text-right font-mono">{formatearMonedaDe(m.saldo_mes, m.moneda)}</td>
@@ -840,7 +918,7 @@ export function CxpConciliacionContablePanel({ proveedores }: CxpConciliacionCon
               </div>
               {pagoForm.moneda === 'USD' && (
                 <div className="space-y-1">
-                  <Label>Tipo de cambio</Label>
+                  <Label>Tipo de cambio *</Label>
                   <Input type="number" step="0.0001" placeholder="Ej. 20.15" value={pagoForm.tipo_cambio} onChange={(e) => setPagoForm({ ...pagoForm, tipo_cambio: e.target.value })} />
                 </div>
               )}
@@ -870,6 +948,27 @@ export function CxpConciliacionContablePanel({ proveedores }: CxpConciliacionCon
           </DialogHeader>
           <div className="space-y-4">
             <Input type="file" accept=".xlsx,.xls,.csv" onChange={handleArchivoExcelPagos} disabled={procesandoExcel} />
+            {progresoExcel && (
+              <div className="rounded-md border border-border bg-muted/40 p-3 space-y-1.5">
+                <div className="flex items-center justify-between text-xs font-medium text-foreground">
+                  <span className="flex items-center gap-1.5">
+                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                    Importando pagos en lotes de {TAMANO_LOTE_IMPORTACION_PAGOS}…
+                  </span>
+                  <span className="font-mono">
+                    {progresoExcel.procesados} de {progresoExcel.total}
+                  </span>
+                </div>
+                <div className="h-2 w-full rounded-full bg-muted overflow-hidden">
+                  <div
+                    className="h-full bg-primary transition-all"
+                    style={{
+                      width: `${progresoExcel.total > 0 ? Math.round((progresoExcel.procesados / progresoExcel.total) * 100) : 0}%`,
+                    }}
+                  />
+                </div>
+              </div>
+            )}
             {previewExcel && (
               <div className="space-y-3">
                 <div className="flex flex-wrap gap-2 text-xs">

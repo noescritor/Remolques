@@ -150,6 +150,11 @@ export function AjustesForm({ ajustes, onActualizarAjustes }: AjustesFormProps) 
     if (formData.offset_folio < 1) {
       errores.push('El offset de folio debe ser al menos 1');
     }
+
+    const rfcTrim = (formData.rfc || '').trim().toUpperCase();
+    if (rfcTrim && (rfcTrim.length < 12 || rfcTrim.length > 13 || !/^[A-ZÑ&0-9]+$/.test(rfcTrim))) {
+      errores.push('El RFC de la empresa debe tener 12 o 13 caracteres alfanuméricos');
+    }
     
     return errores;
   };
@@ -345,11 +350,26 @@ export function AjustesForm({ ajustes, onActualizarAjustes }: AjustesFormProps) 
                 onChange={(e) => setFormData(prev => ({ ...prev, nombre_empresa: e.target.value }))}
                 placeholder="IDEALLY"
               />
-              <p className="text-sm text-gray-500 mt-1">
+              <p className="text-sm text-muted-foreground mt-1">
                 Nombre que aparecerá en los documentos PDF
               </p>
             </div>
 
+            <div>
+              <Label>RFC de la Empresa</Label>
+              <Input
+                value={formData.rfc || ''}
+                onChange={(e) => setFormData(prev => ({ ...prev, rfc: e.target.value.toUpperCase().replace(/\s+/g, '') }))}
+                placeholder="Ej. LEO123456ABC"
+                maxLength={13}
+              />
+              <p className="text-sm text-muted-foreground mt-1">
+                Obligatorio para validar el receptor al importar complementos de pago (REP)
+              </p>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
             <div>
               <Label>Tagline</Label>
               <Input
@@ -357,7 +377,7 @@ export function AjustesForm({ ajustes, onActualizarAjustes }: AjustesFormProps) 
                 onChange={(e) => setFormData(prev => ({ ...prev, tagline: e.target.value }))}
                 placeholder="Arte . Diseño . Ingeniería"
               />
-              <p className="text-sm text-gray-500 mt-1">
+              <p className="text-sm text-muted-foreground mt-1">
                 Lema o descripción breve de la empresa
               </p>
             </div>

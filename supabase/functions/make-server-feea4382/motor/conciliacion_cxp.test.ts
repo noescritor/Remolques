@@ -1,4 +1,4 @@
-import { assertEquals, assert } from "https://deno.land/std@0.208.0/assert/mod.ts";
+import { assertEquals, assert, assertRejects } from "https://deno.land/std@0.208.0/assert/mod.ts";
 import {
   parsearComplementoPagoXML,
   calcularEstadoFiscalFactura,
@@ -13,12 +13,16 @@ import {
   obtenerDetalleConciliacionProveedorMotor,
   marcarMetodoPagoFacturaMotor,
 } from "./conciliacion_cxp.ts";
+import { importarPagosEnLotes } from "../../../../src/app/utils/conciliacionLotes.ts";
 
 const ORG_ID = "org-leolca-test-1";
 const RFC_LEOLCA = "LEO010101AAA";
 
 // ── Cliente en memoria realista que emula Postgres + vista v_facturas_proveedor_saldo ──
-function createFakeCxPClient(seed: Partial<Record<string, any[]>> = {}) {
+function createFakeCxPClient(
+  seed: Partial<Record<string, any[]>> = {},
+  hooks?: { onInsert?: (table: string, rows: any[]) => { message: string; code?: string } | null }
+) {
   let seq = 1;
   const db: Record<string, any[]> = {
     ajustes: [{ id: ORG_ID, data: { rfc: RFC_LEOLCA } }],
@@ -65,7 +69,7 @@ function createFakeCxPClient(seed: Partial<Record<string, any[]>> = {}) {
     let rangeFrom: number | null = null;
     let rangeTo: number | null = null;
     let limitN: number | null = null;
-    let op: "select" | "insert" | "update" = "select";
+    let op: "select" | "insert" | "update" | "delete" = "select";
     let payload: any = null;
     let isSingle = false;
     let isMaybeSingle = false;
@@ -84,12 +88,20 @@ function createFakeCxPClient(seed: Partial<Record<string, any[]>> = {}) {
         payload = patch;
         return api;
       },
+      delete() {
+        op = "delete";
+        return api;
+      },
       eq(col: string, val: any) {
         filters.push((r) => r[col] === val);
         return api;
       },
       neq(col: string, val: any) {
         filters.push((r) => r[col] !== val);
+        return api;
+      },
+      lt(col: string, val: any) {
+        filters.push((r) => String(r[col] ?? "").slice(0, 10) < String(val).slice(0, 10));
         return api;
       },
       gte(col: string, val: any) {
@@ -149,7 +161,12 @@ function createFakeCxPClient(seed: Partial<Record<string, any[]>> = {}) {
           let result: any[] = [];
           if (op === "insert") {
             const arr = db[table] || (db[table] = []);
-            const inserted = (Array.isArray(payload) ? payload : [payload]).map((item) => ({
+            const rowsToInsert = Array.isArray(payload) ? payload : [payload];
+            const hookErr = hooks?.onInsert?.(table, rowsToInsert);
+            if (hookErr) {
+              return resolve({ data: null, error: hookErr });
+            }
+            const inserted = rowsToInsert.map((item) => ({
               id: item.id || `${table}-${seq++}`,
               created_at: new Date().toISOString(),
               anulado: false,
@@ -157,6 +174,16 @@ function createFakeCxPClient(seed: Partial<Record<string, any[]>> = {}) {
             }));
             arr.push(...inserted);
             result = inserted;
+          } else if (op === "delete") {
+            const arr = db[table] || [];
+            const kept: any[] = [];
+            const deleted: any[] = [];
+            for (const item of arr) {
+              if (filters.every((fn) => fn(item))) deleted.push(item);
+              else kept.push(item);
+            }
+            db[table] = kept;
+            result = deleted;
           } else if (op === "update") {
             const arr = db[table] || [];
             const updated: any[] = [];
@@ -297,13 +324,13 @@ Deno.test("1. Pagos FIFO: facturas 70k, 80k, 100k y 200k + pagos 50k, 30k y 100k
     proveedor_id: "prov-1", fecha_pago: "2026-01-18", monto: 30000, moneda: "MXN", forma_pago: "transferencia", referencia: "REF-2",
   });
   // 20k liquidan f-70 y 10k van a f-80
-  assertEquals(p2.aplicaciones.map((a) => [a.factura_id, a.monto]), [["f-70", 20000], ["f-80", 10000]]);
+  assertEquals(p2.aplicaciones.map((a: any) => [a.factura_id, a.monto]), [["f-70", 20000], ["f-80", 10000]]);
 
   const p3 = await registrarPagoProveedorMotor(client, ORG_ID, "u1", {
     proveedor_id: "prov-1", fecha_pago: "2026-01-28", monto: 100000, moneda: "MXN", forma_pago: "transferencia", referencia: "REF-3",
   });
   // 70k liquidan f-80 y 30k van a f-100
-  assertEquals(p3.aplicaciones.map((a) => [a.factura_id, a.monto]), [["f-80", 70000], ["f-100", 30000]]);
+  assertEquals(p3.aplicaciones.map((a: any) => [a.factura_id, a.monto]), [["f-80", 70000], ["f-100", 30000]]);
 
   const concil = await obtenerConciliacionGeneralMotor(client, ORG_ID, {
     desde: "2026-01-01", hasta: "2026-01-31", fecha_hoy: "2026-02-10",
@@ -331,7 +358,7 @@ Deno.test("2. Pago mayor a todo lo abierto -> saldo a favor; anular restaura sal
   });
   assertEquals(pagoExceso.total_aplicado, 100000);
   assertEquals(pagoExceso.saldo_a_favor, 30000);
-  assert(!pagoExceso.aplicaciones.some((a) => a.factura_id === "f-usd-1"));
+  assert(!pagoExceso.aplicaciones.some((a: any) => a.factura_id === "f-usd-1"));
 
   // Reaplicar a mano: aplicar solo 50k a f-mxn-2 y dejar 80k a favor (f-mxn-1 vuelve a 40k abierto)
   const reap = await reaplicarPagoProveedorMotor(client, ORG_ID, pagoExceso.pago.id, [
@@ -597,4 +624,286 @@ Deno.test("6. Conciliación con 1,050 facturas: lotes >1000 sin truncar, cancela
   assertEquals(feb?.facturado, 450000);
   assertEquals(feb?.pagado, 150000);
   assertEquals(feb?.saldo_acumulado, 700000);
+});
+
+Deno.test("R2-D1: USD sin tipo de cambio es rechazado y con serviceClient delega a las RPCs SQL", async () => {
+  const client = createFakeCxPClient({
+    proveedores: [{ id: "prov-1", organizacion_id: ORG_ID, nombre: "PROVEEDOR USD", rfc: "USD010101AAA" }],
+  });
+
+  // USD sin tipo de cambio -> rechazado (400)
+  await assertRejects(
+    async () => {
+      await registrarPagoProveedorMotor(client, ORG_ID, "usr-1", {
+        proveedor_id: "prov-1",
+        fecha_pago: "2026-01-15",
+        monto: 1000,
+        moneda: "USD",
+      });
+    },
+    Error,
+    "tipo de cambio"
+  );
+
+  // Con serviceClient.rpc -> llama a registrar_pago_proveedor, reaplicar_pago_proveedor y anular_pago_proveedor
+  const llamadasRpc: string[] = [];
+  const fakeService = {
+    rpc(name: string, args: any) {
+      llamadasRpc.push(name);
+      if (name === "registrar_pago_proveedor") {
+        assertEquals(args.p_moneda, "USD");
+        assertEquals(args.p_tipo_cambio, 20.5);
+        return Promise.resolve({
+          data: {
+            exito: true,
+            pago_proveedor_id: "pp-rpc-1",
+            monto: 1000,
+            moneda: "USD",
+            monto_aplicado: 800,
+            saldo_a_favor: 200,
+            aplicaciones: [{ factura_id: "fac-1", monto: 800 }],
+          },
+          error: null,
+        });
+      }
+      if (name === "reaplicar_pago_proveedor") {
+        return Promise.resolve({
+          data: { exito: true, pago_proveedor_id: args.p_pago_proveedor_id, monto: 1000, monto_aplicado: 1000, saldo_a_favor: 0, aplicaciones: [] },
+          error: null,
+        });
+      }
+      if (name === "anular_pago_proveedor") {
+        return Promise.resolve({
+          data: { exito: true, pago_proveedor_id: args.p_pago_proveedor_id, aplicaciones_anuladas: 1 },
+          error: null,
+        });
+      }
+      return Promise.resolve({ data: null, error: { message: "RPC desconocida" } });
+    },
+  };
+
+  const reg = await registrarPagoProveedorMotor(
+    client,
+    ORG_ID,
+    "usr-1",
+    { proveedor_id: "prov-1", fecha_pago: "2026-01-15", monto: 1000, moneda: "USD", tipo_cambio: 20.5 },
+    fakeService
+  );
+  assertEquals(reg.total_aplicado, 800);
+  assertEquals(reg.saldo_a_favor, 200);
+
+  await reaplicarPagoProveedorMotor(client, ORG_ID, "pp-rpc-1", [{ factura_id: "fac-1", monto: 1000 }], fakeService, 20.5);
+  const an = await anularPagoProveedorMotor(client, ORG_ID, "pp-rpc-1", "Error de captura", fakeService);
+  assertEquals(an.aplicaciones_anuladas, 1);
+  assertEquals(llamadasRpc, ["registrar_pago_proveedor", "reaplicar_pago_proveedor", "anular_pago_proveedor"]);
+});
+
+Deno.test("R2-D2: Complemento REP todo o nada por archivo con falla inyectada en el 2do Pago", async () => {
+  let fallarSegundoPago = true;
+  let conteoInsertsPago = 0;
+
+  const client = createFakeCxPClient(
+    {
+      proveedores: [{ id: "prov-1", organizacion_id: ORG_ID, nombre: "ACEROS", rfc: "ACE010101AAA", activo: true }],
+    },
+    {
+      onInsert(table) {
+        if (table === "cxp_complementos_pago_pagos" && fallarSegundoPago) {
+          conteoInsertsPago++;
+          if (conteoInsertsPago === 2) {
+            return { message: "Falla inyectada en el segundo Pago" };
+          }
+        }
+        return null;
+      },
+    }
+  );
+
+  const xmlDosPagos = `<?xml version="1.0" encoding="utf-8"?>
+<cfdi:Comprobante xmlns:cfdi="http://www.sat.gob.mx/cfd/4" xmlns:pago20="http://www.sat.gob.mx/Pagos20" xmlns:tfd="http://www.sat.gob.mx/TimbreFiscalDigital" Version="4.0" TipoDeComprobante="P" Fecha="2026-02-01T10:00:00" Serie="RP" Folio="10">
+  <cfdi:Emisor Rfc="ACE010101AAA" Nombre="ACEROS" />
+  <cfdi:Receptor Rfc="${RFC_LEOLCA}" Nombre="LEOLCA" />
+  <cfdi:Complemento>
+    <pago20:Pagos Version="2.0">
+      <pago20:Pago FechaPago="2026-02-01T09:00:00" FormaDePagoP="03" MonedaP="MXN" Monto="1000.00">
+        <pago20:DoctoRelacionado IdDocumento="11111111-1111-1111-1111-111111111111" MonedaDR="MXN" NumParcialidad="1" ImpSaldoAnt="1000.00" ImpPagado="1000.00" ImpSaldoInsoluto="0.00" />
+      </pago20:Pago>
+      <pago20:Pago FechaPago="2026-02-01T09:30:00" FormaDePagoP="03" MonedaP="MXN" Monto="500.00">
+        <pago20:DoctoRelacionado IdDocumento="22222222-2222-2222-2222-222222222222" MonedaDR="MXN" NumParcialidad="1" ImpSaldoAnt="500.00" ImpPagado="500.00" ImpSaldoInsoluto="0.00" />
+      </pago20:Pago>
+    </pago20:Pagos>
+    <tfd:TimbreFiscalDigital UUID="DDDD1111-1111-1111-1111-111111111111" FechaTimbrado="2026-02-01T10:01:00" />
+  </cfdi:Complemento>
+</cfdi:Comprobante>`;
+
+  const xmlBueno = crearXmlRep20({
+    uuidRep: "EEEE2222-2222-2222-2222-222222222222",
+    rfcEmisor: "ACE010101AAA",
+    rfcReceptor: RFC_LEOLCA,
+    doctos: [
+      { idDocumento: "33333333-3333-3333-3333-333333333333", folio: "F-3", numParcialidad: 1, impSaldoAnt: "2000.00", impPagado: "2000.00", impSaldoInsoluto: "0.00" },
+    ],
+  });
+
+  // Lote con 1 archivo que falla en el 2do Pago + 1 archivo bueno
+  const r1 = await importarComplementosPagoMotor(client, ORG_ID, [
+    { nombre: "falla_segundo_pago.xml", contenido: xmlDosPagos },
+    { nombre: "bueno.xml", contenido: xmlBueno },
+  ]);
+
+  assertEquals(r1.rechazados, 1);
+  assertEquals(r1.importados, 1);
+  // No debe haber quedado la cabecera huérfana del archivo que falló
+  assertEquals(
+    client.db.cxp_complementos_pago.filter((c) => c.uuid_fiscal === "DDDD1111-1111-1111-1111-111111111111").length,
+    0
+  );
+  // Al reintentar el archivo corregido (sin falla), NO sale como duplicado: se importa limpio
+  fallarSegundoPago = false;
+  const r2 = await importarComplementosPagoMotor(client, ORG_ID, [
+    { nombre: "falla_segundo_pago.xml", contenido: xmlDosPagos },
+  ]);
+  assertEquals(r2.importados, 1);
+  assertEquals(r2.duplicados, 0);
+});
+
+Deno.test("R2-D3: Sin RFC de la empresa en Ajustes ni CFDI rechaza importación de complementos", async () => {
+  const client = createFakeCxPClient({
+    ajustes: [{ id: ORG_ID, data: { nombre_empresa: "Leolca" } }], // sin rfc
+    facturas_proveedor_cfdi: [],
+  });
+
+  const xml = crearXmlRep20({
+    uuidRep: "FFFF1111-1111-1111-1111-111111111111",
+    rfcEmisor: "ACE010101AAA",
+    rfcReceptor: "OTR990101XXX",
+    doctos: [{ idDocumento: "11111111-1111-1111-1111-111111111111", folio: "F-1", numParcialidad: 1, impSaldoAnt: "1000.00", impPagado: "1000.00", impSaldoInsoluto: "0.00" }],
+  });
+
+  await assertRejects(
+    async () => {
+      await importarComplementosPagoMotor(client, ORG_ID, [{ nombre: "sin_rfc.xml", contenido: xml }]);
+    },
+    Error,
+    "Captura el RFC de la empresa en Ajustes para importar complementos"
+  );
+});
+
+Deno.test("R2-D4: Saldo inicial del rango (factura de diciembre pagada en enero -> saldo inicial = factura, saldo final 0)", async () => {
+  const client = createFakeCxPClient({
+    proveedores: [{ id: "prov-dic", organizacion_id: ORG_ID, nombre: "PROVEEDOR DIC", rfc: "DIC010101AAA" }],
+    facturas_proveedor: [
+      {
+        id: "fac-dic-1",
+        organizacion_id: ORG_ID,
+        proveedor_id: "prov-dic",
+        folio: "DIC-100",
+        fecha_emision: "2025-12-15",
+        fecha_vencimiento: "2026-01-14",
+        moneda: "MXN",
+        importe: 100000,
+        estado: "abierta",
+      },
+    ],
+  });
+
+  // Pago hecho en enero 2026 para liquidar la factura de diciembre 2025
+  await registrarPagoProveedorMotor(client, ORG_ID, "usr-1", {
+    proveedor_id: "prov-dic",
+    fecha_pago: "2026-01-10",
+    monto: 100000,
+    moneda: "MXN",
+    referencia: "SPEI-ENE-DIC",
+  });
+
+  const conc = await obtenerConciliacionGeneralMotor(client, ORG_ID, {
+    desde: "2026-01-01",
+    hasta: "2026-01-31",
+  });
+
+  assertEquals(conc.proveedores.length, 1);
+  assertEquals(conc.proveedores[0].saldo_inicial, 100000);
+  assertEquals(conc.proveedores[0].total_facturado, 0);
+  assertEquals(conc.proveedores[0].total_pagado, 100000);
+  assertEquals(conc.proveedores[0].saldo, 0);
+
+  assertEquals(conc.totales_generales.MXN.saldo_inicial, 100000);
+  assertEquals(conc.totales_generales.MXN.total_facturado, 0);
+  assertEquals(conc.totales_generales.MXN.total_pagado, 100000);
+  assertEquals(conc.totales_generales.MXN.saldo, 0);
+
+  const ene = conc.por_mes.find((m) => m.mes === "2026-01" && m.moneda === "MXN");
+  assertEquals(ene?.saldo_inicial, 100000);
+  assertEquals(ene?.saldo_acumulado, 0);
+
+  // Detalle del proveedor también trae saldo_inicial = 100,000 y saldo_final = 0
+  const det = await obtenerDetalleConciliacionProveedorMotor(client, ORG_ID, "prov-dic", {
+    desde: "2026-01-01",
+    hasta: "2026-01-31",
+  });
+  assertEquals(det.resumen.MXN.saldo_inicial, 100000);
+  assertEquals(det.resumen.MXN.saldo_final, 0);
+});
+
+Deno.test("R2-D5: Importar 300 pagos en lotes de 50 reporta avance y reintentar no duplica", async () => {
+  const client = createFakeCxPClient({
+    proveedores: [{ id: "prov-300", organizacion_id: ORG_ID, nombre: "PROVEEDOR MASIVO", rfc: "MAS010101AAA" }],
+  });
+
+  const filas300 = Array.from({ length: 300 }, (_, i) => ({
+    fila: i + 2,
+    rfc: "MAS010101AAA",
+    fecha: `2026-01-${String((i % 28) + 1).padStart(2, "0")}`,
+    monto: 1000 + i,
+    moneda: "MXN",
+    forma_pago: "transferencia",
+    referencia: `REF-MAS-${i + 1}`,
+  }));
+
+  const hitos: Array<string> = [];
+  const res1 = await importarPagosEnLotes(
+    filas300,
+    (lote) => importarPagosProveedorMotor(client, ORG_ID, "usr-1", lote),
+    {
+      tamanoLote: 50,
+      onProgreso: (proc, tot) => hitos.push(`${proc} de ${tot}`),
+    }
+  );
+
+  assertEquals(res1.lotes_enviados, 6);
+  assertEquals(res1.importados, 300);
+  assertEquals(res1.repetidos, 0);
+  assertEquals(res1.errores, 0);
+  assertEquals(hitos, ["0 de 300", "50 de 300", "100 de 300", "150 de 300", "200 de 300", "250 de 300", "300 de 300"]);
+  assertEquals(client.db.cxp_pagos_proveedor.length, 300);
+
+  // Reintentar el mismo archivo de 300 renglones -> 0 nuevos, 300 repetidos
+  const res2 = await importarPagosEnLotes(
+    filas300,
+    (lote) => importarPagosProveedorMotor(client, ORG_ID, "usr-1", lote),
+    { tamanoLote: 50 }
+  );
+  assertEquals(res2.importados, 0);
+  assertEquals(res2.repetidos, 300);
+  assertEquals(client.db.cxp_pagos_proveedor.length, 300);
+});
+
+Deno.test("R2-Menor: Complemento REP elige proveedor activo cuando dos proveedores comparten RFC", async () => {
+  const client = createFakeCxPClient({
+    proveedores: [
+      { id: "prov-inactivo", organizacion_id: ORG_ID, nombre: "ACEROS VIEJO", rfc: "DUP010101AAA", activo: false },
+      { id: "prov-activo", organizacion_id: ORG_ID, nombre: "ACEROS ACTIVO", rfc: "DUP010101AAA", activo: true },
+    ],
+  });
+
+  const xml = crearXmlRep20({
+    uuidRep: "AAAA9999-9999-9999-9999-999999999999",
+    rfcEmisor: "DUP010101AAA",
+    rfcReceptor: RFC_LEOLCA,
+    doctos: [{ idDocumento: "99999999-9999-9999-9999-999999999999", folio: "F-9", numParcialidad: 1, impSaldoAnt: "5000.00", impPagado: "5000.00", impSaldoInsoluto: "0.00" }],
+  });
+
+  const res = await importarComplementosPagoMotor(client, ORG_ID, [{ nombre: "dup_rfc.xml", contenido: xml }]);
+  assertEquals(res.importados, 1);
+  assertEquals(client.db.cxp_complementos_pago[0].proveedor_id, "prov-activo");
 });

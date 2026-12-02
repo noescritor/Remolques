@@ -58,3 +58,47 @@
   - Saldos de `v_facturas_proveedor_saldo` idénticos antes y después (`F-1:40000.00:60000.00, F-2:0.00:80000.00`).
   - RLS habilitado (`true`) en las 4 tablas nuevas.
 - **`node scripts/verificar.mjs --limpio`:** confirmado 11/11 OK en worktree y en checkout limpio (`git archive`).
+
+
+---
+
+## Ronda 2 — Correcciones a la revisión de Claude (sobre `9af836a`)
+
+### D1. Pagos al proveedor por funciones SQL (RPC) atómicas
+- Se agregaron en `supabase/migrations/20261202_01_conciliacion_cxp.sql` las RPCs transaccionales (`SECURITY DEFINER`, `EXECUTE` restringido a `service_role`):
+  - `registrar_pago_proveedor`: bloquea proveedor y facturas (`FOR UPDATE`), exige `tipo_cambio > 0` en `USD`, llama a `registrar_pago_factura` (creando `pagos_factura_partidas` automáticamente) y vincula `pago_proveedor_id`. Ante cualquier error revierte toda la transacción vía sub-bloque `EXCEPTION`.
+  - `reaplicar_pago_proveedor`: en una sola transacción anula las aplicaciones previas con `anular_pago_factura` y crea las nuevas con `registrar_pago_factura`. Si falla a la mitad, revierte todo conservando intactas las aplicaciones originales.
+  - `anular_pago_proveedor`: en una sola transacción anula todas las aplicaciones con `anular_pago_factura` y marca el pago maestro anulado.
+- Las rutas de mutación en `index.ts` pasan `getServiceClient()` al motor para ejecutar estas RPCs.
+- **Pruebas en Postgres 17 local:**
+  - Migración corrida **2 veces seguidas**: `OK` (idempotente, 0 errores).
+  - Factura con partidas (`Lamina` \$1,000 + IVA \$160 = \$1,160) pagada por `registrar_pago_proveedor` → `v_facturas_proveedor_saldo.saldo = 0.00` y `v_factura_partidas_saldo.saldo = 0.00`.
+  - Reaplicación con 2da factura inexistente → `exito = false`, `factura_no_encontrada`, el pago mantiene su aplicación activa (`1`) y la partida sigue en `saldo = 0.00`.
+  - `anular_pago_proveedor` → factura y partida vuelven a saldo `1,160.00`.
+  - Dos pagos simultáneos de \$800 (`CONC-1` y `CONC-2`) en dos sesiones concurrentes contra la factura de \$1,160 → el primero aplica \$800 y el segundo \$360 + \$440 de saldo a favor; factura y partida quedan en `0.00` (nunca negativo).
+  - Pago en `USD` sin tipo de cambio → rechazado con `tipo_cambio_requerido` y `0` filas insertadas.
+
+### D2. Complementos (REP): todo o nada por archivo
+- Se agregó la RPC `guardar_complemento_pago_rep` en la migración (inserta cabecera + todos los `<Pago>` + todos los `<DoctoRelacionado>` en una sola transacción; si falla cualquier nodo revierte todo).
+- En `importarComplementosPagoMotor`, cada archivo del lote corre en su propio `try/catch` (un archivo malo no detiene al resto) y en modo sin RPC limpia cabecera/pagos/doctos si falla.
+- **Pruebas:** tanto en Postgres 17 (falla por `monto = -10` en el 2do `Pago` → `0` cabeceras huérfanas y reintento exitoso con `2` pagos) como en Deno (`R2-D2`, falla inyectada en el 2do `Pago` → `rechazados = 1`, el 2do archivo bueno sí se importa, `0` cabeceras huérfanas y al reintentar entra limpio sin salir duplicado).
+
+### D3. RFC de la empresa obligatorio para validar receptor
+- Se agregó el campo **RFC de la Empresa** (`ajustes.rfc`) en `AjustesForm.tsx` (tarjeta *Información de la Empresa*, con validación de 12–13 caracteres alfanuméricos en mayúsculas) y en `src/app/types/index.ts`.
+- En `importarComplementosPagoMotor`, si `obtenerRfcOrganizacion` no encuentra RFC ni en Ajustes ni en `facturas_proveedor_cfdi`, rechaza la importación con HTTP 400 y el mensaje exacto: `"Captura el RFC de la empresa en Ajustes para importar complementos"`.
+- **Prueba Deno `R2-D3`:** verificada con ajustes sin RFC y sin CFDIs.
+
+### D4. Saldo inicial del rango
+- `obtenerConciliacionGeneralMotor` y `obtenerDetalleConciliacionProveedorMotor` cargan (en lotes de 1,000) facturas no canceladas con `fecha_emision < desde` y pagos no anulados (`cxp_pagos_proveedor` y `pagos_factura` directos) con `fecha_pago < desde`.
+- `saldo = saldo_inicial + facturado - pagado`; el acumulado mensual arranca en `totales_generales[moneda].saldo_inicial` y cuadra con el saldo final.
+- Se muestra en pantalla (tabla por proveedor, totales generales MXN/USD y tabla mensual) y en las dos hojas del Excel exportado.
+- **Prueba Deno `R2-D4`:** factura de diciembre (\$100,000) pagada en enero (\$100,000) con rango de enero → `saldo_inicial = 100,000`, `facturado = 0`, `pagado = 100,000`, `saldo = 0`, acumulado mensual arranca en `100,000` y cierra en `0`.
+
+### D5. Importar pagos por lotes
+- Se extrajo `importarPagosEnLotes` (`src/app/utils/conciliacionLotes.ts`, `TAMANO_LOTE_IMPORTACION_PAGOS = 50`) y se conectó en `CxpConciliacionContablePanel.tsx` con barra de progreso y contador `"X de Y"`.
+- **Prueba Deno `R2-D5`:** 300 renglones en 6 lotes de 50, progreso `0..300 de 300`, 300 importados, y reintento seguro con 300 repetidos y 0 duplicados.
+
+### Menores
+- **Filtro de estado fiscal en UI:** cuando hay filtro fiscal activo, se muestra un aviso explicativo y se ocultan (`—`) `Saldo inicial`, `Pagado`, `Saldo final` y `Saldo a favor` por proveedor y en totales (y en el Excel).
+- **`diagnostico.sql` y diagnóstico final de migración:** usan `LEFT JOIN LATERAL (... LIMIT 1)` para contar cada factura exactamente una vez aunque empate con dos filas en `facturas_proveedor_cfdi` (probado en Postgres 17 local: 1 factura con 2 CFDIs → `total_facturas = 1`).
+- **Proveedores con RFC compartido en REP:** `importarComplementosPagoMotor` selecciona hasta 10 coincidencias y elige el proveedor activo o el primero (prueba Deno `R2-Menor`).

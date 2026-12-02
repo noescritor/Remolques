@@ -480,11 +480,40 @@ export interface RegistrarPagoProveedorInput {
   aplicar_automatico?: boolean;
 }
 
+function statusErrorRpcCxP(codigo: string): number {
+  switch (codigo) {
+    case "no_encontrado":
+    case "proveedor_no_encontrado":
+    case "factura_no_encontrada":
+      return 404;
+    case "duplicado":
+    case "ya_anulado":
+    case "excede_saldo":
+    case "excede_saldo_partida":
+    case "cancelada":
+      return 409;
+    case "monto_invalido":
+    case "fecha_invalida":
+    case "moneda_invalida":
+    case "tipo_cambio_requerido":
+    case "aplicacion_invalida":
+    case "aplicaciones_invalidas":
+    case "excede_monto_pago":
+    case "proveedor_distinto":
+    case "moneda_distinta":
+    case "motivo_requerido":
+      return 400;
+    default:
+      return 500;
+  }
+}
+
 export async function registrarPagoProveedorMotor(
   supabase: any,
   orgId: string,
   userId: string | null,
-  payload: RegistrarPagoProveedorInput
+  payload: RegistrarPagoProveedorInput,
+  serviceClient?: any
 ) {
   if (!payload?.proveedor_id) {
     const err: any = new Error("El proveedor es obligatorio");
@@ -521,6 +550,74 @@ export async function registrarPagoProveedorMotor(
     throw err;
   }
 
+  if (moneda === "USD" && (tipo_cambio === null || tipo_cambio <= 0)) {
+    const err: any = new Error("El tipo de cambio es obligatorio para pagos en dólares");
+    err.status = 400;
+    throw err;
+  }
+
+  // Camino principal (producción y Postgres): RPC SQL transaccional que reusa registrar_pago_factura
+  const rpcClient = serviceClient || supabase;
+  if (typeof rpcClient?.rpc === "function") {
+    const appsParam = Array.isArray(payload.aplicaciones)
+      ? payload.aplicaciones
+          .filter((a) => a && a.factura_id && Number(a.monto) > 0)
+          .map((a) => ({ factura_id: a.factura_id, monto: redondear2(Number(a.monto)) }))
+      : null;
+
+    const { data: resRpc, error: errRpc } = await rpcClient.rpc("registrar_pago_proveedor", {
+      p_org: orgId,
+      p_proveedor_id: payload.proveedor_id,
+      p_fecha: fecha_pago,
+      p_monto: monto,
+      p_moneda: moneda,
+      p_tipo_cambio: moneda === "USD" ? tipo_cambio : null,
+      p_forma_pago: forma_pago,
+      p_referencia: referencia,
+      p_notas: notas,
+      p_aplicaciones: appsParam,
+      p_aplicar_fifo: Array.isArray(payload.aplicaciones) ? false : payload.aplicar_automatico !== false,
+      p_usuario_id: userId,
+    });
+
+    if (errRpc) {
+      throw new Error(`Error RPC registrar_pago_proveedor: ${errRpc.message}`);
+    }
+    if (!resRpc || !resRpc.exito) {
+      const err: any = new Error(resRpc?.mensaje || "No se pudo registrar el pago al proveedor");
+      err.status = statusErrorRpcCxP(resRpc?.error || "");
+      err.code = resRpc?.error;
+      throw err;
+    }
+
+    const { data: pagoLeido } = await supabase
+      .from("cxp_pagos_proveedor")
+      .select("*")
+      .eq("id", resRpc.pago_proveedor_id)
+      .eq("organizacion_id", orgId)
+      .maybeSingle();
+
+    return {
+      pago: pagoLeido || {
+        id: resRpc.pago_proveedor_id,
+        organizacion_id: orgId,
+        proveedor_id: payload.proveedor_id,
+        fecha_pago,
+        monto: Number(resRpc.monto ?? monto),
+        moneda,
+        tipo_cambio: moneda === "USD" ? tipo_cambio : null,
+        forma_pago,
+        referencia,
+        notas,
+        anulado: false,
+      },
+      aplicaciones: Array.isArray(resRpc.aplicaciones) ? resRpc.aplicaciones : [],
+      total_aplicado: redondear2(Number(resRpc.monto_aplicado || 0)),
+      saldo_a_favor: redondear2(Number(resRpc.saldo_a_favor || 0)),
+    };
+  }
+
+  // Respaldo solo para clientes simulados de pruebas unitarias sin soporte RPC
   // Verificar que el proveedor pertenece a la organización
   const { data: prov, error: errProv } = await supabase
     .from("proveedores")
@@ -679,8 +776,48 @@ export async function reaplicarPagoProveedorMotor(
   supabase: any,
   orgId: string,
   pagoId: string,
-  aplicaciones: Array<{ factura_id: string; monto: number }>
+  aplicaciones: Array<{ factura_id: string; monto: number }>,
+  serviceClient?: any,
+  tipoCambio?: number | null
 ) {
+  const rpcClient = serviceClient || supabase;
+  if (typeof rpcClient?.rpc === "function") {
+    const appsParam = (Array.isArray(aplicaciones) ? aplicaciones : [])
+      .filter((a) => a && a.factura_id && Number(a.monto) > 0)
+      .map((a) => ({ factura_id: a.factura_id, monto: redondear2(Number(a.monto)) }));
+
+    const { data: resRpc, error: errRpc } = await rpcClient.rpc("reaplicar_pago_proveedor", {
+      p_org: orgId,
+      p_pago_proveedor_id: pagoId,
+      p_aplicaciones: appsParam,
+      p_tipo_cambio: tipoCambio ?? null,
+    });
+
+    if (errRpc) {
+      throw new Error(`Error RPC reaplicar_pago_proveedor: ${errRpc.message}`);
+    }
+    if (!resRpc || !resRpc.exito) {
+      const err: any = new Error(resRpc?.mensaje || "No se pudo re-aplicar el pago al proveedor");
+      err.status = statusErrorRpcCxP(resRpc?.error || "");
+      err.code = resRpc?.error;
+      throw err;
+    }
+
+    const { data: pagoLeido } = await supabase
+      .from("cxp_pagos_proveedor")
+      .select("*")
+      .eq("id", pagoId)
+      .eq("organizacion_id", orgId)
+      .maybeSingle();
+
+    return {
+      pago: pagoLeido || { id: pagoId, monto: Number(resRpc.monto || 0), moneda: resRpc.moneda || "MXN" },
+      aplicaciones: Array.isArray(resRpc.aplicaciones) ? resRpc.aplicaciones : [],
+      total_aplicado: redondear2(Number(resRpc.monto_aplicado || 0)),
+      saldo_a_favor: redondear2(Number(resRpc.saldo_a_favor || 0)),
+    };
+  }
+
   const { data: pago, error: errPago } = await supabase
     .from("cxp_pagos_proveedor")
     .select("*")
@@ -812,13 +949,46 @@ export async function anularPagoProveedorMotor(
   supabase: any,
   orgId: string,
   pagoId: string,
-  motivo: string
+  motivo: string,
+  serviceClient?: any
 ) {
   const motivoLimpio = String(motivo || "").trim();
   if (!motivoLimpio) {
     const err: any = new Error("El motivo de anulación es obligatorio");
     err.status = 400;
     throw err;
+  }
+
+  const rpcClient = serviceClient || supabase;
+  if (typeof rpcClient?.rpc === "function") {
+    const { data: resRpc, error: errRpc } = await rpcClient.rpc("anular_pago_proveedor", {
+      p_org: orgId,
+      p_pago_proveedor_id: pagoId,
+      p_motivo: motivoLimpio,
+    });
+
+    if (errRpc) {
+      throw new Error(`Error RPC anular_pago_proveedor: ${errRpc.message}`);
+    }
+    if (!resRpc || !resRpc.exito) {
+      const err: any = new Error(resRpc?.mensaje || "No se pudo anular el pago al proveedor");
+      err.status = statusErrorRpcCxP(resRpc?.error || "");
+      err.code = resRpc?.error;
+      throw err;
+    }
+
+    const { data: pagoAnulado } = await supabase
+      .from("cxp_pagos_proveedor")
+      .select("*")
+      .eq("id", pagoId)
+      .eq("organizacion_id", orgId)
+      .maybeSingle();
+
+    return {
+      exito: true,
+      pago: pagoAnulado || { id: pagoId, anulado: true, anulado_motivo: motivoLimpio },
+      aplicaciones_anuladas: Number(resRpc.aplicaciones_anuladas || 0),
+    };
   }
 
   const { data: pago, error: errPago } = await supabase
@@ -1007,6 +1177,9 @@ export async function previsualizarImportacionPagosMotor(
         ? Number(String(raw.tipo_cambio).replace(/,/g, ""))
         : null;
     const tipo_cambio = tcNum !== null && Number.isFinite(tcNum) && tcNum > 0 ? tcNum : null;
+    if (moneda === "USD" && !tipo_cambio) {
+      errores.push("El tipo de cambio es obligatorio para pagos en dólares");
+    }
 
     let estado: "valido" | "repetido" | "error" = errores.length > 0 ? "error" : "valido";
 
@@ -1049,7 +1222,8 @@ export async function importarPagosProveedorMotor(
   supabase: any,
   orgId: string,
   userId: string | null,
-  filas: FilaImportacionPagoInput[]
+  filas: FilaImportacionPagoInput[],
+  serviceClient?: any
 ) {
   const prev = await previsualizarImportacionPagosMotor(supabase, orgId, filas);
   let importados = 0;
@@ -1082,7 +1256,7 @@ export async function importarPagosProveedorMotor(
         referencia: f.referencia,
         notas: f.notas,
         aplicar_automatico: true,
-      });
+      }, serviceClient);
       importados++;
       detalles.push({
         fila: f.fila,
@@ -1161,7 +1335,8 @@ export async function importarComplementosPagoMotor(
   supabase: any,
   orgId: string,
   archivos: Array<{ nombre: string; contenido: string }>,
-  rfcOrgOverride?: string | null
+  rfcOrgOverride?: string | null,
+  serviceClient?: any
 ) {
   if (!Array.isArray(archivos) || archivos.length === 0) {
     const err: any = new Error("Debes enviar al menos un archivo XML de complemento de pago");
@@ -1178,6 +1353,16 @@ export async function importarComplementosPagoMotor(
     rfcOrgOverride !== undefined
       ? rfcOrgOverride
       : await obtenerRfcOrganizacion(supabase, orgId);
+
+  // D3: Si no se puede determinar el RFC de la organización, rechazar la importación
+  if (!rfcOrg || String(rfcOrg).trim().length < 12) {
+    const err: any = new Error("Captura el RFC de la empresa en Ajustes para importar complementos");
+    err.status = 400;
+    throw err;
+  }
+
+  const rfcOrgLimpio = String(rfcOrg).trim().toUpperCase();
+  const rpcClient = serviceClient || supabase;
 
   let importados = 0;
   let duplicados = 0;
@@ -1198,197 +1383,268 @@ export async function importarComplementosPagoMotor(
 
   for (const arch of archivos) {
     const nombre = arch?.nombre || "complemento.xml";
-    const parsed = parsearComplementoPagoXML(arch?.contenido || "", rfcOrg);
+    let uuidActual: string | undefined = undefined;
+    let repCreadoIdRollback: string | null = null;
 
-    if (!parsed.ok) {
-      rechazados++;
-      detalles.push({
-        nombre,
-        estado: "rechazado",
-        motivo: parsed.error || "Complemento inválido",
-      });
-      continue;
-    }
+    try {
+      const parsed = parsearComplementoPagoXML(arch?.contenido || "", rfcOrgLimpio);
 
-    // Verificar duplicado por UUID en la organización
-    const { data: existente } = await supabase
-      .from("cxp_complementos_pago")
-      .select("id")
-      .eq("organizacion_id", orgId)
-      .eq("uuid_fiscal", parsed.uuid_fiscal)
-      .maybeSingle();
+      if (!parsed.ok) {
+        rechazados++;
+        detalles.push({
+          nombre,
+          estado: "rechazado",
+          motivo: parsed.error || "Complemento inválido",
+        });
+        continue;
+      }
 
-    if (existente?.id) {
-      duplicados++;
-      detalles.push({
-        nombre,
-        estado: "duplicado",
-        uuid_fiscal: parsed.uuid_fiscal,
-        complemento_id: existente.id,
-        motivo: "Este complemento de pago (UUID) ya fue importado anteriormente",
-      });
-      continue;
-    }
+      uuidActual = parsed.uuid_fiscal;
 
-    // Resolver proveedor por RFC emisor (si existe)
-    const { data: prov } = await supabase
-      .from("proveedores")
-      .select("id")
-      .eq("organizacion_id", orgId)
-      .ilike("rfc", parsed.emisor.rfc)
-      .maybeSingle();
+      // Verificar duplicado por UUID en la organización
+      const { data: existente } = await supabase
+        .from("cxp_complementos_pago")
+        .select("id")
+        .eq("organizacion_id", orgId)
+        .eq("uuid_fiscal", parsed.uuid_fiscal)
+        .maybeSingle();
 
-    // Insertar cabecera del REP
-    const { data: repCreado, error: errRep } = await supabase
-      .from("cxp_complementos_pago")
-      .insert([
-        {
-          organizacion_id: orgId,
-          proveedor_id: prov?.id || null,
-          uuid_fiscal: parsed.uuid_fiscal,
-          version_cfdi: parsed.version_cfdi,
-          version_pagos: parsed.version_pagos,
-          rfc_emisor: parsed.emisor.rfc,
-          nombre_emisor: parsed.emisor.nombre,
-          rfc_receptor: parsed.receptor.rfc,
-          fecha_emision: parsed.fecha_emision,
-          fecha_timbrado: parsed.fecha_timbrado,
-          serie: parsed.serie,
-          folio: parsed.folio,
-          xml_contenido: arch.contenido,
-        },
-      ])
-      .select("id")
-      .single();
-
-    if (errRep) {
-      if (errRep.code === "23505") {
+      if (existente?.id) {
         duplicados++;
         detalles.push({
           nombre,
           estado: "duplicado",
           uuid_fiscal: parsed.uuid_fiscal,
-          motivo: "Complemento duplicado",
+          complemento_id: existente.id,
+          motivo: "Este complemento de pago (UUID) ya fue importado anteriormente",
         });
         continue;
+      }
+
+      // Resolver proveedor por RFC emisor: si comparten RFC, toma el activo o el primero
+      const { data: provsMatch } = await supabase
+        .from("proveedores")
+        .select("id, activo")
+        .eq("organizacion_id", orgId)
+        .ilike("rfc", parsed.emisor.rfc)
+        .limit(10);
+
+      const prov =
+        Array.isArray(provsMatch) && provsMatch.length > 0
+          ? provsMatch.find((p: any) => p.activo !== false) || provsMatch[0]
+          : null;
+
+      // Buscar todas las facturas por UUID de todos los DoctoRelacionado de este REP
+      const uuidsDoctos = Array.from(
+        new Set(parsed.pagos.flatMap((p) => p.doctos.map((d) => d.id_documento.toUpperCase())))
+      );
+
+      const facturaPorUuid = new Map<string, string>();
+      if (uuidsDoctos.length > 0) {
+        const { data: facsMatch } = await supabase
+          .from("facturas_proveedor")
+          .select("id, uuid_fiscal")
+          .eq("organizacion_id", orgId)
+          .in("uuid_fiscal", uuidsDoctos);
+
+        for (const f of facsMatch || []) {
+          if (f.uuid_fiscal) facturaPorUuid.set(String(f.uuid_fiscal).toUpperCase(), f.id);
+        }
+
+        const faltantes = uuidsDoctos.filter((u) => !facturaPorUuid.has(u));
+        if (faltantes.length > 0) {
+          const { data: cfdiMatch } = await supabase
+            .from("facturas_proveedor_cfdi")
+            .select("factura_id, uuid_fiscal")
+            .eq("organizacion_id", orgId)
+            .in("uuid_fiscal", faltantes);
+          for (const c of cfdiMatch || []) {
+            if (c.uuid_fiscal && c.factura_id) {
+              facturaPorUuid.set(String(c.uuid_fiscal).toUpperCase(), c.factura_id);
+            }
+          }
+        }
+      }
+
+      let docTotalArch = 0;
+      let docAmarArch = 0;
+      let docSinFacArch = 0;
+      const pagosPayload = parsed.pagos.map((p) => ({
+        fecha_pago: p.fecha_pago,
+        forma_pago_p: p.forma_pago_p,
+        moneda_p: p.moneda_p,
+        tipo_cambio_p: p.tipo_cambio_p,
+        monto: p.monto,
+        num_operacion: p.num_operacion,
+        doctos: p.doctos.map((d) => {
+          const facId = facturaPorUuid.get(d.id_documento.toUpperCase()) || null;
+          docTotalArch++;
+          if (facId) docAmarArch++;
+          else docSinFacArch++;
+          return {
+            factura_id: facId,
+            id_documento: d.id_documento.toUpperCase(),
+            serie: d.serie,
+            folio: d.folio,
+            moneda_dr: d.moneda_dr,
+            equivalencia_dr: d.equivalencia_dr,
+            num_parcialidad: d.num_parcialidad,
+            imp_saldo_ant: d.imp_saldo_ant,
+            imp_pagado: d.imp_pagado,
+            imp_saldo_insoluto: d.imp_saldo_insoluto,
+          };
+        }),
+      }));
+
+      const cabeceraPayload = {
+        proveedor_id: prov?.id || null,
+        uuid_fiscal: parsed.uuid_fiscal,
+        version_cfdi: parsed.version_cfdi,
+        version_pagos: parsed.version_pagos,
+        rfc_emisor: parsed.emisor.rfc,
+        nombre_emisor: parsed.emisor.nombre,
+        rfc_receptor: parsed.receptor.rfc,
+        fecha_emision: parsed.fecha_emision,
+        fecha_timbrado: parsed.fecha_timbrado,
+        serie: parsed.serie,
+        folio: parsed.folio,
+        xml_contenido: arch.contenido,
+      };
+
+      let complementoIdGuardado: string | undefined;
+
+      // D2: Guardado atómico todo-o-nada por archivo vía RPC en Postgres
+      if (typeof rpcClient?.rpc === "function") {
+        const { data: resRpc, error: errRpc } = await rpcClient.rpc("guardar_complemento_pago_rep", {
+          p_org: orgId,
+          p_cabecera: cabeceraPayload,
+          p_pagos: pagosPayload,
+        });
+        if (errRpc) {
+          throw new Error(`Error al guardar complemento: ${errRpc.message}`);
+        }
+        if (!resRpc || !resRpc.exito) {
+          if (resRpc?.error === "duplicado") {
+            duplicados++;
+            detalles.push({
+              nombre,
+              estado: "duplicado",
+              uuid_fiscal: parsed.uuid_fiscal,
+              motivo: "Complemento duplicado",
+            });
+            continue;
+          }
+          throw new Error(resRpc?.mensaje || "Error al guardar complemento");
+        }
+        complementoIdGuardado = resRpc.complemento_id;
+      } else {
+        // Respaldo para clientes simulados sin RPC: limpia la cabecera si falla cualquier Pago o DoctoRelacionado
+        const { data: repCreado, error: errRep } = await supabase
+          .from("cxp_complementos_pago")
+          .insert([{ organizacion_id: orgId, ...cabeceraPayload }])
+          .select("id")
+          .single();
+
+        if (errRep) {
+          if (errRep.code === "23505") {
+            duplicados++;
+            detalles.push({
+              nombre,
+              estado: "duplicado",
+              uuid_fiscal: parsed.uuid_fiscal,
+              motivo: "Complemento duplicado",
+            });
+            continue;
+          }
+          throw new Error(`Error al guardar complemento: ${errRep.message}`);
+        }
+
+        repCreadoIdRollback = repCreado.id;
+        complementoIdGuardado = repCreado.id;
+
+        for (const p of pagosPayload) {
+          const { data: pagoRep, error: errPR } = await supabase
+            .from("cxp_complementos_pago_pagos")
+            .insert([
+              {
+                organizacion_id: orgId,
+                complemento_id: repCreado.id,
+                fecha_pago: p.fecha_pago,
+                forma_pago_p: p.forma_pago_p,
+                moneda_p: p.moneda_p,
+                tipo_cambio_p: p.tipo_cambio_p,
+                monto: p.monto,
+                num_operacion: p.num_operacion,
+              },
+            ])
+            .select("id")
+            .single();
+
+          if (errPR) {
+            throw new Error(`Error al guardar nodo Pago del REP: ${errPR.message}`);
+          }
+
+          if (p.doctos.length > 0) {
+            const doctosRows = p.doctos.map((d) => ({
+              organizacion_id: orgId,
+              complemento_id: repCreado.id,
+              pago_rep_id: pagoRep.id,
+              ...d,
+            }));
+            const { error: errDocs } = await supabase
+              .from("cxp_complementos_pago_doctos")
+              .insert(doctosRows);
+            if (errDocs) {
+              throw new Error(`Error al guardar DoctoRelacionado del REP: ${errDocs.message}`);
+            }
+          }
+        }
+        repCreadoIdRollback = null;
+      }
+
+      importados++;
+      doctos_amarrados += docAmarArch;
+      doctos_sin_factura += docSinFacArch;
+      detalles.push({
+        nombre,
+        estado: "importado",
+        uuid_fiscal: parsed.uuid_fiscal,
+        complemento_id: complementoIdGuardado,
+        doctos_total: docTotalArch,
+        doctos_amarrados: docAmarArch,
+        doctos_sin_factura: docSinFacArch,
+      });
+    } catch (errArch: any) {
+      // Limpieza garantizada si quedó una cabecera parcial en modo sin RPC
+      if (repCreadoIdRollback) {
+        try {
+          await supabase
+            .from("cxp_complementos_pago_doctos")
+            .delete()
+            .eq("complemento_id", repCreadoIdRollback)
+            .eq("organizacion_id", orgId);
+          await supabase
+            .from("cxp_complementos_pago_pagos")
+            .delete()
+            .eq("complemento_id", repCreadoIdRollback)
+            .eq("organizacion_id", orgId);
+          await supabase
+            .from("cxp_complementos_pago")
+            .delete()
+            .eq("id", repCreadoIdRollback)
+            .eq("organizacion_id", orgId);
+        } catch {
+          // Ignorar error secundario de limpieza
+        }
       }
       rechazados++;
       detalles.push({
         nombre,
         estado: "rechazado",
-        uuid_fiscal: parsed.uuid_fiscal,
-        motivo: `Error al guardar complemento: ${errRep.message}`,
+        uuid_fiscal: uuidActual,
+        motivo: errArch?.message || "Error al importar complemento",
       });
-      continue;
     }
-
-    // Buscar todas las facturas por UUID de todos los DoctoRelacionado de este REP
-    const uuidsDoctos = Array.from(
-      new Set(parsed.pagos.flatMap((p) => p.doctos.map((d) => d.id_documento.toUpperCase())))
-    );
-
-    const facturaPorUuid = new Map<string, string>();
-    if (uuidsDoctos.length > 0) {
-      // Consultar facturas_proveedor por uuid_fiscal (insensible a mayúsculas via ambos casos o normalizado)
-      const { data: facsMatch } = await supabase
-        .from("facturas_proveedor")
-        .select("id, uuid_fiscal")
-        .eq("organizacion_id", orgId)
-        .in("uuid_fiscal", uuidsDoctos);
-
-      for (const f of facsMatch || []) {
-        if (f.uuid_fiscal) facturaPorUuid.set(String(f.uuid_fiscal).toUpperCase(), f.id);
-      }
-
-      // También buscar en facturas_proveedor_cfdi por si uuid_fiscal quedó solo en la tabla de XML
-      const faltantes = uuidsDoctos.filter((u) => !facturaPorUuid.has(u));
-      if (faltantes.length > 0) {
-        const { data: cfdiMatch } = await supabase
-          .from("facturas_proveedor_cfdi")
-          .select("factura_id, uuid_fiscal")
-          .eq("organizacion_id", orgId)
-          .in("uuid_fiscal", faltantes);
-        for (const c of cfdiMatch || []) {
-          if (c.uuid_fiscal && c.factura_id) {
-            facturaPorUuid.set(String(c.uuid_fiscal).toUpperCase(), c.factura_id);
-          }
-        }
-      }
-    }
-
-    let docTotalArch = 0;
-    let docAmarArch = 0;
-    let docSinFacArch = 0;
-
-    for (const p of parsed.pagos) {
-      const { data: pagoRep, error: errPR } = await supabase
-        .from("cxp_complementos_pago_pagos")
-        .insert([
-          {
-            organizacion_id: orgId,
-            complemento_id: repCreado.id,
-            fecha_pago: p.fecha_pago,
-            forma_pago_p: p.forma_pago_p,
-            moneda_p: p.moneda_p,
-            tipo_cambio_p: p.tipo_cambio_p,
-            monto: p.monto,
-            num_operacion: p.num_operacion,
-          },
-        ])
-        .select("id")
-        .single();
-
-      if (errPR) {
-        throw new Error(`Error al guardar nodo Pago del REP: ${errPR.message}`);
-      }
-
-      const doctosRows = p.doctos.map((d) => {
-        const facId = facturaPorUuid.get(d.id_documento.toUpperCase()) || null;
-        docTotalArch++;
-        if (facId) {
-          docAmarArch++;
-          doctos_amarrados++;
-        } else {
-          docSinFacArch++;
-          doctos_sin_factura++;
-        }
-        return {
-          organizacion_id: orgId,
-          complemento_id: repCreado.id,
-          pago_rep_id: pagoRep.id,
-          factura_id: facId,
-          id_documento: d.id_documento.toUpperCase(),
-          serie: d.serie,
-          folio: d.folio,
-          moneda_dr: d.moneda_dr,
-          equivalencia_dr: d.equivalencia_dr,
-          num_parcialidad: d.num_parcialidad,
-          imp_saldo_ant: d.imp_saldo_ant,
-          imp_pagado: d.imp_pagado,
-          imp_saldo_insoluto: d.imp_saldo_insoluto,
-        };
-      });
-
-      if (doctosRows.length > 0) {
-        const { error: errDocs } = await supabase
-          .from("cxp_complementos_pago_doctos")
-          .insert(doctosRows);
-        if (errDocs) {
-          throw new Error(`Error al guardar DoctoRelacionado del REP: ${errDocs.message}`);
-        }
-      }
-    }
-
-    importados++;
-    detalles.push({
-      nombre,
-      estado: "importado",
-      uuid_fiscal: parsed.uuid_fiscal,
-      complemento_id: repCreado.id,
-      doctos_total: docTotalArch,
-      doctos_amarrados: docAmarArch,
-      doctos_sin_factura: docSinFacArch,
-    });
   }
 
   return {
@@ -1430,8 +1686,18 @@ export async function obtenerConciliacionGeneralMotor(
   const page = Math.max(1, Number(filtros.page) || 1);
   const pageSize = Math.min(Math.max(1, Number(filtros.page_size) || 50), 200);
 
-  // 1. Cargar proveedores, facturas (no canceladas en el rango), CFDIs, pagos al proveedor, pagos directos y doctos REP en lotes de 1000
-  const [proveedores, facturasRaw, cfdisRaw, pagosProvRaw, pagosFacRaw, doctosRepRaw] = await Promise.all([
+  // 1. Cargar proveedores, facturas (en el rango y anteriores), CFDIs, pagos al proveedor (en el rango y anteriores), pagos directos y doctos REP en lotes de 1000
+  const [
+    proveedores,
+    facturasRaw,
+    cfdisRaw,
+    pagosProvRaw,
+    pagosFacRaw,
+    doctosRepRaw,
+    facturasPreviasRaw,
+    pagosProvPreviosRaw,
+    pagosFacPreviosRaw,
+  ] = await Promise.all([
     cargarTodosEnLotes((from, to) =>
       supabase
         .from("proveedores")
@@ -1489,6 +1755,41 @@ export async function obtenerConciliacionGeneralMotor(
         .from("cxp_complementos_pago_doctos")
         .select("id, complemento_id, factura_id, id_documento, imp_pagado, imp_saldo_insoluto, num_parcialidad")
         .eq("organizacion_id", orgId)
+        .order("id", { ascending: true })
+        .range(from, to)
+    ),
+    // D4: Facturas anteriores al inicio del rango (< desde)
+    cargarTodosEnLotes((from, to) => {
+      let q = supabase
+        .from("v_facturas_proveedor_saldo")
+        .select("id, proveedor_id, moneda, importe, estado")
+        .eq("organizacion_id", orgId)
+        .neq("estado", "cancelada")
+        .lt("fecha_emision", desde);
+      if (filtros.proveedor_id) q = q.eq("proveedor_id", filtros.proveedor_id);
+      if (monedaFiltro !== "todas") q = q.eq("moneda", monedaFiltro);
+      return q.order("id", { ascending: true }).range(from, to);
+    }),
+    // D4: Pagos al proveedor anteriores al inicio del rango (< desde)
+    cargarTodosEnLotes((from, to) => {
+      let q = supabase
+        .from("cxp_pagos_proveedor")
+        .select("id, proveedor_id, monto, moneda, anulado")
+        .eq("organizacion_id", orgId)
+        .eq("anulado", false)
+        .lt("fecha_pago", desde);
+      if (filtros.proveedor_id) q = q.eq("proveedor_id", filtros.proveedor_id);
+      if (monedaFiltro !== "todas") q = q.eq("moneda", monedaFiltro);
+      return q.order("id", { ascending: true }).range(from, to);
+    }),
+    // D4: Pagos directos a factura anteriores al inicio del rango (< desde)
+    cargarTodosEnLotes((from, to) =>
+      supabase
+        .from("pagos_factura")
+        .select("id, pago_proveedor_id, monto, anulado, factura:facturas_proveedor(proveedor_id, moneda, estado)")
+        .eq("organizacion_id", orgId)
+        .eq("anulado", false)
+        .lt("fecha_pago", desde)
         .order("id", { ascending: true })
         .range(from, to)
     ),
@@ -1640,6 +1941,7 @@ export async function obtenerConciliacionGeneralMotor(
         rfc: p?.rfc || null,
         moneda,
         num_facturas: 0,
+        saldo_inicial: 0,
         total_facturado: 0,
         total_pagado: 0,
         saldo: 0,
@@ -1669,6 +1971,28 @@ export async function obtenerConciliacionGeneralMotor(
     }
     return b;
   };
+
+  // D4: Calcular saldo inicial al inicio del rango (< desde) por proveedor y moneda
+  for (const fp of facturasPreviasRaw) {
+    const mon = fp.moneda === "USD" ? "USD" : "MXN";
+    const b = asegurarBucket(fp.proveedor_id, mon);
+    b.saldo_inicial = redondear2(b.saldo_inicial + Number(fp.importe || 0));
+  }
+  for (const pp of pagosProvPreviosRaw) {
+    const mon = pp.moneda === "USD" ? "USD" : "MXN";
+    const b = asegurarBucket(pp.proveedor_id, mon);
+    b.saldo_inicial = redondear2(b.saldo_inicial - Number(pp.monto || 0));
+  }
+  for (const pf of pagosFacPreviosRaw) {
+    if (!pf.pago_proveedor_id && pf.factura && pf.factura.estado !== "cancelada") {
+      const provId = pf.factura.proveedor_id;
+      const mon = pf.factura.moneda === "USD" ? "USD" : "MXN";
+      if (filtros.proveedor_id && provId !== filtros.proveedor_id) continue;
+      if (monedaFiltro !== "todas" && mon !== monedaFiltro) continue;
+      const b = asegurarBucket(provId, mon);
+      b.saldo_inicial = redondear2(b.saldo_inicial - Number(pf.monto || 0));
+    }
+  }
 
   for (const f of facturasFiltradas) {
     const b = asegurarBucket(f.proveedor_id, f.moneda);
@@ -1705,11 +2029,14 @@ export async function obtenerConciliacionGeneralMotor(
     bm.pagado = redondear2(bm.pagado + pd.monto);
   }
 
-  // Finalizar saldo = facturado - pagado y filtrar por búsqueda de proveedor
-  let listaProveedores = Array.from(porProvMoneda.values()).map((b) => ({
-    ...b,
-    saldo: redondear2(b.total_facturado - b.total_pagado),
-  }));
+  // Finalizar saldo = saldo_inicial + facturado - pagado y filtrar por búsqueda de proveedor
+  let listaProveedores = Array.from(porProvMoneda.values())
+    .map((b) => ({
+      ...b,
+      saldo_inicial: redondear2(b.saldo_inicial),
+      saldo: redondear2(b.saldo_inicial + b.total_facturado - b.total_pagado),
+    }))
+    .filter((b) => b.num_facturas > 0 || b.total_pagado > 0 || Math.abs(b.saldo_inicial) > 0.005);
 
   if (estadoFiscalFiltro !== "todos") {
     listaProveedores = listaProveedores.filter((b) => b.num_facturas > 0);
@@ -1732,28 +2059,31 @@ export async function obtenerConciliacionGeneralMotor(
   // Totales generales separados por MXN y USD (sobre toda la lista filtrada, nunca truncados por paginación)
   const totales_generales: Record<"MXN" | "USD", {
     num_facturas: number;
+    saldo_inicial: number;
     total_facturado: number;
     total_pagado: number;
     saldo: number;
     saldo_a_favor: number;
   }> = {
-    MXN: { num_facturas: 0, total_facturado: 0, total_pagado: 0, saldo: 0, saldo_a_favor: 0 },
-    USD: { num_facturas: 0, total_facturado: 0, total_pagado: 0, saldo: 0, saldo_a_favor: 0 },
+    MXN: { num_facturas: 0, saldo_inicial: 0, total_facturado: 0, total_pagado: 0, saldo: 0, saldo_a_favor: 0 },
+    USD: { num_facturas: 0, saldo_inicial: 0, total_facturado: 0, total_pagado: 0, saldo: 0, saldo_a_favor: 0 },
   };
 
   for (const p of listaProveedores) {
     const m = p.moneda === "USD" ? "USD" : "MXN";
     totales_generales[m].num_facturas += p.num_facturas;
+    totales_generales[m].saldo_inicial = redondear2(totales_generales[m].saldo_inicial + p.saldo_inicial);
     totales_generales[m].total_facturado = redondear2(totales_generales[m].total_facturado + p.total_facturado);
     totales_generales[m].total_pagado = redondear2(totales_generales[m].total_pagado + p.total_pagado);
     totales_generales[m].saldo = redondear2(totales_generales[m].saldo + p.saldo);
     totales_generales[m].saldo_a_favor = redondear2(totales_generales[m].saldo_a_favor + p.saldo_a_favor);
   }
 
-  // Serie mensual con saldo acumulado separado por moneda
+  // Serie mensual con saldo acumulado arrancando desde el saldo inicial del rango, separado por moneda
   const por_mes: Array<{
     mes: string;
     moneda: string;
+    saldo_inicial: number;
     facturado: number;
     pagado: number;
     saldo_mes: number;
@@ -1764,13 +2094,15 @@ export async function obtenerConciliacionGeneralMotor(
     const filasMon = Array.from(porMesMoneda.values())
       .filter((x) => x.moneda === moneda)
       .sort((a, b) => a.mes.localeCompare(b.mes));
-    let acum = 0;
+    let acum = totales_generales[moneda].saldo_inicial;
     for (const fm of filasMon) {
+      const saldoInicialMes = acum;
       const saldoMes = redondear2(fm.facturado - fm.pagado);
       acum = redondear2(acum + saldoMes);
       por_mes.push({
         mes: fm.mes,
         moneda,
+        saldo_inicial: saldoInicialMes,
         facturado: fm.facturado,
         pagado: fm.pagado,
         saldo_mes: saldoMes,
@@ -1826,7 +2158,17 @@ export async function obtenerDetalleConciliacionProveedorMotor(
     throw err;
   }
 
-  const [facturasRaw, facsMetodoRaw, cfdisRaw, pagosProvRaw, pagosFacRaw, repsRaw, doctosRepRaw] = await Promise.all([
+  const [
+    facturasRaw,
+    facsMetodoRaw,
+    cfdisRaw,
+    pagosProvRaw,
+    pagosFacRaw,
+    repsRaw,
+    doctosRepRaw,
+    facturasPreviasRaw,
+    pagosProvPreviosRaw,
+  ] = await Promise.all([
     cargarTodosEnLotes((from, to) => {
       let q = supabase
         .from("v_facturas_proveedor_saldo")
@@ -1899,6 +2241,30 @@ export async function obtenerDetalleConciliacionProveedorMotor(
         .order("id", { ascending: true })
         .range(from, to)
     ),
+    // D4: Facturas anteriores al inicio del rango (< desde)
+    cargarTodosEnLotes((from, to) => {
+      let q = supabase
+        .from("v_facturas_proveedor_saldo")
+        .select("id, moneda, importe, estado")
+        .eq("organizacion_id", orgId)
+        .eq("proveedor_id", proveedorId)
+        .neq("estado", "cancelada")
+        .lt("fecha_emision", desde);
+      if (monedaFiltro !== "todas") q = q.eq("moneda", monedaFiltro);
+      return q.order("id", { ascending: true }).range(from, to);
+    }),
+    // D4: Pagos al proveedor anteriores al inicio del rango (< desde)
+    cargarTodosEnLotes((from, to) => {
+      let q = supabase
+        .from("cxp_pagos_proveedor")
+        .select("id, monto, moneda, anulado")
+        .eq("organizacion_id", orgId)
+        .eq("proveedor_id", proveedorId)
+        .eq("anulado", false)
+        .lt("fecha_pago", desde);
+      if (monedaFiltro !== "todas") q = q.eq("moneda", monedaFiltro);
+      return q.order("id", { ascending: true }).range(from, to);
+    }),
   ]);
 
   const metodoManualMap = new Map<string, string | null>();
@@ -2032,9 +2398,49 @@ export async function obtenerDetalleConciliacionProveedorMotor(
     };
   });
 
+  // D4: Resumen por moneda con saldo inicial (< desde), facturado, pagado y saldo final
+  const resumen: Record<"MXN" | "USD", { saldo_inicial: number; total_facturado: number; total_pagado: number; saldo_final: number }> = {
+    MXN: { saldo_inicial: 0, total_facturado: 0, total_pagado: 0, saldo_final: 0 },
+    USD: { saldo_inicial: 0, total_facturado: 0, total_pagado: 0, saldo_final: 0 },
+  };
+  for (const fp of facturasPreviasRaw) {
+    const m = fp.moneda === "USD" ? "USD" : "MXN";
+    resumen[m].saldo_inicial = redondear2(resumen[m].saldo_inicial + Number(fp.importe || 0));
+  }
+  for (const pp of pagosProvPreviosRaw) {
+    const m = pp.moneda === "USD" ? "USD" : "MXN";
+    resumen[m].saldo_inicial = redondear2(resumen[m].saldo_inicial - Number(pp.monto || 0));
+  }
+  for (const pf of pagosFacRaw) {
+    if (!pf.pago_proveedor_id && pf.factura?.proveedor_id === proveedorId && pf.factura?.estado !== "cancelada") {
+      const fecha = String(pf.fecha_pago).slice(0, 10);
+      const m = pf.factura?.moneda === "USD" ? "USD" : "MXN";
+      if (fecha < desde && (monedaFiltro === "todas" || m === monedaFiltro)) {
+        resumen[m].saldo_inicial = redondear2(resumen[m].saldo_inicial - Number(pf.monto || 0));
+      }
+    }
+  }
+  for (const f of facturasAll) {
+    const m = f.moneda === "USD" ? "USD" : "MXN";
+    resumen[m].total_facturado = redondear2(resumen[m].total_facturado + f.importe);
+  }
+  for (const p of pagosProveedor) {
+    if (p.anulado) continue;
+    const m = p.moneda === "USD" ? "USD" : "MXN";
+    resumen[m].total_pagado = redondear2(resumen[m].total_pagado + p.monto);
+  }
+  for (const pd of pagosDirectos) {
+    const m = pd.moneda === "USD" ? "USD" : "MXN";
+    resumen[m].total_pagado = redondear2(resumen[m].total_pagado + pd.monto);
+  }
+  for (const m of ["MXN", "USD"] as const) {
+    resumen[m].saldo_final = redondear2(resumen[m].saldo_inicial + resumen[m].total_facturado - resumen[m].total_pagado);
+  }
+
   return {
     proveedor,
     rango: { desde, hasta },
+    resumen,
     facturas: facturasPaginadas,
     total_facturas: totalFacturas,
     page,
