@@ -24,6 +24,8 @@ export interface MetaConceptoIncluido {
   cantidad: number;
   confianza: "completa" | "estimada" | "incompleta";
   costo: number;
+  indirectos?: number | null;
+  costo_con_indirectos?: number | null;
   precio_sugerido: number | null;
 }
 
@@ -277,6 +279,8 @@ export function generarPresupuestoDesdeCosteo(
       cantidad: cantEquipo,
       confianza: costeo.confianza,
       costo: costeo.costo,
+      indirectos: costeo.indirectos ?? null,
+      costo_con_indirectos: costeo.costo_con_indirectos ?? null,
       precio_sugerido: costeo.precio_sugerido
     });
 
@@ -377,6 +381,7 @@ export function generarPresupuestoDesdeCosteo(
           oClaveNorm === "grande" ||
           oClaveNorm === "paleta" ||
           oClaveNorm === "cliente" ||
+          oClaveNorm === "usado" ||
           oClaveNorm === "personalizado"
         ) {
           esExenta = true;
@@ -408,6 +413,15 @@ export function generarPresupuestoDesdeCosteo(
     // 5. Ajustes manuales -> adicionales
     for (const linea of costeo.secciones.ajustes.lineas || []) {
       agregarLinea("adicionales", linea.concepto, linea.cantidad, linea.costo_unitario, false);
+    }
+
+    // 6. Indirectos -> sección indirectos (solo interno)
+    if (typeof costeo.indirectos === "number" && Number.isFinite(costeo.indirectos) && costeo.indirectos !== 0) {
+      const pctTxt =
+        typeof costeo.indirectos_pct === "number" && Number.isFinite(costeo.indirectos_pct)
+          ? ` (${(costeo.indirectos_pct * 100).toFixed(1)}%)`
+          : "";
+      agregarLinea("indirectos", `Indirectos${pctTxt}`, 1, costeo.indirectos, false);
     }
   }
 
@@ -478,7 +492,7 @@ export function generarPresupuestoDesdeCosteo(
     piso: construirSeccion("piso"),
     extras: construirSeccion("extras"),
     rines: construirSeccion("rines"),
-    indirectos: { items: [], total: 0 },
+    indirectos: construirSeccion("indirectos"),
     manoobra: seccionManoObra,
     adicionales: construirSeccion("adicionales"),
     tornilleria: construirSeccion("tornilleria"),

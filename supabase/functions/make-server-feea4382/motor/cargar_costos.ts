@@ -62,6 +62,10 @@ export async function cargarDatosCosteo(supabase: any, modeloId: string): Promis
     .from("grupos_configuracion")
     .select("id, clave, nombre, seleccion, regla, aplica_a, depende_de, cantidad, unidad_precio, medidas");
 
+  const { data: opcionesRaw } = await supabase
+    .from("opciones_configuracion")
+    .select("id, grupo_id, clave, medidas");
+
   const { data: opcion_costos_raw } = await supabase
     .from("opcion_costos")
     .select(`
@@ -77,26 +81,35 @@ export async function cargarDatosCosteo(supabase: any, modeloId: string): Promis
     `)
     .eq("tipo_modelo", modeloMapeado.tipo);
 
-  const { data: paramGanancia } = await supabase
+  const { data: paramsCosteo } = await supabase
     .from("parametros_costeo")
-    .select("valor")
-    .eq("clave", "ganancia_factura")
-    .maybeSingle();
+    .select("clave, valor")
+    .in("clave", ["indirectos_pct", "utilidad_pct"]);
 
-  let ganancia: number | null = null;
-  if (paramGanancia?.valor && typeof paramGanancia.valor === "object") {
-    if (modeloMapeado.tipo === "plataforma" || modeloMapeado.tipo === "dolly") {
-      const val = paramGanancia.valor[modeloMapeado.tipo];
-      ganancia = typeof val === "number" ? val : null;
-    } else if (modeloMapeado.tipo === "gondola") {
-      const val = paramGanancia.valor.gondola_servicios_sueldos;
-      ganancia = typeof val === "number" ? val : null;
-    } else {
-      ganancia = null;
-    }
+  let indirectos_pct: number | null = null;
+  let utilidad_pct: number | null = null;
+  for (const row of paramsCosteo || []) {
+    const valObj = row?.valor;
+    if (!valObj || typeof valObj !== "object") continue;
+    const raw = valObj[modeloMapeado.tipo];
+    const num = typeof raw === "number" ? raw : (raw !== null && raw !== undefined && raw !== "" ? Number(raw) : NaN);
+    if (!Number.isFinite(num)) continue;
+    if (row.clave === "indirectos_pct") indirectos_pct = num;
+    if (row.clave === "utilidad_pct") utilidad_pct = num;
   }
 
   const gruposList = grupos || [];
+  const opciones_medidas = (opcionesRaw || [])
+    .map((op: any) => {
+      const grupo = gruposList.find((g: any) => g.id === op.grupo_id);
+      if (!grupo) return null;
+      return {
+        grupo_clave: grupo.clave,
+        opcion_clave: op.clave,
+        medidas: op.medidas && typeof op.medidas === "object" && !Array.isArray(op.medidas) ? op.medidas : null
+      };
+    })
+    .filter((x: any) => x !== null);
 
   return {
     modelo: modeloMapeado,
@@ -141,7 +154,9 @@ export async function cargarDatosCosteo(supabase: any, modeloId: string): Promis
         producto_costo: prodCosto
       };
     }),
+    opciones_medidas,
     grupos: gruposList,
-    ganancia
+    indirectos_pct,
+    utilidad_pct
   };
 }

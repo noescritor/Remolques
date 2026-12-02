@@ -1350,5 +1350,7 @@
       "seleccion": "unica"
     }
   ],
+  "indirectos_pct": 0.025,
+  "utilidad_pct": 0.22,
   "ganancia": 110000
 }

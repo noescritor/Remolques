@@ -601,78 +601,64 @@ export async function obtenerParametrosCosteo(
   supabase: any,
   orgId: string
 ) {
-  const { data: paramGanancia } = await supabase
+  const { data: filas } = await supabase
     .from("parametros_costeo")
-    .select("valor")
+    .select("clave, valor")
     .eq("organizacion_id", orgId)
-    .eq("clave", "ganancia_factura")
-    .maybeSingle();
+    .in("clave", ["indirectos_pct", "utilidad_pct", "ganancia_factura", "margen_sugerido"]);
 
-  const { data: paramMargen } = await supabase
-    .from("parametros_costeo")
-    .select("valor")
-    .eq("organizacion_id", orgId)
-    .eq("clave", "margen_sugerido")
-    .maybeSingle();
+  const porClave = new Map<string, any>();
+  for (const f of filas || []) {
+    porClave.set(f.clave, f.valor);
+  }
 
   return {
-    ganancia_factura: paramGanancia?.valor || {
-      plataforma: 110000,
-      dolly: 65000,
-      gondola_servicios_sueldos: 150000
-    },
-    margen_sugerido: paramMargen?.valor ?? null
+    indirectos_pct: porClave.get("indirectos_pct") ?? null,
+    utilidad_pct: porClave.get("utilidad_pct") ?? null,
+    ganancia_factura: porClave.get("ganancia_factura") ?? null,
+    margen_sugerido: porClave.get("margen_sugerido") ?? null
   };
 }
 
-export async function guardarParametrosCosteo(
+function validarMapaPorcentajes(nombre: string, obj: any) {
+  if (!obj || typeof obj !== "object" || Array.isArray(obj)) {
+    throw new Error(`${nombre} debe ser un objeto con plataforma, dolly y gondola`);
+  }
+  for (const tipo of ["plataforma", "dolly", "gondola"] as const) {
+    const val = obj[tipo];
+    if (val !== undefined && (typeof val !== "number" || !Number.isFinite(val) || val < 0 || val > 10)) {
+      throw new Error(`${nombre}.${tipo} debe ser un número finito entre 0 y 10`);
+    }
+  }
+}
+
+async function upsertParametroCosteo(
   supabase: any,
   orgId: string,
   usuarioId: string,
-  body: {
-    ganancia_factura?: {
-      plataforma?: number;
-      dolly?: number;
-      gondola_servicios_sueldos?: number;
-    };
-  }
+  clave: string,
+  concepto: string,
+  patch: Record<string, number | undefined>
 ) {
-  if (!body || !body.ganancia_factura || typeof body.ganancia_factura !== "object") {
-    throw new Error("ganancia_factura requerida");
-  }
-
-  const gf = body.ganancia_factura;
-  if (gf.plataforma !== undefined && (typeof gf.plataforma !== "number" || !Number.isFinite(gf.plataforma) || gf.plataforma < 0)) {
-    throw new Error("ganancia_factura.plataforma debe ser número >= 0");
-  }
-  if (gf.dolly !== undefined && (typeof gf.dolly !== "number" || !Number.isFinite(gf.dolly) || gf.dolly < 0)) {
-    throw new Error("ganancia_factura.dolly debe ser número >= 0");
-  }
-  if (gf.gondola_servicios_sueldos !== undefined && (typeof gf.gondola_servicios_sueldos !== "number" || !Number.isFinite(gf.gondola_servicios_sueldos) || gf.gondola_servicios_sueldos < 0)) {
-    throw new Error("ganancia_factura.gondola_servicios_sueldos debe ser número >= 0");
-  }
-
   const { data: existing } = await supabase
     .from("parametros_costeo")
     .select("*")
     .eq("organizacion_id", orgId)
-    .eq("clave", "ganancia_factura")
+    .eq("clave", clave)
     .maybeSingle();
 
   const valorAnterior = existing?.valor || {};
-  const valorNuevo = {
-    ...valorAnterior,
-    ...(gf.plataforma !== undefined ? { plataforma: gf.plataforma } : {}),
-    ...(gf.dolly !== undefined ? { dolly: gf.dolly } : {}),
-    ...(gf.gondola_servicios_sueldos !== undefined ? { gondola_servicios_sueldos: gf.gondola_servicios_sueldos } : {})
-  };
+  const valorNuevo: Record<string, number> = { ...valorAnterior };
+  for (const [k, v] of Object.entries(patch)) {
+    if (v !== undefined) valorNuevo[k] = v;
+  }
 
   await registrarHistorial(supabase, {
     organizacion_id: orgId,
     tabla: "parametros_costeo",
-    registro_id: existing?.id || "parametros_ganancia_factura",
-    concepto: "Parámetros de ganancia fija",
-    campo: "ganancia_factura",
+    registro_id: existing?.id || `parametros_${clave}`,
+    concepto,
+    campo: clave,
     valor_anterior: JSON.stringify(valorAnterior),
     valor_nuevo: JSON.stringify(valorNuevo),
     usuario_id: usuarioId
@@ -692,7 +678,7 @@ export async function guardarParametrosCosteo(
       .from("parametros_costeo")
       .insert([{
         organizacion_id: orgId,
-        clave: "ganancia_factura",
+        clave,
         valor: valorNuevo
       }])
       .select()
@@ -700,6 +686,89 @@ export async function guardarParametrosCosteo(
     if (error) throw error;
     return created;
   }
+}
+
+export async function guardarParametrosCosteo(
+  supabase: any,
+  orgId: string,
+  usuarioId: string,
+  body: {
+    indirectos_pct?: {
+      plataforma?: number;
+      dolly?: number;
+      gondola?: number;
+    };
+    utilidad_pct?: {
+      plataforma?: number;
+      dolly?: number;
+      gondola?: number;
+    };
+    ganancia_factura?: {
+      plataforma?: number;
+      dolly?: number;
+      gondola_servicios_sueldos?: number;
+    };
+  }
+) {
+  if (!body || typeof body !== "object") {
+    throw new Error("Parámetros requeridos");
+  }
+
+  const resultados: Record<string, any> = {};
+
+  if (body.indirectos_pct !== undefined) {
+    validarMapaPorcentajes("indirectos_pct", body.indirectos_pct);
+    resultados.indirectos_pct = await upsertParametroCosteo(
+      supabase,
+      orgId,
+      usuarioId,
+      "indirectos_pct",
+      "Porcentaje de indirectos",
+      body.indirectos_pct
+    );
+  }
+
+  if (body.utilidad_pct !== undefined) {
+    validarMapaPorcentajes("utilidad_pct", body.utilidad_pct);
+    resultados.utilidad_pct = await upsertParametroCosteo(
+      supabase,
+      orgId,
+      usuarioId,
+      "utilidad_pct",
+      "Porcentaje de utilidad",
+      body.utilidad_pct
+    );
+  }
+
+  if (body.ganancia_factura !== undefined) {
+    const gf = body.ganancia_factura;
+    if (!gf || typeof gf !== "object") {
+      throw new Error("ganancia_factura inválida");
+    }
+    if (gf.plataforma !== undefined && (typeof gf.plataforma !== "number" || !Number.isFinite(gf.plataforma) || gf.plataforma < 0)) {
+      throw new Error("ganancia_factura.plataforma debe ser número >= 0");
+    }
+    if (gf.dolly !== undefined && (typeof gf.dolly !== "number" || !Number.isFinite(gf.dolly) || gf.dolly < 0)) {
+      throw new Error("ganancia_factura.dolly debe ser número >= 0");
+    }
+    if (gf.gondola_servicios_sueldos !== undefined && (typeof gf.gondola_servicios_sueldos !== "number" || !Number.isFinite(gf.gondola_servicios_sueldos) || gf.gondola_servicios_sueldos < 0)) {
+      throw new Error("ganancia_factura.gondola_servicios_sueldos debe ser número >= 0");
+    }
+    resultados.ganancia_factura = await upsertParametroCosteo(
+      supabase,
+      orgId,
+      usuarioId,
+      "ganancia_factura",
+      "Parámetros de ganancia fija",
+      gf
+    );
+  }
+
+  if (Object.keys(resultados).length === 0) {
+    throw new Error("Debes enviar indirectos_pct o utilidad_pct");
+  }
+
+  return resultados;
 }
 
 export async function obtenerHistorialCostos(

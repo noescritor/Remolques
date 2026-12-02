@@ -246,6 +246,12 @@ function createMockSupabase(opciones: {
       if (table === "parametros_costeo") {
         return {
           select: () => ({
+            in: () => Promise.resolve({
+              data: [
+                { clave: "indirectos_pct", valor: { plataforma: 0.025, dolly: 0.025, gondola: 0.025 } },
+                { clave: "utilidad_pct", valor: { plataforma: 0.22, dolly: 0.22, gondola: 0.22 } }
+              ]
+            }),
             eq: () => ({
               maybeSingle: () => Promise.resolve({
                 data: { valor: { plataforma: 110000 } }

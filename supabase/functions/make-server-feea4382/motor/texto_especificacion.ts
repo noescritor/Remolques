@@ -63,11 +63,19 @@ function unirConY(frases: string[]): string {
 const TABLA_PLANTILLAS: Record<string, PlantillaGrupo> = {
   'eje': {
     etiqueta: 'Ejes',
-    plantilla: (o) => `EJES ${limpiarNombre(o.nombre)}`
+    plantilla: (o) => {
+      if (o.clave === 'cliente') return 'EJES PROPORCIONADOS POR EL CLIENTE';
+      if (o.clave === 'usado') return 'EJES USADOS';
+      return `EJES ${limpiarNombre(o.nombre)}`;
+    }
   },
   'suspension': {
     etiqueta: 'Suspensión',
-    plantilla: (o) => `CON SUSPENSIÓN ${limpiarNombre(o.nombre)}`
+    plantilla: (o) => {
+      if (o.clave === 'cliente') return 'CON SUSPENSIÓN PROPORCIONADA POR EL CLIENTE';
+      if (o.clave === 'usado') return 'CON SUSPENSIÓN USADA';
+      return `CON SUSPENSIÓN ${limpiarNombre(o.nombre)}`;
+    }
   },
   'patin': {
     etiqueta: 'Patines',
@@ -218,7 +226,13 @@ export function generarEspecificacion(
           frase = plantillaDef.plantilla(opcion, val, modelo);
           etiquetaGrupo = plantillaDef.etiqueta;
           
-          if (claveGrupo === 'color') {
+          if (claveGrupo === 'eje' || claveGrupo === 'suspension') {
+            if (opcion.clave === 'cliente') {
+              valorResumen = 'Proporcionados por el cliente';
+            } else if (opcion.clave === 'usado') {
+              valorResumen = 'Usados';
+            }
+          } else if (claveGrupo === 'color') {
             if (opcion.clave === 'personalizado') {
               const txt = typeof val === 'object' && val?.texto ? limpiarTextoColorPersonalizado(val.texto) : '';
               valorResumen = txt || 'PERSONALIZADO';

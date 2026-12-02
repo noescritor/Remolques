@@ -92,15 +92,24 @@ export function CatalogoCostosMain({
   const [datosModelo, setDatosModelo] = useState<any>(null);
   const [loadingModelo, setLoadingModelo] = useState(false);
 
-  // Parámetros de ganancia
-  const [ganancias, setGanancias] = useState<{
+  // Parámetros de indirectos y utilidad (mostrados en %, guardados en BD como fracción 0..1)
+  const [indirectosPctUI, setIndirectosPctUI] = useState<{
     plataforma: number;
     dolly: number;
-    gondola_servicios_sueldos: number;
+    gondola: number;
   }>({
-    plataforma: 110000,
-    dolly: 65000,
-    gondola_servicios_sueldos: 150000
+    plataforma: 2.5,
+    dolly: 2.5,
+    gondola: 2.5
+  });
+  const [utilidadPctUI, setUtilidadPctUI] = useState<{
+    plataforma: number;
+    dolly: number;
+    gondola: number;
+  }>({
+    plataforma: 22,
+    dolly: 22,
+    gondola: 22
   });
   const [savingGanancia, setSavingGanancia] = useState(false);
 
@@ -295,11 +304,18 @@ export function CatalogoCostosMain({
         });
         if (res.ok) {
           const json = await res.json();
-          if (json.ganancia_factura) {
-            setGanancias({
-              plataforma: Number(json.ganancia_factura.plataforma) || 110000,
-              dolly: Number(json.ganancia_factura.dolly) || 65000,
-              gondola_servicios_sueldos: Number(json.ganancia_factura.gondola_servicios_sueldos) || 150000
+          if (json.indirectos_pct) {
+            setIndirectosPctUI({
+              plataforma: Math.round((Number(json.indirectos_pct.plataforma) || 0) * 10000) / 100,
+              dolly: Math.round((Number(json.indirectos_pct.dolly) || 0) * 10000) / 100,
+              gondola: Math.round((Number(json.indirectos_pct.gondola) || 0) * 10000) / 100
+            });
+          }
+          if (json.utilidad_pct) {
+            setUtilidadPctUI({
+              plataforma: Math.round((Number(json.utilidad_pct.plataforma) || 0) * 10000) / 100,
+              dolly: Math.round((Number(json.utilidad_pct.dolly) || 0) * 10000) / 100,
+              gondola: Math.round((Number(json.utilidad_pct.gondola) || 0) * 10000) / 100
             });
           }
         }
@@ -568,15 +584,19 @@ export function CatalogoCostosMain({
     }
   };
 
-  // Guardar parámetros de ganancia
+  // Guardar parámetros de indirectos y utilidad (%)
   const handleGuardarGanancias = async () => {
     if (!canEdit) return;
-    if (
-      !validarGananciaMonto(ganancias.plataforma).valido ||
-      !validarGananciaMonto(ganancias.dolly).valido ||
-      !validarGananciaMonto(ganancias.gondola_servicios_sueldos).valido
-    ) {
-      toast.error('Todos los montos de ganancia deben ser números mayores o iguales a 0');
+    const vals = [
+      indirectosPctUI.plataforma,
+      indirectosPctUI.dolly,
+      indirectosPctUI.gondola,
+      utilidadPctUI.plataforma,
+      utilidadPctUI.dolly,
+      utilidadPctUI.gondola
+    ];
+    if (vals.some((v) => !Number.isFinite(v) || v < 0 || v > 1000)) {
+      toast.error('Todos los porcentajes deben ser números mayores o iguales a 0');
       return;
     }
 
@@ -591,7 +611,18 @@ export function CatalogoCostosMain({
           'Content-Type': 'application/json',
           Authorization: `Bearer ${token}`
         },
-        body: JSON.stringify({ ganancia_factura: ganancias })
+        body: JSON.stringify({
+          indirectos_pct: {
+            plataforma: Math.round(indirectosPctUI.plataforma * 10000) / 1000000,
+            dolly: Math.round(indirectosPctUI.dolly * 10000) / 1000000,
+            gondola: Math.round(indirectosPctUI.gondola * 10000) / 1000000
+          },
+          utilidad_pct: {
+            plataforma: Math.round(utilidadPctUI.plataforma * 10000) / 1000000,
+            dolly: Math.round(utilidadPctUI.dolly * 10000) / 1000000,
+            gondola: Math.round(utilidadPctUI.gondola * 10000) / 1000000
+          }
+        })
       });
 
       if (!res.ok) {
@@ -599,11 +630,11 @@ export function CatalogoCostosMain({
         throw new Error(err.error || 'Error guardando parámetros');
       }
 
-      toast.success('Parámetros de ganancia actualizados', {
+      toast.success('Parámetros de indirectos y utilidad actualizados', {
         description: 'Esto afecta a las cotizaciones nuevas y a las que se vuelvan a calcular'
       });
     } catch (err: any) {
-      toast.error('Error al guardar ganancias', { description: err.message });
+      toast.error('Error al guardar parámetros', { description: err.message });
     } finally {
       setSavingGanancia(false);
     }
@@ -1077,47 +1108,95 @@ export function CatalogoCostosMain({
           <Card className="border-border/60 max-w-2xl">
             <CardHeader className="py-4 px-6 border-b border-border/40">
               <CardTitle className="text-lg font-semibold text-foreground">
-                Parámetros de Ganancia Factura
+                Parámetros de Indirectos y Utilidad (%)
               </CardTitle>
               <CardDescription className="text-sm">
-                Hoy la ganancia del fabricante se maneja como un monto fijo en pesos por unidad vendida. El dueño aún no define si transicionará a porcentaje.
+                Precio sugerido = (Costo directo × (1 + Indirectos%)) × (1 + Utilidad%). Las cotizaciones ya guardadas no se recalculan.
               </CardDescription>
             </CardHeader>
-            <CardContent className="space-y-5 p-6">
-              <div className="space-y-2">
-                <Label htmlFor="ganancia-plat" className="text-sm font-medium">Plataforma (Monto Fijo MXN)</Label>
-                <Input
-                  id="ganancia-plat"
-                  type="number"
-                  disabled={!canEdit}
-                  value={ganancias.plataforma}
-                  onChange={(e) => setGanancias({ ...ganancias, plataforma: Number(e.target.value) })}
-                  className="font-mono text-base"
-                />
+            <CardContent className="space-y-6 p-6">
+              <div className="space-y-3">
+                <h4 className="text-sm font-semibold text-foreground">Indirectos (%) sobre costo directo</h4>
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+                  <div className="space-y-1.5">
+                    <Label htmlFor="indirectos-plat" className="text-xs font-medium">Plataforma (%)</Label>
+                    <Input
+                      id="indirectos-plat"
+                      type="number"
+                      step="0.1"
+                      disabled={!canEdit}
+                      value={indirectosPctUI.plataforma}
+                      onChange={(e) => setIndirectosPctUI({ ...indirectosPctUI, plataforma: Number(e.target.value) })}
+                      className="font-mono text-base"
+                    />
+                  </div>
+                  <div className="space-y-1.5">
+                    <Label htmlFor="indirectos-dolly" className="text-xs font-medium">Dolly (%)</Label>
+                    <Input
+                      id="indirectos-dolly"
+                      type="number"
+                      step="0.1"
+                      disabled={!canEdit}
+                      value={indirectosPctUI.dolly}
+                      onChange={(e) => setIndirectosPctUI({ ...indirectosPctUI, dolly: Number(e.target.value) })}
+                      className="font-mono text-base"
+                    />
+                  </div>
+                  <div className="space-y-1.5">
+                    <Label htmlFor="indirectos-gondola" className="text-xs font-medium">Góndola (%)</Label>
+                    <Input
+                      id="indirectos-gondola"
+                      type="number"
+                      step="0.1"
+                      disabled={!canEdit}
+                      value={indirectosPctUI.gondola}
+                      onChange={(e) => setIndirectosPctUI({ ...indirectosPctUI, gondola: Number(e.target.value) })}
+                      className="font-mono text-base"
+                    />
+                  </div>
+                </div>
               </div>
 
-              <div className="space-y-2">
-                <Label htmlFor="ganancia-dolly" className="text-sm font-medium">Dolly (Monto Fijo MXN)</Label>
-                <Input
-                  id="ganancia-dolly"
-                  type="number"
-                  disabled={!canEdit}
-                  value={ganancias.dolly}
-                  onChange={(e) => setGanancias({ ...ganancias, dolly: Number(e.target.value) })}
-                  className="font-mono text-base"
-                />
-              </div>
-
-              <div className="space-y-2">
-                <Label htmlFor="ganancia-gondola" className="text-sm font-medium">Góndola (Servicios y Sueldos MXN)</Label>
-                <Input
-                  id="ganancia-gondola"
-                  type="number"
-                  disabled={!canEdit}
-                  value={ganancias.gondola_servicios_sueldos}
-                  onChange={(e) => setGanancias({ ...ganancias, gondola_servicios_sueldos: Number(e.target.value) })}
-                  className="font-mono text-base"
-                />
+              <div className="space-y-3 border-t border-border pt-4">
+                <h4 className="text-sm font-semibold text-foreground">Utilidad (%) sobre costo con indirectos</h4>
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+                  <div className="space-y-1.5">
+                    <Label htmlFor="utilidad-plat" className="text-xs font-medium">Plataforma (%)</Label>
+                    <Input
+                      id="utilidad-plat"
+                      type="number"
+                      step="0.5"
+                      disabled={!canEdit}
+                      value={utilidadPctUI.plataforma}
+                      onChange={(e) => setUtilidadPctUI({ ...utilidadPctUI, plataforma: Number(e.target.value) })}
+                      className="font-mono text-base"
+                    />
+                  </div>
+                  <div className="space-y-1.5">
+                    <Label htmlFor="utilidad-dolly" className="text-xs font-medium">Dolly (%)</Label>
+                    <Input
+                      id="utilidad-dolly"
+                      type="number"
+                      step="0.5"
+                      disabled={!canEdit}
+                      value={utilidadPctUI.dolly}
+                      onChange={(e) => setUtilidadPctUI({ ...utilidadPctUI, dolly: Number(e.target.value) })}
+                      className="font-mono text-base"
+                    />
+                  </div>
+                  <div className="space-y-1.5">
+                    <Label htmlFor="utilidad-gondola" className="text-xs font-medium">Góndola (%)</Label>
+                    <Input
+                      id="utilidad-gondola"
+                      type="number"
+                      step="0.5"
+                      disabled={!canEdit}
+                      value={utilidadPctUI.gondola}
+                      onChange={(e) => setUtilidadPctUI({ ...utilidadPctUI, gondola: Number(e.target.value) })}
+                      className="font-mono text-base"
+                    />
+                  </div>
+                </div>
               </div>
 
               <div className="pt-2">
@@ -1132,7 +1211,7 @@ export function CatalogoCostosMain({
                       Guardando...
                     </>
                   ) : (
-                    'Guardar Parámetros de Ganancia'
+                    'Guardar Parámetros'
                   )}
                 </Button>
               </div>
