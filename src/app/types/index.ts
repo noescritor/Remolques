@@ -268,6 +268,7 @@ export interface Ajustes {
   offset_folio: number;
   // Información de la empresa
   nombre_empresa?: string;
+  rfc?: string;
   tagline?: string;
   direccion?: string;
   telefono?: string;
