@@ -2,6 +2,7 @@ import React, { useState, useEffect, useMemo } from 'react';
 import { supabase } from '../../utils/supabase/client';
 import { crearOrdenProduccion } from '../../utils/tableroApi';
 import { normalizarTextoBusqueda } from '../../utils/tableroProduccion';
+import { proyectosApi, ProyectoResumenItem } from '../Proyectos/proyectosApi';
 import {
   Dialog,
   DialogContent,
@@ -81,6 +82,8 @@ export function NuevoEquipoModal({
   const [modeloSeleccionado, setModeloSeleccionado] = useState<string>('');
   const [modeloPersonalizado, setModeloPersonalizado] = useState<string>('');
   const [clienteId, setClienteId] = useState<string>('ninguno');
+  const [proyectoId, setProyectoId] = useState<string>('nuevo');
+  const [proyectosActivos, setProyectosActivos] = useState<ProyectoResumenItem[]>([]);
   const [etiqueta, setEtiqueta] = useState<string>('');
   const [fechaPedido, setFechaPedido] = useState<string>('');
   const [fechaCompromiso, setFechaCompromiso] = useState<string>('');
@@ -135,6 +138,7 @@ export function NuevoEquipoModal({
       setModeloSeleccionado(opciones[0]?.modelo || 'otro');
       setModeloPersonalizado('');
       setClienteId('ninguno');
+      setProyectoId('nuevo');
       setEtiqueta('');
       setFechaPedido('');
       setFechaCompromiso('');
@@ -143,6 +147,13 @@ export function NuevoEquipoModal({
       setPopoverClienteAbierto(false);
 
       cargarClientes();
+      proyectosApi
+        .listar({ estado: 'activo', limite: 200 })
+        .then((res) => setProyectosActivos(res.items || []))
+        .catch((err) => {
+          console.error('[NuevoEquipoModal] Error al cargar proyectos activos:', err);
+          setProyectosActivos([]);
+        });
     }
   }, [open, lineaDefecto]);
 
@@ -205,6 +216,7 @@ export function NuevoEquipoModal({
           modelo: modeloFinal,
           etiqueta: etiquetaFinal || undefined,
           cliente_id: clienteId !== 'ninguno' ? clienteId : null,
+          proyecto_id: proyectoId !== 'nuevo' ? proyectoId : null,
           fecha_pedido: fechaPedido || null,
           fecha_compromiso: fechaCompromiso || null,
           caracteristicas: observaciones.trim()
@@ -453,6 +465,24 @@ export function NuevoEquipoModal({
                 className="h-8 text-xs"
               />
             </div>
+          </div>
+
+          {/* Proyecto (opcional) */}
+          <div className="space-y-1">
+            <Label className="text-xs text-muted-foreground">Proyecto (opcional)</Label>
+            <Select value={proyectoId} onValueChange={setProyectoId}>
+              <SelectTrigger className="h-8 text-xs">
+                <SelectValue placeholder="Crear proyecto nuevo automáticamente" />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="nuevo">Crear proyecto nuevo automáticamente</SelectItem>
+                {proyectosActivos.map((p) => (
+                  <SelectItem key={p.id} value={p.id}>
+                    {p.folio} — {p.nombre}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
           </div>
 
           {/* Observaciones */}

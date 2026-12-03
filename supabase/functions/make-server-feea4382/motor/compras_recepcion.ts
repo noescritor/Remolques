@@ -6,6 +6,8 @@ const CAMPOS_EDITABLES_COMPRA = new Set([
   "estado",
   "proveedor_id",
   "cotizacion_id",
+  "proyecto_id",
+  "orden_trabajo_id",
   "fecha",
   "fecha_vencimiento_pago",
 ]);
@@ -193,6 +195,12 @@ export async function crearCompraProveedorMotor(
     estado: "Pendiente",
     organizacion_id: orgId,
   };
+  if (campos.proyecto_id !== undefined && campos.proyecto_id !== null && String(campos.proyecto_id).trim() !== "") {
+    compraData.proyecto_id = String(campos.proyecto_id).trim();
+  }
+  if (campos.orden_trabajo_id !== undefined && campos.orden_trabajo_id !== null && String(campos.orden_trabajo_id).trim() !== "") {
+    compraData.orden_trabajo_id = String(campos.orden_trabajo_id).trim();
+  }
   if (compraData.fecha === undefined) delete compraData.fecha;
 
   // Generar folio MAX+1

@@ -568,6 +568,7 @@ export async function crearOrdenManualMotor(
     tipo_equipo?: string;
     modelo?: string;
     cliente_id?: string | null;
+    proyecto_id?: string | null;
     etiqueta?: string | null;
     fecha_compromiso?: string | null;
     fecha_pedido?: string | null;
@@ -701,29 +702,61 @@ export async function crearOrdenManualMotor(
     fechaPedidoNormalizada = strFp;
   }
 
-  // Insertar orden de trabajo
+  // Validar proyecto_id opcional si el usuario eligió agregarlo a un proyecto existente
   const clientForInsert = (serviceClient && typeof serviceClient.from === "function") ? serviceClient : supabase;
+  let proyectoIdNormalizado: string | null = null;
+  if (payload.proyecto_id !== undefined && payload.proyecto_id !== null && String(payload.proyecto_id).trim() !== "") {
+    const pid = String(payload.proyecto_id).trim();
+    const { data: proy, error: errProy } = await clientForInsert
+      .from("proyectos_pedido")
+      .select("id, estado, cliente_id")
+      .eq("id", pid)
+      .eq("organizacion_id", orgId)
+      .maybeSingle();
+    if (errProy) throw errProy;
+    if (!proy) {
+      const err = new Error("El proyecto seleccionado no existe o pertenece a otra organización");
+      (err as any).status = 404;
+      throw err;
+    }
+    if (proy.estado !== "activo") {
+      const err = new Error(`El proyecto está '${proy.estado}' y no admite nuevos equipos`);
+      (err as any).status = 409;
+      throw err;
+    }
+    if (proy.cliente_id && clienteId && proy.cliente_id !== clienteId) {
+      const err = new Error("El cliente del equipo no coincide con el cliente del proyecto seleccionado");
+      (err as any).status = 409;
+      throw err;
+    }
+    proyectoIdNormalizado = pid;
+  }
+
+  // Insertar orden de trabajo
+  const rowInsertOrden: Record<string, any> = {
+    organizacion_id: orgId,
+    cotizacion_id: null,
+    cliente_id: clienteId,
+    etiqueta: etiquetaTrimmed,
+    origen: "manual",
+    linea_producto_id: linea.id,
+    tipo_equipo: tipoEquipo,
+    modelo: payload.modelo || null,
+    nomenclatura_id: nomenclatura,
+    fecha_compromiso: payload.fecha_compromiso || null,
+    fecha_pedido: fechaPedidoNormalizada,
+    caracteristicas: payload.caracteristicas || {},
+    estado: "Pendiente",
+    estado_kanban: "pendiente",
+    fase_actual_id: null,
+  };
+  if (proyectoIdNormalizado) {
+    rowInsertOrden.proyecto_id = proyectoIdNormalizado;
+  }
+
   const { data: orden, error: insErr } = await clientForInsert
     .from("ordenes_trabajo")
-    .insert([
-      {
-        organizacion_id: orgId,
-        cotizacion_id: null,
-        cliente_id: clienteId,
-        etiqueta: etiquetaTrimmed,
-        origen: "manual",
-        linea_producto_id: linea.id,
-        tipo_equipo: tipoEquipo,
-        modelo: payload.modelo || null,
-        nomenclatura_id: nomenclatura,
-        fecha_compromiso: payload.fecha_compromiso || null,
-        fecha_pedido: fechaPedidoNormalizada,
-        caracteristicas: payload.caracteristicas || {},
-        estado: "Pendiente",
-        estado_kanban: "pendiente",
-        fase_actual_id: null,
-      },
-    ])
+    .insert([rowInsertOrden])
     .select("*, cliente:clientes(*), linea:lineas_producto(*)")
     .single();
 

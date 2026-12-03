@@ -3,6 +3,21 @@
 Bitácora obligatoria para cualquier cambio hecho con Antigravity o Claude Code.
 Formato: entradas nuevas **arriba**.
 
+## 2026-12-03 - Módulo Proyectos: Bloque T (Trazabilidad)
+**Herramienta:** Antigravity  
+**Tipo:** feat (migración idempotente `20261203_01_proyectos_pedido.sql` + scripts `COORDINACION/SQL_PARA_LUIS/2026-12-03-PROYECTOS/{1_antes,2_migracion,3_verificar}.sql` con tablas `proyectos_pedido`, `proyecto_facturas_cliente` y `proyecto_eventos` con RLS `service_role`-only, columnas `proyecto_id` en `ordenes_trabajo`/`cotizaciones`/`compras_proveedor`/`facturas_proveedor`, backfill + `NOT NULL` en `ordenes_trabajo`, triggers de herencia y asignación automática en 3 caminos, `siguiente_folio_proyecto` con advisory lock y RPC atómica `fusionar_proyectos_pedido`; extensión de `motor/cfdi_parser.ts` para modo emisor sin alterar CxP; motor `motor/proyectos.ts` con ocultamiento estricto de llaves de costo para usuarios no-admin, paginación >1,000, bitácora combinada, facturas al cliente XML/manual, aislamiento cross-org 404 y permisos 403; 13 rutas Hono en `index.ts`; soporte `proyecto_id` en `tablero_produccion.ts` y `compras_recepcion.ts`; UI `ProyectosPage.tsx`, `ProyectoDetallePage.tsx`, menú `Proyectos`, enlace en `ExpedienteEquipoPage.tsx` y selector opcional en `NuevoEquipoModal.tsx`; 9 pruebas Deno en `motor/proyectos.test.ts` + validación completa en Postgres 17 local)  
+**Rama:** `proyectos-trazabilidad-2026-12-03`  
+**Referencia auditoría:** `COORDINACION/REPORTES/PROYECTOS_TRAZABILIDAD_REPORTE_ANTY.md`  
+**Archivos tocados:**  
+- `supabase/migrations/20261203_01_proyectos_pedido.sql`
+- `COORDINACION/SQL_PARA_LUIS/2026-12-03-PROYECTOS/1_antes.sql`, `2_migracion.sql`, `3_verificar.sql`
+- `supabase/functions/make-server-feea4382/motor/cfdi_parser.ts`, `motor/proyectos.ts`, `motor/proyectos.test.ts`, `motor/tablero_produccion.ts`, `motor/compras_recepcion.ts`, `index.ts`
+- `src/app/components/Proyectos/proyectosApi.ts`, `ProyectosPage.tsx`, `ProyectoDetallePage.tsx`
+- `src/app/components/ModernLayout.tsx`, `src/app/App.tsx`, `src/app/components/Expediente/ExpedienteEquipoPage.tsx`, `src/app/components/TableroProduccion/NuevoEquipoModal.tsx`, `src/app/utils/tableroApi.ts`
+- `COORDINACION/REPORTES/PROYECTOS_TRAZABILIDAD_REPORTE_ANTY.md`, `CHANGELOG_ANTIGRAVITY.md`
+**Acciones manuales pendientes:**  
+- Al aprobar merge a `main`, ejecutar en orden: `1_antes.sql` → `2_migracion.sql` → `3_verificar.sql` en Supabase SQL Editor, luego Rebuild de `remolques-api` y Rebuild de `remolques-web` en EasyPanel.
+
 ## 2026-12-03 - Unidad SAT seleccionable en partidas de facturas de proveedor (CxP)
 **Herramienta:** Antigravity  
 **Tipo:** feat (catálogo compartido `src/app/utils/unidadesSat.ts` con 13 claves verificadas de `c_ClaveUnidad` SAT CFDI 4.0 + helpers `nombreUnidadSat`/`etiquetaUnidadSat`/`esClaveUnidadSatValida`; validación y normalización a mayúsculas de `clave_unidad` en `guardarFacturaConPartidasMotor` devolviendo 400 en claves inválidas y `null` en impuestos/retenciones/descuentos; selector de Unidad entre Cant. y P. Unit. en `CxpFacturasTab.tsx` con default `H87`, opción `Otra…`, preservación de claves XML desconocidas como `Otra: XXX` y envío permanente de `clave_unidad`/`clave_sat` al editar; despliegue de unidad junto a cantidad en el detalle expandido; `COPY src/app/utils/unidadesSat.ts` en `Dockerfile.backend`; 5 pruebas Deno en `unidad_partidas_cxp.test.ts`)  

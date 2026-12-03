@@ -20,6 +20,8 @@ import { CuentasPorCobrar } from './components/Finanzas/CuentasPorCobrar';
 import { CuentasPorPagarMain } from './components/Finanzas/CuentasPorPagarMain';
 import { TableroProduccionPage } from './components/TableroProduccion/TableroProduccionPage';
 import { ExpedienteEquipoPage } from './components/Expediente/ExpedienteEquipoPage';
+import { ProyectosPage } from './components/Proyectos/ProyectosPage';
+import { ProyectoDetallePage } from './components/Proyectos/ProyectoDetallePage';
 
 function ExpedienteEquipoRoute(props: { ordenesTrabajo: any[]; cotizaciones: any[]; ajustes: any }) {
   const { ordenId } = useParams<{ ordenId: string }>();
@@ -474,6 +476,7 @@ export default function App() {
   const getCurrentPage = () => {
     const path = location.pathname;
     if (path === '/') return 'dashboard';
+    if (path.startsWith('/proyectos')) return 'proyectos';
     if (path.startsWith('/cotizaciones')) return 'cotizaciones';
     if (path.startsWith('/clientes')) return 'clientes';
 
@@ -734,6 +737,12 @@ export default function App() {
               cotizaciones={cotizaciones}
               ajustes={ajustes}
             />
+          } />
+          <Route path="/proyectos" element={
+            <ProyectosPage clientes={clientes} />
+          } />
+          <Route path="/proyectos/:id" element={
+            <ProyectoDetallePage clientes={clientes} />
           } />
           <Route path="/calidad" element={
             <CalidadPage
