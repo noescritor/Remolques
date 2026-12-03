@@ -30,6 +30,15 @@ import {
 } from 'lucide-react';
 import { Checkbox } from '../ui/checkbox';
 import { formatearMonedaDe, Moneda, fechaLocalISO } from '../../utils/cuentasPorPagar';
+import {
+  UNIDADES_SAT,
+  UNIDAD_SAT_DEFAULT,
+  esClaveUnidadSatValida,
+  esUnidadSatConocida,
+  etiquetaUnidadSat,
+  normalizarClaveUnidadSat,
+  tipoPartidaLlevaUnidad,
+} from '../../utils/unidadesSat';
 import { construirPayloadConfirmarDuplicado } from '../../utils/cxpPantallaHelpers';
 import { BASE_URL } from '../../utils/api';
 import { CxpCfdiModal } from './CxpCfdiModal';
@@ -158,6 +167,9 @@ export function CxpFacturasTab({
     precio_unitario: number;
     importe: number;
     tasa_o_cuota?: number;
+    clave_unidad?: string | null;
+    clave_sat?: string | null;
+    _otraUnidad?: boolean;
   }>>([]);
 
   // Cache de partidas cargadas por factura
@@ -323,6 +335,9 @@ export function CxpFacturasTab({
       precio_unitario: 0,
       importe: 0,
       tasa_o_cuota: tipo === 'impuesto_trasladado' ? 0.16 : undefined,
+      clave_unidad: tipoPartidaLlevaUnidad(tipo) ? UNIDAD_SAT_DEFAULT : null,
+      clave_sat: null,
+      _otraUnidad: false,
     };
     const actualizadas = [...partidas, nueva];
     setPartidas(actualizadas);
@@ -332,9 +347,18 @@ export function CxpFacturasTab({
     const copia = [...partidas];
     const actual = { ...copia[index], [campo]: valor };
 
+    if (campo === 'tipo') {
+      if (!tipoPartidaLlevaUnidad(valor)) {
+        actual.clave_unidad = null;
+        actual._otraUnidad = false;
+      } else if (!actual.clave_unidad) {
+        actual.clave_unidad = UNIDAD_SAT_DEFAULT;
+      }
+    }
+
     if (campo === 'cantidad' || campo === 'precio_unitario') {
-      const cant = campo === 'cantidad' ? parseFloat(valor) || 0 : parseFloat(actual.cantidad) || 0;
-      const pu = campo === 'precio_unitario' ? parseFloat(valor) || 0 : parseFloat(actual.precio_unitario) || 0;
+      const cant = campo === 'cantidad' ? parseFloat(valor) || 0 : parseFloat(String(actual.cantidad)) || 0;
+      const pu = campo === 'precio_unitario' ? parseFloat(valor) || 0 : parseFloat(String(actual.precio_unitario)) || 0;
       actual.importe = Math.round(cant * pu * 100) / 100;
     }
 
@@ -399,7 +423,16 @@ export function CxpFacturasTab({
         if (res.ok) {
           const data = await res.json();
           if (data.partidas && data.partidas.length > 0) {
-            setPartidas(data.partidas);
+            setPartidas(
+              data.partidas.map((p: any) => ({
+                ...p,
+                clave_unidad: tipoPartidaLlevaUnidad(p.tipo)
+                  ? normalizarClaveUnidadSat(p.clave_unidad)
+                  : null,
+                clave_sat: p.clave_sat ?? null,
+                _otraUnidad: false,
+              }))
+            );
           }
         }
       } catch (e) {
@@ -432,7 +465,27 @@ export function CxpFacturasTab({
     };
 
     if (partidas.length > 0) {
-      payloadEnvio.partidas = partidas;
+      for (const p of partidas) {
+        if (tipoPartidaLlevaUnidad(p.tipo)) {
+          const claveNorm = normalizarClaveUnidadSat(p.clave_unidad);
+          if (p._otraUnidad && (!claveNorm || claveNorm.length < 2 || !esClaveUnidadSatValida(claveNorm))) {
+            toast.error('La clave SAT personalizada debe tener 2 o 3 caracteres alfanuméricos (ej. LBR, GRM)');
+            return;
+          }
+          if (claveNorm && !esClaveUnidadSatValida(claveNorm)) {
+            toast.error('La unidad debe ser una clave SAT válida (ej. H87, KGM, MTR)');
+            return;
+          }
+        }
+      }
+
+      payloadEnvio.partidas = partidas.map(({ _otraUnidad, ...p }) => ({
+        ...p,
+        clave_unidad: tipoPartidaLlevaUnidad(p.tipo)
+          ? normalizarClaveUnidadSat(p.clave_unidad)
+          : null,
+        clave_sat: p.clave_sat ?? null,
+      }));
       let subtotal = 0;
       let traslados = 0;
       let retenciones = 0;
@@ -1161,7 +1214,12 @@ export function CxpFacturasTab({
                                               <td className="py-1.5 px-2.5 font-sans text-foreground">
                                                 {part.descripcion}
                                               </td>
-                                              <td className="py-1.5 px-2 text-center">{part.cantidad}</td>
+                                              <td className="py-1.5 px-2 text-center whitespace-nowrap">
+                                                <span>{part.cantidad}</span>{' '}
+                                                <span className="font-sans text-muted-foreground">
+                                                  {etiquetaUnidadSat(part.clave_unidad)}
+                                                </span>
+                                              </td>
                                               <td className="py-1.5 px-2.5 text-right">{formatearMonedaDe(part.precio_unitario, f.moneda)}</td>
                                               <td className="py-1.5 px-2.5 text-right text-muted-foreground">
                                                 {formatearMonedaDe(part.importe, f.moneda)}
@@ -1545,6 +1603,7 @@ export function CxpFacturasTab({
                         <th className="p-2 w-32">Tipo</th>
                         <th className="p-2">Descripción</th>
                         <th className="p-2 text-center w-16">Cant.</th>
+                        <th className="p-2 text-left w-36">Unidad</th>
                         <th className="p-2 text-right w-24">P. Unit.</th>
                         <th className="p-2 text-right w-24">Importe</th>
                         <th className="p-2 text-center w-10"></th>
@@ -1584,6 +1643,67 @@ export function CxpFacturasTab({
                               onChange={(e) => actualizarPartida(idx, 'cantidad', e.target.value)}
                               className="text-xs h-7 text-center font-mono"
                             />
+                          </td>
+                          <td className="p-1.5">
+                            {tipoPartidaLlevaUnidad(p.tipo) ? (() => {
+                              const claveNorm = normalizarClaveUnidadSat(p.clave_unidad);
+                              const esDesconocida = claveNorm !== null && !esUnidadSatConocida(claveNorm);
+                              const selectVal = p._otraUnidad ? '__OTRA__' : (claveNorm ?? '');
+                              return (
+                                <div className="space-y-1">
+                                  <select
+                                    value={selectVal}
+                                    onChange={(e) => {
+                                      const val = e.target.value;
+                                      const copia = [...partidas];
+                                      if (val === '__OTRA__') {
+                                        copia[idx] = {
+                                          ...copia[idx],
+                                          _otraUnidad: true,
+                                          clave_unidad: esDesconocida ? claveNorm : '',
+                                        };
+                                      } else {
+                                        copia[idx] = {
+                                          ...copia[idx],
+                                          _otraUnidad: false,
+                                          clave_unidad: val || null,
+                                        };
+                                      }
+                                      setPartidas(copia);
+                                    }}
+                                    className="text-xs h-7 rounded border border-border bg-background text-foreground px-1 py-0 w-full"
+                                  >
+                                    {claveNorm === null && !p._otraUnidad && (
+                                      <option value="">Sin unidad</option>
+                                    )}
+                                    {UNIDADES_SAT.map((u) => (
+                                      <option key={u.clave} value={u.clave}>
+                                        {u.nombre} ({u.clave})
+                                      </option>
+                                    ))}
+                                    {esDesconocida && !p._otraUnidad && (
+                                      <option value={claveNorm}>Otra: {claveNorm}</option>
+                                    )}
+                                    <option value="__OTRA__">Otra…</option>
+                                  </select>
+                                  {p._otraUnidad && (
+                                    <Input
+                                      type="text"
+                                      maxLength={3}
+                                      value={p.clave_unidad ?? ''}
+                                      onChange={(e) => {
+                                        const limpia = e.target.value.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 3);
+                                        actualizarPartida(idx, 'clave_unidad', limpia);
+                                      }}
+                                      placeholder="Clave SAT (ej. LBR)"
+                                      className="text-xs h-6 font-mono uppercase"
+                                    />
+                                  )}
+                                </div>
+                              );
+                            })() : (
+                              <span className="text-xs text-muted-foreground text-center block">—</span>
+                            )}
                           </td>
                           <td className="p-1.5">
                             <Input
