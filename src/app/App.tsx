@@ -656,6 +656,7 @@ export default function App() {
             proveedores={proveedores}
             productos={productos}
             loading={loading}
+            onCrearCompraProveedor={crearCompraProveedor}
             onRecibirCompra={(id, opts) =>
               actualizarCompraProveedor(id, {
                 estado: 'Recibida',

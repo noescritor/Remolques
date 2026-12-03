@@ -54,8 +54,8 @@ import {
   BitacoraProyectoResponse,
   DetalleProyectoResponse,
   proyectosApi,
-  ProyectoResumenItem,
 } from './proyectosApi';
+import { ProyectoSelectorBuscable } from './ProyectoSelectorBuscable';
 
 interface ProyectoDetallePageProps {
   clientes?: Array<{ id: string; nombre_razon_social?: string; nombre?: string; nombre_contacto?: string }>;
@@ -119,10 +119,6 @@ export function ProyectoDetallePage({ clientes = [] }: ProyectoDetallePageProps)
   // Almacén desplegables
   const [fasesExpandidas, setFasesExpandidas] = useState<Record<string, boolean>>({});
 
-  // Proyectos activos disponibles (para mover equipo / fusionar)
-  const [proyectosActivos, setProyectosActivos] = useState<ProyectoResumenItem[]>([]);
-  const [cargandoProyectosActivos, setCargandoProyectosActivos] = useState(false);
-
   // Modal editar proyecto
   const [modalEditar, setModalEditar] = useState(false);
   const [editNombre, setEditNombre] = useState('');
@@ -139,12 +135,12 @@ export function ProyectoDetallePage({ clientes = [] }: ProyectoDetallePageProps)
 
   // Modal fusionar
   const [modalFusion, setModalFusion] = useState(false);
-  const [proyectoOrigenFusion, setProyectoOrigenFusion] = useState('');
+  const [proyectoOrigenFusion, setProyectoOrigenFusion] = useState<string | null>(null);
   const [guardandoFusion, setGuardandoFusion] = useState(false);
 
   // Modal mover equipo
   const [equipoAMover, setEquipoAMover] = useState<any | null>(null);
-  const [destinoMover, setDestinoMover] = useState('');
+  const [destinoMover, setDestinoMover] = useState<string | null>(null);
   const [motivoMover, setMotivoMover] = useState('');
   const [guardandoMover, setGuardandoMover] = useState(false);
 
@@ -217,18 +213,6 @@ export function ProyectoDetallePage({ clientes = [] }: ProyectoDetallePageProps)
     }
   }, [tabActiva, cargarBitacora]);
 
-  const cargarOtrosProyectosActivos = async () => {
-    setCargandoProyectosActivos(true);
-    try {
-      const res = await proyectosApi.listar({ estado: 'activo', limite: 200 });
-      setProyectosActivos((res.items || []).filter((p) => p.id !== id));
-    } catch (err: any) {
-      toast.error(err?.message || 'No se pudo cargar la lista de proyectos activos.');
-    } finally {
-      setCargandoProyectosActivos(false);
-    }
-  };
-
   const abrirEditar = () => {
     if (!detalle) return;
     setEditNombre(detalle.proyecto.nombre || '');
@@ -288,7 +272,7 @@ export function ProyectoDetallePage({ clientes = [] }: ProyectoDetallePageProps)
       await proyectosApi.fusionar(id, { proyecto_origen_id: proyectoOrigenFusion });
       toast.success('Proyectos fusionados correctamente.');
       setModalFusion(false);
-      setProyectoOrigenFusion('');
+      setProyectoOrigenFusion(null);
       await cargarDetalle();
     } catch (err: any) {
       toast.error(err?.message || 'No se pudieron fusionar los proyectos.');
@@ -308,7 +292,7 @@ export function ProyectoDetallePage({ clientes = [] }: ProyectoDetallePageProps)
       });
       toast.success('Equipo movido al proyecto seleccionado.');
       setEquipoAMover(null);
-      setDestinoMover('');
+      setDestinoMover(null);
       setMotivoMover('');
       await cargarDetalle();
     } catch (err: any) {
@@ -473,7 +457,6 @@ export function ProyectoDetallePage({ clientes = [] }: ProyectoDetallePageProps)
               <h1 className="text-lg sm:text-xl font-bold text-foreground break-words">{proyecto.nombre}</h1>
               <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-muted-foreground">
                 <span>Cliente: <strong className="text-foreground">{clienteNombre}</strong></span>
-                {proyecto.cliente?.rfc && <span className="font-mono">RFC: {proyecto.cliente.rfc}</span>}
                 {proyecto.fecha_pedido && (
                   <span className="inline-flex items-center gap-1">
                     <Calendar className="w-3.5 h-3.5" />
@@ -499,10 +482,7 @@ export function ProyectoDetallePage({ clientes = [] }: ProyectoDetallePageProps)
               <Button
                 variant="outline"
                 size="sm"
-                onClick={() => {
-                  setModalFusion(true);
-                  cargarOtrosProyectosActivos();
-                }}
+                onClick={() => setModalFusion(true)}
               >
                 <GitMerge className="w-3.5 h-3.5 mr-1" />
                 Fusionar
@@ -523,18 +503,38 @@ export function ProyectoDetallePage({ clientes = [] }: ProyectoDetallePageProps)
           </div>
         </div>
 
-        {proyecto.fusionado_en && (
+        {proyecto.fusionado_en_detalle && (
           <div className="rounded-lg border border-amber-500/40 bg-amber-500/10 p-3 text-xs text-foreground flex flex-wrap items-center justify-between gap-2">
             <span>
               Este proyecto fue fusionado en{' '}
-              <strong className="font-mono">{proyecto.fusionado_en.folio}</strong> ({proyecto.fusionado_en.nombre}).
+              <strong className="font-mono">{proyecto.fusionado_en_detalle.folio}</strong> ({proyecto.fusionado_en_detalle.nombre}).
             </span>
             <Link
-              to={`/proyectos/${proyecto.fusionado_en.id}`}
+              to={`/proyectos/${proyecto.fusionado_en_detalle.id}`}
               className="text-primary underline font-medium inline-flex items-center gap-1"
             >
               Ir al proyecto destino <ExternalLink className="w-3.5 h-3.5" />
             </Link>
+          </div>
+        )}
+
+        {detalle.secciones_con_error?.length > 0 && (
+          <div className="rounded-lg border border-destructive/40 bg-destructive/10 p-3 text-xs text-destructive flex flex-wrap items-center justify-between gap-2">
+            <div className="space-y-0.5">
+              <div className="font-semibold flex items-center gap-1.5">
+                <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
+                Algunas secciones tuvieron error al cargar ({detalle.secciones_con_error.join(', ')})
+              </div>
+              {Object.entries(detalle.errores_secciones || {}).map(([sec, msg]) => (
+                <div key={sec} className="opacity-90">
+                  <strong className="capitalize">{sec}:</strong> {msg}
+                </div>
+              ))}
+            </div>
+            <Button size="sm" variant="outline" onClick={cargarDetalle} className="border-destructive/40 text-destructive">
+              <RefreshCw className="w-3.5 h-3.5 mr-1" />
+              Reintentar
+            </Button>
           </div>
         )}
 
@@ -715,10 +715,7 @@ export function ProyectoDetallePage({ clientes = [] }: ProyectoDetallePageProps)
                       <Button
                         size="sm"
                         variant="ghost"
-                        onClick={() => {
-                          setEquipoAMover(eq);
-                          cargarOtrosProyectosActivos();
-                        }}
+                        onClick={() => setEquipoAMover(eq)}
                       >
                         <ArrowRightLeft className="w-3.5 h-3.5 mr-1" />
                         Mover
@@ -768,15 +765,25 @@ export function ProyectoDetallePage({ clientes = [] }: ProyectoDetallePageProps)
 
           <div className="rounded-xl border border-border bg-card p-4 space-y-3">
             <div className="text-sm font-semibold text-foreground">Presupuestos vinculados</div>
-            {detalle.presupuestos.length === 0 ? (
+            {detalle.errores_secciones?.presupuestos ? (
+              <div className="rounded-lg border border-destructive/40 bg-destructive/10 p-3 text-xs text-destructive flex items-center justify-between gap-2">
+                <span>{detalle.errores_secciones.presupuestos}</span>
+                <Button size="sm" variant="outline" onClick={cargarDetalle} className="border-destructive/40 text-destructive">
+                  Reintentar
+                </Button>
+              </div>
+            ) : detalle.presupuestos.length === 0 ? (
               <p className="text-xs text-muted-foreground">No hay presupuestos vinculados.</p>
             ) : (
               <div className="space-y-2">
                 {detalle.presupuestos.map((pre) => (
                   <div key={pre.id} className="rounded-lg border border-border bg-background p-3 flex flex-wrap items-center justify-between gap-2 text-xs">
-                    <div className="flex items-center gap-2">
-                      <span className="font-mono font-semibold text-foreground">{pre.folio || pre.id}</span>
-                      <Badge variant="secondary" className="text-[11px]">{pre.estado || 'activo'}</Badge>
+                    <div className="space-y-0.5">
+                      <div className="flex items-center gap-2">
+                        <span className="font-mono font-semibold text-foreground">{pre.folio || pre.id}</span>
+                        {pre.fecha && <span className="text-muted-foreground">{pre.fecha}</span>}
+                      </div>
+                      {pre.concepto && <div className="text-muted-foreground">{pre.concepto}</div>}
                     </div>
                     {permisos.puede_ver_costos && (
                       <div className="flex items-center gap-3 text-muted-foreground">
@@ -834,7 +841,7 @@ export function ProyectoDetallePage({ clientes = [] }: ProyectoDetallePageProps)
                     <div className="space-y-0.5 min-w-0">
                       <div className="flex flex-wrap items-center gap-2">
                         <span className="font-mono font-semibold text-foreground">
-                          {fp.numero_factura || fp.uuid_fiscal || fp.id}
+                          {fp.folio || fp.uuid_fiscal || fp.id}
                         </span>
                         <Badge variant="outline" className="text-[10px]">
                           {fp.origen_vinculo === 'compra' ? 'Vía compra' : 'Directa'}
@@ -845,9 +852,9 @@ export function ProyectoDetallePage({ clientes = [] }: ProyectoDetallePageProps)
                         Proveedor: {fp.proveedor?.nombre || '—'} · Emisión: {fp.fecha_emision || '—'}
                       </div>
                     </div>
-                    {permisos.puede_ver_costos && fp.total !== undefined && (
+                    {permisos.puede_ver_costos && fp.importe !== undefined && (
                       <div className="font-semibold text-foreground">
-                        {formatearMoneda(fp.total, fp.moneda || 'MXN')}
+                        {formatearMoneda(fp.importe, fp.moneda || 'MXN')}
                       </div>
                     )}
                   </div>
@@ -962,7 +969,14 @@ export function ProyectoDetallePage({ clientes = [] }: ProyectoDetallePageProps)
 
         {/* 6. ALMACÉN */}
         <TabsContent value="almacen" className="mt-4 space-y-4">
-          {detalle.almacen.length === 0 ? (
+          {detalle.errores_secciones?.almacen ? (
+            <div className="rounded-xl border border-destructive/40 bg-destructive/10 p-4 text-xs text-destructive flex items-center justify-between gap-2">
+              <span>{detalle.errores_secciones.almacen}</span>
+              <Button size="sm" variant="outline" onClick={cargarDetalle} className="border-destructive/40 text-destructive">
+                Reintentar
+              </Button>
+            </div>
+          ) : detalle.almacen.length === 0 ? (
             <div className="rounded-xl border border-border bg-card p-6 text-center text-sm text-muted-foreground">
               No hay equipos con despiece o entregas registradas en almacén.
             </div>
@@ -1066,23 +1080,35 @@ export function ProyectoDetallePage({ clientes = [] }: ProyectoDetallePageProps)
         <TabsContent value="calidad" className="mt-4 space-y-4">
           <div className="rounded-xl border border-border bg-card p-4 space-y-3">
             <div className="text-sm font-semibold text-foreground">Inspecciones de calidad</div>
-            {detalle.calidad.inspecciones.length === 0 ? (
+            {detalle.errores_secciones?.calidad ? (
+              <div className="rounded-lg border border-destructive/40 bg-destructive/10 p-3 text-xs text-destructive flex items-center justify-between gap-2">
+                <span>{detalle.errores_secciones.calidad}</span>
+                <Button size="sm" variant="outline" onClick={cargarDetalle} className="border-destructive/40 text-destructive">
+                  Reintentar
+                </Button>
+              </div>
+            ) : detalle.calidad.inspecciones.length === 0 ? (
               <p className="text-xs text-muted-foreground">Sin inspecciones de calidad registradas.</p>
             ) : (
               <div className="space-y-2">
                 {detalle.calidad.inspecciones.map((insp) => (
                   <div key={insp.id} className="rounded-lg border border-border bg-background p-3 flex flex-wrap items-center justify-between gap-2 text-xs">
                     <div className="space-y-0.5">
-                      <div className="font-medium text-foreground flex items-center gap-2">
+                      <div className="font-medium text-foreground flex flex-wrap items-center gap-2">
                         <CheckCircle2 className="w-3.5 h-3.5 text-primary" />
-                        <span>Fase: {insp.fase_clave || 'General'}</span>
-                        <Badge variant="secondary" className="text-[10px]">{insp.resultado || 'Registrada'}</Badge>
+                        <span className="font-mono">{insp.folio || insp.formato || 'Inspección'}</span>
+                        {insp.formato && <Badge variant="outline" className="text-[10px]">{insp.formato}</Badge>}
+                        <Badge variant="secondary" className="text-[10px]">{insp.estado || 'registrada'}</Badge>
                       </div>
-                      {insp.observaciones && <p className="text-muted-foreground">{insp.observaciones}</p>}
+                      {insp.nota && <p className="text-muted-foreground">{insp.nota}</p>}
                     </div>
-                    <div className="text-muted-foreground">
-                      {insp.inspector ? `${insp.inspector} · ` : ''}
-                      {formatearFechaHora(insp.created_at)}
+                    <div className="text-muted-foreground text-right">
+                      {insp.evaluado_por ? <div>Evaluó: {insp.evaluado_por}</div> : null}
+                      <div>
+                        {insp.fecha_liberacion
+                          ? `Liberada: ${formatearFechaHora(insp.fecha_liberacion)}`
+                          : formatearFechaHora(insp.fecha_inicio || insp.created_at)}
+                      </div>
                     </div>
                   </div>
                 ))}
@@ -1092,18 +1118,24 @@ export function ProyectoDetallePage({ clientes = [] }: ProyectoDetallePageProps)
 
           <div className="rounded-xl border border-border bg-card p-4 space-y-3">
             <div className="text-sm font-semibold text-foreground">Cambios en órdenes de trabajo</div>
-            {detalle.cambios.length === 0 ? (
+            {detalle.errores_secciones?.cambios ? (
+              <div className="rounded-lg border border-destructive/40 bg-destructive/10 p-3 text-xs text-destructive flex items-center justify-between gap-2">
+                <span>{detalle.errores_secciones.cambios}</span>
+                <Button size="sm" variant="outline" onClick={cargarDetalle} className="border-destructive/40 text-destructive">
+                  Reintentar
+                </Button>
+              </div>
+            ) : detalle.cambios.length === 0 ? (
               <p className="text-xs text-muted-foreground">Sin cambios registrados en los equipos de este proyecto.</p>
             ) : (
               <div className="space-y-2">
                 {detalle.cambios.map((chg) => (
                   <div key={chg.id} className="rounded-lg border border-border bg-background p-3 space-y-1 text-xs">
                     <div className="flex items-center justify-between gap-2">
-                      <Badge variant="outline" className="text-[10px]">{chg.tipo || 'Cambio'}</Badge>
-                      <span className="text-muted-foreground">{formatearFechaHora(chg.created_at)}</span>
+                      <Badge variant="outline" className="text-[10px]">{chg.accion || 'Cambio'}</Badge>
+                      <span className="text-muted-foreground">{formatearFechaHora(chg.creado_el)}</span>
                     </div>
-                    <div className="text-foreground">{chg.descripcion}</div>
-                    {chg.motivo && <div className="text-muted-foreground">Motivo: {chg.motivo}</div>}
+                    {chg.motivo && <div className="text-foreground">{chg.motivo}</div>}
                   </div>
                 ))}
               </div>
@@ -1321,24 +1353,13 @@ export function ProyectoDetallePage({ clientes = [] }: ProyectoDetallePageProps)
           <form onSubmit={ejecutarFusion} className="space-y-3">
             <div className="space-y-1">
               <Label className="text-xs">Proyecto origen a absorber *</Label>
-              {cargandoProyectosActivos ? (
-                <div className="text-xs text-muted-foreground flex items-center gap-1.5 py-2">
-                  <Loader2 className="w-3.5 h-3.5 animate-spin" /> Cargando proyectos activos...
-                </div>
-              ) : (
-                <Select value={proyectoOrigenFusion} onValueChange={setProyectoOrigenFusion}>
-                  <SelectTrigger className="h-9 text-xs">
-                    <SelectValue placeholder="Selecciona un proyecto activo" />
-                  </SelectTrigger>
-                  <SelectContent>
-                    {proyectosActivos.map((p) => (
-                      <SelectItem key={p.id} value={p.id}>
-                        {p.folio} — {p.nombre}
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
-              )}
+              <ProyectoSelectorBuscable
+                value={proyectoOrigenFusion}
+                onChange={(pid) => setProyectoOrigenFusion(pid)}
+                excluirId={id || null}
+                placeholder="Buscar proyecto activo por folio, nombre o cliente..."
+                etiquetaNinguno="Ninguno"
+              />
             </div>
             <DialogFooter>
               <Button type="button" variant="outline" onClick={() => setModalFusion(false)}>Cancelar</Button>
@@ -1363,18 +1384,13 @@ export function ProyectoDetallePage({ clientes = [] }: ProyectoDetallePageProps)
           <form onSubmit={ejecutarMoverEquipo} className="space-y-3">
             <div className="space-y-1">
               <Label className="text-xs">Proyecto destino *</Label>
-              <Select value={destinoMover} onValueChange={setDestinoMover}>
-                <SelectTrigger className="h-9 text-xs">
-                  <SelectValue placeholder="Selecciona proyecto destino" />
-                </SelectTrigger>
-                <SelectContent>
-                  {proyectosActivos.map((p) => (
-                    <SelectItem key={p.id} value={p.id}>
-                      {p.folio} — {p.nombre}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
+              <ProyectoSelectorBuscable
+                value={destinoMover}
+                onChange={(pid) => setDestinoMover(pid)}
+                excluirId={id || null}
+                placeholder="Buscar proyecto destino por folio, nombre o cliente..."
+                etiquetaNinguno="Ninguno"
+              />
             </div>
             <div className="space-y-1">
               <Label className="text-xs">Motivo (opcional)</Label>

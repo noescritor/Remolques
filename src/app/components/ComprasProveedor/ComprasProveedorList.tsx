@@ -9,8 +9,15 @@ import {
   AlertTriangle,
   Loader2,
   RefreshCw,
+  Plus,
+  Trash2,
 } from 'lucide-react';
 import { CompraProveedor, Proveedor, Producto } from '../../types';
+import { Input } from '../ui/input';
+import { Label } from '../ui/label';
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '../ui/select';
+import { ProyectoSelectorBuscable } from '../Proyectos/ProyectoSelectorBuscable';
+import { proyectosApi } from '../Proyectos/proyectosApi';
 import {
   Dialog,
   DialogContent,
@@ -28,6 +35,7 @@ interface ComprasProveedorListProps {
   productos: Producto[];
   loading: boolean;
   onRecibirCompra: (id: string, opts?: { confirmo_doble?: boolean }) => Promise<any>;
+  onCrearCompraProveedor?: (compra: any) => Promise<any>;
   rolActual: string;
 }
 
@@ -37,6 +45,7 @@ export function ComprasProveedorList({
   productos,
   loading,
   onRecibirCompra,
+  onCrearCompraProveedor,
   rolActual,
 }: ComprasProveedorListProps) {
   const [compraParaPDF, setCompraParaPDF] = useState<CompraProveedor | null>(null);
@@ -49,6 +58,77 @@ export function ComprasProveedorList({
     esDobleConteo?: boolean;
   } | null>(null);
   const [confirmoDoble, setConfirmoDoble] = useState(false);
+
+  // Modal nueva orden de compra con selector de proyecto y equipo (C7)
+  const [modalNueva, setModalNueva] = useState(false);
+  const [nuevaProvId, setNuevaProvId] = useState('');
+  const [nuevoProyectoId, setNuevoProyectoId] = useState<string | null>(null);
+  const [nuevaOrdenId, setNuevaOrdenId] = useState<string>('ninguno');
+  const [equiposDelProyecto, setEquiposDelProyecto] = useState<any[]>([]);
+  const [cargandoEquiposProy, setCargandoEquiposProy] = useState(false);
+  const [errorEquiposProy, setErrorEquiposProy] = useState<string | null>(null);
+  const [nuevasPartidas, setNuevasPartidas] = useState<
+    Array<{ material_id: string; cantidad: number; costo_unitario: number }>
+  >([{ material_id: '', cantidad: 1, costo_unitario: 0 }]);
+  const [guardandoNueva, setGuardandoNueva] = useState(false);
+
+  const cargarEquiposProyecto = async (proyId: string) => {
+    setCargandoEquiposProy(true);
+    setErrorEquiposProy(null);
+    try {
+      const det = await proyectosApi.obtenerDetalle(proyId);
+      setEquiposDelProyecto(det.equipos || []);
+    } catch (err: any) {
+      setErrorEquiposProy(err?.message || 'No se pudieron cargar los equipos del proyecto.');
+      setEquiposDelProyecto([]);
+    } finally {
+      setCargandoEquiposProy(false);
+    }
+  };
+
+  const handleSeleccionarProyectoCompra = (proyId: string | null) => {
+    setNuevoProyectoId(proyId);
+    setNuevaOrdenId('ninguno');
+    setEquiposDelProyecto([]);
+    setErrorEquiposProy(null);
+    if (proyId) {
+      cargarEquiposProyecto(proyId);
+    }
+  };
+
+  const handleGuardarNuevaCompra = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!onCrearCompraProveedor) return;
+    if (!nuevaProvId) {
+      toast.error('Selecciona un proveedor.');
+      return;
+    }
+    const itemsValidos = nuevasPartidas.filter((it) => it.material_id && it.cantidad > 0);
+    if (itemsValidos.length === 0) {
+      toast.error('Agrega al menos una partida con material y cantidad mayor a cero.');
+      return;
+    }
+    setGuardandoNueva(true);
+    try {
+      await onCrearCompraProveedor({
+        proveedor_id: nuevaProvId,
+        proyecto_id: nuevoProyectoId || null,
+        orden_trabajo_id: nuevoProyectoId && nuevaOrdenId !== 'ninguno' ? nuevaOrdenId : null,
+        items: itemsValidos,
+      });
+      toast.success('Orden de compra creada.');
+      setModalNueva(false);
+      setNuevaProvId('');
+      setNuevoProyectoId(null);
+      setNuevaOrdenId('ninguno');
+      setEquiposDelProyecto([]);
+      setNuevasPartidas([{ material_id: '', cantidad: 1, costo_unitario: 0 }]);
+    } catch (err: any) {
+      toast.error(err?.message || 'No se pudo crear la orden de compra.');
+    } finally {
+      setGuardandoNueva(false);
+    }
+  };
 
   const handlePrint = () => {
     window.print();
@@ -144,9 +224,17 @@ export function ComprasProveedorList({
 
   return (
     <div className="space-y-6 text-foreground bg-background min-h-screen pb-20">
-      <div>
-        <h1 className="text-2xl sm:text-3xl font-bold font-sans text-foreground">Compra a proveedor</h1>
-        <p className="text-sm text-muted-foreground mt-1">Órdenes de compra y requisiciones de material.</p>
+      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+        <div>
+          <h1 className="text-2xl sm:text-3xl font-bold font-sans text-foreground">Compra a proveedor</h1>
+          <p className="text-sm text-muted-foreground mt-1">Órdenes de compra y requisiciones de material.</p>
+        </div>
+        {onCrearCompraProveedor && (
+          <Button size="sm" onClick={() => setModalNueva(true)}>
+            <Plus className="w-4 h-4 mr-1.5" />
+            Nueva orden de compra
+          </Button>
+        )}
       </div>
 
       {errorRecepcion && !compraAConfirmar && (
@@ -396,6 +484,172 @@ export function ComprasProveedorList({
               </div>
             )}
           </div>
+        </DialogContent>
+      </Dialog>
+
+      {/* Modal Nueva Orden de Compra con selector de Proyecto y Equipo (C7) */}
+      <Dialog open={modalNueva} onOpenChange={setModalNueva}>
+        <DialogContent className="sm:max-w-lg max-h-[90vh] overflow-y-auto bg-card text-card-foreground border-border">
+          <DialogHeader>
+            <DialogTitle>Nueva orden de compra</DialogTitle>
+            <DialogDescription>
+              Asocia opcionalmente la compra a un proyecto y equipo específico para su trazabilidad.
+            </DialogDescription>
+          </DialogHeader>
+          <form onSubmit={handleGuardarNuevaCompra} className="space-y-3">
+            <div className="space-y-1">
+              <Label className="text-xs">Proveedor *</Label>
+              <Select value={nuevaProvId} onValueChange={setNuevaProvId}>
+                <SelectTrigger className="h-9 text-xs">
+                  <SelectValue placeholder="Selecciona un proveedor" />
+                </SelectTrigger>
+                <SelectContent>
+                  {proveedores.map((p) => (
+                    <SelectItem key={p.id} value={p.id}>{p.nombre}</SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </div>
+
+            <div className="space-y-1">
+              <Label className="text-xs">Proyecto (opcional)</Label>
+              <ProyectoSelectorBuscable
+                value={nuevoProyectoId}
+                onChange={(pid) => handleSeleccionarProyectoCompra(pid)}
+                placeholder="Sin proyecto (inventario general)"
+                etiquetaNinguno="Sin proyecto (inventario general)"
+              />
+            </div>
+
+            {nuevoProyectoId && (
+              <div className="space-y-1">
+                <Label className="text-xs">Equipo del proyecto (opcional)</Label>
+                {errorEquiposProy ? (
+                  <div className="rounded-md border border-destructive/40 bg-destructive/10 p-2 text-xs text-destructive flex items-center justify-between gap-2">
+                    <span>{errorEquiposProy}</span>
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="outline"
+                      onClick={() => cargarEquiposProyecto(nuevoProyectoId)}
+                      className="h-7 text-xs border-destructive/40 text-destructive"
+                    >
+                      Reintentar
+                    </Button>
+                  </div>
+                ) : cargandoEquiposProy ? (
+                  <div className="text-xs text-muted-foreground flex items-center gap-1.5 py-1.5">
+                    <Loader2 className="w-3.5 h-3.5 animate-spin" /> Cargando equipos...
+                  </div>
+                ) : (
+                  <Select value={nuevaOrdenId} onValueChange={setNuevaOrdenId}>
+                    <SelectTrigger className="h-9 text-xs">
+                      <SelectValue placeholder="Nivel proyecto (todos los equipos)" />
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="ninguno">Nivel proyecto (todos los equipos)</SelectItem>
+                      {equiposDelProyecto.map((eq) => (
+                        <SelectItem key={eq.id} value={eq.id}>
+                          {eq.nomenclatura_id} — {eq.etiqueta || eq.modelo || 'Equipo'}
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                )}
+              </div>
+            )}
+
+            <div className="space-y-2">
+              <div className="flex items-center justify-between">
+                <Label className="text-xs">Partidas *</Label>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  className="h-7 text-xs"
+                  onClick={() =>
+                    setNuevasPartidas((prev) => [...prev, { material_id: '', cantidad: 1, costo_unitario: 0 }])
+                  }
+                >
+                  <Plus className="w-3 h-3 mr-1" /> Agregar partida
+                </Button>
+              </div>
+              {nuevasPartidas.map((part, idx) => (
+                <div key={idx} className="grid grid-cols-12 gap-2 items-center">
+                  <div className="col-span-6">
+                    <Select
+                      value={part.material_id}
+                      onValueChange={(v) =>
+                        setNuevasPartidas((prev) =>
+                          prev.map((p, i) => (i === idx ? { ...p, material_id: v } : p)),
+                        )
+                      }
+                    >
+                      <SelectTrigger className="h-8 text-xs">
+                        <SelectValue placeholder="Material..." />
+                      </SelectTrigger>
+                      <SelectContent>
+                        {productos.map((prod) => (
+                          <SelectItem key={prod.id} value={prod.id}>{prod.nombre}</SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
+                  </div>
+                  <div className="col-span-2">
+                    <Input
+                      type="number"
+                      min="1"
+                      step="1"
+                      value={part.cantidad}
+                      onChange={(e) =>
+                        setNuevasPartidas((prev) =>
+                          prev.map((p, i) => (i === idx ? { ...p, cantidad: Number(e.target.value) } : p)),
+                        )
+                      }
+                      className="h-8 text-xs"
+                      placeholder="Cant."
+                    />
+                  </div>
+                  <div className="col-span-3">
+                    <Input
+                      type="number"
+                      min="0"
+                      step="0.01"
+                      value={part.costo_unitario}
+                      onChange={(e) =>
+                        setNuevasPartidas((prev) =>
+                          prev.map((p, i) => (i === idx ? { ...p, costo_unitario: Number(e.target.value) } : p)),
+                        )
+                      }
+                      className="h-8 text-xs"
+                      placeholder="Costo"
+                    />
+                  </div>
+                  <div className="col-span-1 flex justify-end">
+                    {nuevasPartidas.length > 1 && (
+                      <Button
+                        type="button"
+                        size="icon"
+                        variant="ghost"
+                        className="h-8 w-8 text-destructive"
+                        onClick={() => setNuevasPartidas((prev) => prev.filter((_, i) => i !== idx))}
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                      </Button>
+                    )}
+                  </div>
+                </div>
+              ))}
+            </div>
+
+            <DialogFooter>
+              <Button type="button" variant="outline" onClick={() => setModalNueva(false)}>Cancelar</Button>
+              <Button type="submit" disabled={guardandoNueva}>
+                {guardandoNueva && <Loader2 className="w-4 h-4 mr-1.5 animate-spin" />}
+                Crear orden de compra
+              </Button>
+            </DialogFooter>
+          </form>
         </DialogContent>
       </Dialog>
     </div>

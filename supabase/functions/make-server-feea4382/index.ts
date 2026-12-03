@@ -3540,6 +3540,7 @@ app.get("/compras-proveedor", async (c) => {
 app.post("/compras-proveedor", async (c) => {
   try {
     const supabase = c.get("supabase") as SupabaseClient;
+    const serviceClient = getServiceClient();
     const orgId = c.get("organizacionId");
     const userId = c.get("user")?.id || null;
     const payload = await c.req.json();
@@ -3550,6 +3551,7 @@ app.post("/compras-proveedor", async (c) => {
       userId,
       payload,
       registrarEvento,
+      serviceClient,
     );
     return c.json(compra);
   } catch (err: any) {

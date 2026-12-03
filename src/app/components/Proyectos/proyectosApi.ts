@@ -38,11 +38,10 @@ export interface ProyectoResumenItem {
   nombre: string;
   cliente_id: string | null;
   cliente_nombre: string | null;
-  cliente_rfc: string | null;
   fecha_pedido: string | null;
   estado: 'activo' | 'cerrado' | 'cancelado' | 'fusionado';
   origen: 'cotizacion' | 'manual' | 'migracion' | 'carga_inicial';
-  fusionado_en_proyecto_id: string | null;
+  fusionado_en: string | null;
   notas: string | null;
   created_at: string;
   conteos: {
@@ -77,18 +76,17 @@ export interface DetalleProyectoResponse {
     fecha_pedido: string | null;
     estado: 'activo' | 'cerrado' | 'cancelado' | 'fusionado';
     origen: string;
-    fusionado_en_proyecto_id: string | null;
+    fusionado_en: string | null;
     notas: string | null;
     created_at: string;
     cliente: {
       id: string;
       nombre_razon_social?: string;
       nombre_contacto?: string;
-      rfc?: string | null;
       correo?: string | null;
       telefono?: string | null;
     } | null;
-    fusionado_en: {
+    fusionado_en_detalle: {
       id: string;
       folio: string;
       nombre: string;
@@ -99,6 +97,8 @@ export interface DetalleProyectoResponse {
     puede_ver_costos: boolean;
     puede_administrar: boolean;
   };
+  secciones_con_error: string[];
+  errores_secciones: Record<string, string>;
   resumen: {
     equipos: number;
     cotizaciones: number;
@@ -124,7 +124,6 @@ export interface DetalleProyectoResponse {
   facturas_cliente: any[];
   almacen: any[];
   calidad: {
-    folios: any[];
     inspecciones: any[];
   };
   cambios: any[];

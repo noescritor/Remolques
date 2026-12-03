@@ -9,10 +9,13 @@
  * - Acciones administrativas (cambiar estado, mover equipo, fusionar, cancelar factura cliente)
  *   exigen rol admin o propietario en perfiles_organizacion (403 si no).
  * - Toda escritura registra un evento en proyecto_eventos.
+ * - Ningún error de BD se traga silenciosamente: se propaga o se reporta en errores_secciones.
  */
 
 import { parsearCFDI } from "./cfdi_parser.ts";
 import { CuentasPermisosError, exigirAdminOPropietario, ROLES_ADMINISTRADORES } from "./cuentas_permisos.ts";
+import { agruparResumenEntregas, esPartidaCompleta, LineaAvanceDespiece } from "./resumen_entregas.ts";
+import { resolverPresupuestosDeProyecto } from "../../../../src/app/utils/presupuestoProyecto.ts";
 
 export class ProyectosError extends Error {
   status: number;
@@ -54,7 +57,18 @@ export const LLAVES_COSTO_RESTRINGIDAS = [
   "monto",
   "monto_mxn",
   "tipo_cambio",
+  "tipo_cambio_emision",
 ] as const;
+
+export function normalizarNombreComparacion(val?: string | null): string {
+  if (!val) return "";
+  return String(val)
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .toLowerCase()
+    .replace(/\s+/g, " ")
+    .trim();
+}
 
 export function validarFechaISO(val: unknown, campo: string): string | null {
   if (val === undefined || val === null || String(val).trim() === "") return null;
@@ -161,9 +175,7 @@ export function sanitizarCompraParaRol(compra: any, puedeVerCostos: boolean): Re
     );
     return {
       ...compra,
-      total: compra.total !== undefined && compra.total !== null
-        ? Number(compra.total)
-        : Math.round(totalCalc * 100) / 100,
+      total: Math.round(totalCalc * 100) / 100,
       items: itemsRaw,
     };
   }
@@ -179,18 +191,20 @@ export function sanitizarFacturaProveedorParaRol(factura: any, puedeVerCostos: b
 
 export function sanitizarPresupuestoParaRol(presupuesto: any, puedeVerCostos: boolean): Record<string, any> {
   if (puedeVerCostos) return { ...presupuesto };
-  return omitirLlavesCosto(presupuesto);
+  // Omitir llaves de costo y también datos (que puede contener costos desglosados)
+  const { datos: _datos, ...resto } = presupuesto || {};
+  return omitirLlavesCosto(resto);
 }
 
 export function sanitizarCotizacionParaRol(cot: any, puedeVerCostos: boolean): Record<string, any> {
   if (puedeVerCostos) return { ...cot };
-  // En cotizaciones, las llaves de costo interno (total_costo, costo_*, margen, utilidad, indirectos)
-  // se omiten para usuarios; conservamos folio, version, estado, fecha, descripcion, etc.
   const out: Record<string, any> = {};
   const omitir = new Set([
     "costo_unitario",
     "costo_total",
     "total_costo",
+    "costos_indirectos",
+    "comisiones_pago",
     "margen",
     "margen_pct",
     "utilidad",
@@ -237,7 +251,7 @@ async function obtenerProyectoDeOrg(
   }
   const { data, error } = await serviceClient
     .from("proyectos_pedido")
-    .select("*")
+    .select("id, organizacion_id, folio, nombre, cliente_id, fecha_pedido, estado, fusionado_en, origen, notas, creado_por, created_at, updated_at")
     .eq("id", proyectoId)
     .eq("organizacion_id", orgId)
     .maybeSingle();
@@ -249,7 +263,7 @@ async function obtenerProyectoDeOrg(
   return data;
 }
 
-function calcularPorcentajeDespiece(lineas: any[]): {
+function resumirAvanceDeLineas(lineas: LineaAvanceDespiece[]): {
   total_partidas: number;
   partidas_completas: number;
   porcentaje: number | null;
@@ -259,10 +273,7 @@ function calcularPorcentajeDespiece(lineas: any[]): {
   for (const l of lineas || []) {
     if (!l || l.anulada) continue;
     total += 1;
-    const completa = l.estado_entrega !== undefined && l.estado_entrega !== null
-      ? l.estado_entrega === "completo"
-      : Number(l.cantidad_entregada ?? 0) > 0 && Number(l.cantidad_entregada ?? 0) >= Number(l.cantidad_requerida ?? 0);
-    if (completa) completas += 1;
+    if (esPartidaCompleta(l)) completas += 1;
   }
   return {
     total_partidas: total,
@@ -297,11 +308,10 @@ export async function listarProyectosMotor(
   const origen = filtros.origen ? String(filtros.origen).trim().toLowerCase() : "";
   const busqueda = filtros.busqueda ? String(filtros.busqueda).trim().toLowerCase() : "";
 
-  // Cargar todos los proyectos de la org en bloques de 1,000
   const proyectosRaw = await paginarConsulta<any>(async (from, to) => {
     let q = serviceClient
       .from("proyectos_pedido")
-      .select("id, organizacion_id, folio, nombre, cliente_id, fecha_pedido, estado, origen, fusionado_en_proyecto_id, notas, created_at, updated_at")
+      .select("id, organizacion_id, folio, nombre, cliente_id, fecha_pedido, estado, origen, fusionado_en, notas, created_at, updated_at")
       .eq("organizacion_id", orgId)
       .order("created_at", { ascending: false })
       .range(from, to);
@@ -327,13 +337,12 @@ export async function listarProyectosMotor(
     };
   }
 
-  // Cargar catálogos y vínculos de la org en paralelo (paginados para >1,000)
-  const [clientes, ordenes, cotizaciones, compras, facturasProv, facturasCli, despieceLineas] =
+  const [clientes, ordenes, cotizaciones, compras, facturasProv, facturasCli, despieceAvance] =
     await Promise.all([
       paginarConsulta<any>(async (from, to) =>
         await serviceClient
           .from("clientes")
-          .select("id, nombre_razon_social, nombre_contacto, rfc")
+          .select("id, nombre_razon_social, nombre_contacto")
           .eq("organizacion_id", orgId)
           .range(from, to)
       ),
@@ -354,14 +363,14 @@ export async function listarProyectosMotor(
       paginarConsulta<any>(async (from, to) =>
         await serviceClient
           .from("compras_proveedor")
-          .select("id, proyecto_id, folio, estado")
+          .select("id, proyecto_id, cotizacion_id, folio, estado")
           .eq("organizacion_id", orgId)
           .range(from, to)
       ),
       paginarConsulta<any>(async (from, to) =>
         await serviceClient
           .from("facturas_proveedor")
-          .select("id, proyecto_id, compra_id, numero_factura, uuid_fiscal, estado")
+          .select("id, proyecto_id, compra_id, folio, uuid_fiscal, estado")
           .eq("organizacion_id", orgId)
           .range(from, to)
       ),
@@ -374,8 +383,8 @@ export async function listarProyectosMotor(
       ),
       paginarConsulta<any>(async (from, to) =>
         await serviceClient
-          .from("orden_despiece_lineas")
-          .select("orden_trabajo_id, estado_entrega, cantidad_requerida, cantidad_entregada, anulada")
+          .from("v_orden_despiece_avance")
+          .select("linea_id, orden_trabajo_id, fase_clave, cantidad_requerida, cantidad_entregada, estado_entrega")
           .eq("organizacion_id", orgId)
           .range(from, to)
       ),
@@ -395,18 +404,25 @@ export async function listarProyectosMotor(
   }
 
   const cotsPorProy = new Map<string, any[]>();
+  const cotAProyecto = new Map<string, string>();
   for (const c of cotizaciones) {
     if (!c.proyecto_id) continue;
     const pid = String(c.proyecto_id);
+    cotAProyecto.set(String(c.id), pid);
     if (!cotsPorProy.has(pid)) cotsPorProy.set(pid, []);
     cotsPorProy.get(pid)!.push(c);
   }
 
+  // Compras del proyecto + las de sus cotizaciones (C4)
   const comprasPorProy = new Map<string, any[]>();
   const compraAProyecto = new Map<string, string>();
   for (const cp of compras) {
-    if (!cp.proyecto_id) continue;
-    const pid = String(cp.proyecto_id);
+    const pid = cp.proyecto_id
+      ? String(cp.proyecto_id)
+      : cp.cotizacion_id && cotAProyecto.has(String(cp.cotizacion_id))
+      ? cotAProyecto.get(String(cp.cotizacion_id))!
+      : null;
+    if (!pid) continue;
     compraAProyecto.set(String(cp.id), pid);
     if (!comprasPorProy.has(pid)) comprasPorProy.set(pid, []);
     comprasPorProy.get(pid)!.push(cp);
@@ -432,12 +448,13 @@ export async function listarProyectosMotor(
     fcPorProy.get(pid)!.push(fc);
   }
 
-  const despiecePorProy = new Map<string, any[]>();
-  for (const dl of despieceLineas) {
-    const pid = ordenAProyecto.get(String(dl.orden_trabajo_id));
-    if (!pid) continue;
-    if (!despiecePorProy.has(pid)) despiecePorProy.set(pid, []);
-    despiecePorProy.get(pid)!.push(dl);
+  // Reusar agruparResumenEntregas de motor/resumen_entregas.ts
+  const resumenPorOrden = new Map<string, { total_partidas: number; partidas_completas: number }>();
+  for (const r of agruparResumenEntregas(despieceAvance as LineaAvanceDespiece[])) {
+    resumenPorOrden.set(String(r.orden_trabajo_id), {
+      total_partidas: r.total_partidas,
+      partidas_completas: r.partidas_completas,
+    });
   }
 
   let enriquecidos = proyectosRaw.map((p: any) => {
@@ -448,12 +465,25 @@ export async function listarProyectosMotor(
     const comps = comprasPorProy.get(pid) || [];
     const fps = fpPorProy.get(pid) || [];
     const fcs = fcPorProy.get(pid) || [];
-    const avanceAlmacen = calcularPorcentajeDespiece(despiecePorProy.get(pid) || []);
+
+    let totalPartidas = 0;
+    let partidasCompletas = 0;
+    for (const eq of eqs) {
+      const r = resumenPorOrden.get(String(eq.id));
+      if (r) {
+        totalPartidas += r.total_partidas;
+        partidasCompletas += r.partidas_completas;
+      }
+    }
+    const avanceAlmacen = {
+      total_partidas: totalPartidas,
+      partidas_completas: partidasCompletas,
+      porcentaje: totalPartidas > 0 ? Math.round((partidasCompletas / totalPartidas) * 100) : null,
+    };
 
     return {
       ...p,
       cliente_nombre: cli?.nombre_razon_social || cli?.nombre_contacto || null,
-      cliente_rfc: cli?.rfc || null,
       conteos: {
         equipos: eqs.length,
         cotizaciones: cots.length,
@@ -468,11 +498,11 @@ export async function listarProyectosMotor(
             p.folio,
             p.nombre,
             cli?.nombre_razon_social,
-            cli?.rfc,
+            cli?.nombre_contacto,
             ...eqs.flatMap((e: any) => [e.nomenclatura_id, e.etiqueta, e.modelo]),
             ...cots.map((c: any) => c.folio),
             ...comps.map((c: any) => c.folio),
-            ...fps.flatMap((f: any) => [f.numero_factura, f.uuid_fiscal]),
+            ...fps.flatMap((f: any) => [f.folio, f.uuid_fiscal]),
             ...fcs.flatMap((f: any) => [f.uuid_fiscal, f.serie, f.folio]),
           ]
             .filter(Boolean)
@@ -501,7 +531,7 @@ export async function listarProyectosMotor(
 }
 
 // ============================================================================
-// 2. DETALLE COMPLETO DEL PROYECTO (con ocultamiento estricto de costos)
+// 2. DETALLE COMPLETO DEL PROYECTO (con ocultamiento estricto de costos y C2)
 // ============================================================================
 
 export async function obtenerDetalleProyectoMotor(
@@ -513,35 +543,39 @@ export async function obtenerDetalleProyectoMotor(
   const proyecto = await obtenerProyectoDeOrg(serviceClient, orgId, proyectoId);
   const puedeVerCostos = await esAdminOPropietario(serviceClient, orgId, userId);
 
+  const erroresSecciones: Record<string, string> = {};
+
   // Cliente
   let cliente: any = null;
   if (proyecto.cliente_id) {
-    const { data: cli } = await serviceClient
+    const { data: cli, error: errCli } = await serviceClient
       .from("clientes")
-      .select("id, nombre_razon_social, nombre_contacto, rfc, correo, telefono")
+      .select("id, nombre_razon_social, nombre_contacto, correo, telefono")
       .eq("id", proyecto.cliente_id)
       .eq("organizacion_id", orgId)
       .maybeSingle();
+    if (errCli) throw errCli;
     cliente = cli || null;
   }
 
-  // Si está fusionado, traer info del destino
-  let fusionadoEn: any = null;
-  if (proyecto.fusionado_en_proyecto_id) {
-    const { data: dest } = await serviceClient
+  // Si está fusionado, traer info del destino (columna real: fusionado_en)
+  let fusionadoEnObj: any = null;
+  if (proyecto.fusionado_en) {
+    const { data: dest, error: errDest } = await serviceClient
       .from("proyectos_pedido")
       .select("id, folio, nombre, estado")
-      .eq("id", proyecto.fusionado_en_proyecto_id)
+      .eq("id", proyecto.fusionado_en)
       .eq("organizacion_id", orgId)
       .maybeSingle();
-    fusionadoEn = dest || null;
+    if (errDest) throw errDest;
+    fusionadoEnObj = dest || null;
   }
 
-  // Equipos, cotizaciones, compras, facturas cliente, eventos en paralelo
+  // Consultas principales en paralelo
   const [
     equiposRes,
     cotizacionesRes,
-    comprasRes,
+    comprasDirectasRes,
     facturasCliRes,
     facturasProvDirectasRes,
   ] = await Promise.all([
@@ -565,13 +599,13 @@ export async function obtenerDetalleProyectoMotor(
       .order("created_at", { ascending: false }),
     serviceClient
       .from("proyecto_facturas_cliente")
-      .select("id, proyecto_id, orden_trabajo_id, uuid_fiscal, serie, folio, fecha_emision, tipo_comprobante, moneda, subtotal, iva, total, rfc_emisor, rfc_receptor, nombre_receptor, origen, estado, motivo_cancelacion, cancelada_en, notas, created_at")
+      .select("id, proyecto_id, orden_trabajo_id, uuid_fiscal, serie, folio, fecha_emision, tipo_comprobante, moneda, subtotal, iva, total, rfc_emisor, rfc_receptor, nombre_receptor, origen, estado, motivo_cancelacion, cancelada_el, notas, created_at")
       .eq("organizacion_id", orgId)
       .eq("proyecto_id", proyectoId)
       .order("fecha_emision", { ascending: false }),
     serviceClient
       .from("facturas_proveedor")
-      .select("id, proveedor_id, compra_id, proyecto_id, numero_factura, uuid_fiscal, fecha_emision, fecha_vencimiento, moneda, tipo_cambio, subtotal, descuento, impuestos_trasladados, impuestos_retenidos, total, estado, metodo_pago, metodo_pago_manual, created_at, proveedor:proveedores(id, nombre, rfc)")
+      .select("id, proveedor_id, compra_id, proyecto_id, folio, uuid_fiscal, fecha_emision, fecha_vencimiento, moneda, importe, tipo_cambio_emision, subtotal, descuento, impuestos_trasladados, impuestos_retenidos, estado, metodo_pago_manual, created_at, proveedor:proveedores(id, nombre, rfc)")
       .eq("organizacion_id", orgId)
       .eq("proyecto_id", proyectoId)
       .order("fecha_emision", { ascending: false }),
@@ -579,31 +613,48 @@ export async function obtenerDetalleProyectoMotor(
 
   if (equiposRes.error) throw equiposRes.error;
   if (cotizacionesRes.error) throw cotizacionesRes.error;
-  if (comprasRes.error) throw comprasRes.error;
+  if (comprasDirectasRes.error) throw comprasDirectasRes.error;
   if (facturasCliRes.error) throw facturasCliRes.error;
   if (facturasProvDirectasRes.error) throw facturasProvDirectasRes.error;
 
   const equiposRaw = equiposRes.data || [];
   const cotizacionesRaw = cotizacionesRes.data || [];
-  const comprasRaw = comprasRes.data || [];
   const facturasCliente = facturasCliRes.data || [];
   const ordenIds = equiposRaw.map((e: any) => e.id);
   const cotIds = cotizacionesRaw.map((c: any) => c.id);
+
+  // Compras directas + compras de las cotizaciones del proyecto (C4)
+  const comprasMap = new Map<string, any>();
+  for (const cp of comprasDirectasRes.data || []) {
+    comprasMap.set(String(cp.id), cp);
+  }
+  if (cotIds.length > 0) {
+    const { data: comprasPorCot, error: errCompCot } = await serviceClient
+      .from("compras_proveedor")
+      .select("id, folio, proveedor_id, cotizacion_id, orden_trabajo_id, proyecto_id, fecha, fecha_vencimiento_pago, estado, created_at, proveedor:proveedores(id, nombre, rfc), items:compra_items(id, material_id, cantidad, costo_unitario)")
+      .eq("organizacion_id", orgId)
+      .in("cotizacion_id", cotIds)
+      .order("created_at", { ascending: false });
+    if (errCompCot) throw errCompCot;
+    for (const cp of comprasPorCot || []) {
+      if (!comprasMap.has(String(cp.id))) comprasMap.set(String(cp.id), cp);
+    }
+  }
+  const comprasRaw = Array.from(comprasMap.values());
   const compraIds = comprasRaw.map((c: any) => c.id);
 
-  // Facturas de proveedor ligadas a las compras del proyecto (que podrían no tener proyecto_id directo)
+  // Facturas de proveedor ligadas a las compras del proyecto
   let facturasProvPorCompra: any[] = [];
   if (compraIds.length > 0) {
     const { data: fpComp, error: errFpComp } = await serviceClient
       .from("facturas_proveedor")
-      .select("id, proveedor_id, compra_id, proyecto_id, numero_factura, uuid_fiscal, fecha_emision, fecha_vencimiento, moneda, tipo_cambio, subtotal, descuento, impuestos_trasladados, impuestos_retenidos, total, estado, metodo_pago, metodo_pago_manual, created_at, proveedor:proveedores(id, nombre, rfc)")
+      .select("id, proveedor_id, compra_id, proyecto_id, folio, uuid_fiscal, fecha_emision, fecha_vencimiento, moneda, importe, tipo_cambio_emision, subtotal, descuento, impuestos_trasladados, impuestos_retenidos, estado, metodo_pago_manual, created_at, proveedor:proveedores(id, nombre, rfc)")
       .eq("organizacion_id", orgId)
       .in("compra_id", compraIds);
     if (errFpComp) throw errFpComp;
     facturasProvPorCompra = fpComp || [];
   }
 
-  // Deduplicar facturas de proveedor
   const fpMap = new Map<string, any>();
   for (const fp of facturasProvPorCompra) {
     fpMap.set(String(fp.id), { ...fp, origen_vinculo: "compra" });
@@ -614,86 +665,96 @@ export async function obtenerDetalleProyectoMotor(
     }
   }
 
-  // Presupuestos ligados a las cotizaciones del proyecto
+  // Presupuestos usando resolverPresupuestosDeProyecto (sin duplicar lógica, columnas reales)
   let presupuestosRaw: any[] = [];
-  if (cotIds.length > 0) {
-    const foliosEsperados = cotizacionesRaw
-      .map((c: any) => c.folio)
-      .filter(Boolean)
-      .map((f: string) => `PRE-${f}`);
-
-    const { data: pByCot } = await serviceClient
+  if (cotIds.length > 0 || ordenIds.length > 0) {
+    const { data: todosPre, error: errPre } = await serviceClient
       .from("presupuestos")
-      .select("id, folio, cotizacion_id, estado, total_costo, precio_venta, created_at")
-      .eq("organizacion_id", orgId)
-      .in("cotizacion_id", cotIds);
-
-    const pMap = new Map<string, any>();
-    for (const p of pByCot || []) pMap.set(String(p.id), p);
-
-    if (foliosEsperados.length > 0) {
-      const { data: pByFolio } = await serviceClient
-        .from("presupuestos")
-        .select("id, folio, cotizacion_id, estado, total_costo, precio_venta, created_at")
-        .eq("organizacion_id", orgId)
-        .in("folio", foliosEsperados);
-      for (const p of pByFolio || []) {
-        if (!pMap.has(String(p.id))) pMap.set(String(p.id), p);
-      }
+      .select("id, folio, nomenclatura_id, fecha, concepto, datos, total_costo, precio_venta, created_at")
+      .eq("organizacion_id", orgId);
+    if (errPre) {
+      erroresSecciones.presupuestos = errPre.message || "Error al consultar presupuestos.";
+    } else {
+      presupuestosRaw = resolverPresupuestosDeProyecto(cotizacionesRaw, equiposRaw, todosPre || []);
     }
-    presupuestosRaw = Array.from(pMap.values());
   }
 
-  // Fases, almacén (despiece + entregas), calidad y cambios de los equipos
+  // Secciones secundarias por equipo (fases, almacén, calidad, cambios) — NUNCA tragar errores (C2)
   let ordenFases: any[] = [];
-  let despieceLineas: any[] = [];
+  let despieceAvance: any[] = [];
   let despieceEntregas: any[] = [];
-  let calidadFolios: any[] = [];
   let calidadInspecciones: any[] = [];
   let cambios: any[] = [];
 
   if (ordenIds.length > 0) {
-    const [ofRes, dlRes, deRes, cfRes, ciRes, ocRes] = await Promise.all([
+    const [ofRes, avRes, deRes, ciRes, ocRes] = await Promise.all([
       serviceClient
         .from("orden_fases")
         .select("orden_trabajo_id, fase_id, estado, fecha_propuesta, fecha_fin, fase:fases_produccion(id, nombre, orden, grupo)")
         .in("orden_trabajo_id", ordenIds),
       serviceClient
-        .from("orden_despiece_lineas")
-        .select("id, orden_trabajo_id, fase_clave, descripcion, unidad, cantidad_requerida, cantidad_entregada, estado_entrega, anulada")
+        .from("v_orden_despiece_avance")
+        .select("linea_id, orden_trabajo_id, fase_clave, fase_nombre, descripcion, unidad, cantidad_requerida, cantidad_entregada, estado_entrega")
         .eq("organizacion_id", orgId)
         .in("orden_trabajo_id", ordenIds),
       serviceClient
         .from("orden_despiece_entregas")
-        .select("id, orden_trabajo_id, linea_id, fase_clave, descripcion_material, unidad, cantidad, operario, es_reposicion, anulada, motivo_anulacion, created_at")
+        .select("id, orden_trabajo_id, linea_id, tipo, cantidad, operario_nombre, fecha, hora, motivo, anulada, motivo_anulacion, created_at")
         .eq("organizacion_id", orgId)
         .in("orden_trabajo_id", ordenIds)
-        .order("created_at", { ascending: false }),
-      serviceClient
-        .from("calidad_folios")
-        .select("id, orden_trabajo_id, folio, estado, tipo, created_at")
-        .eq("organizacion_id", orgId)
-        .in("orden_trabajo_id", ordenIds),
+        .order("fecha", { ascending: false })
+        .order("hora", { ascending: false }),
       serviceClient
         .from("orden_calidad_inspecciones")
-        .select("id, orden_trabajo_id, fase_clave, resultado, inspector, observaciones, created_at")
+        .select("id, orden_trabajo_id, folio, formato, intento, estado, evaluado_por, fecha_inicio, fecha_liberacion, liberado_por, nota, created_at")
         .eq("organizacion_id", orgId)
         .in("orden_trabajo_id", ordenIds)
         .order("created_at", { ascending: false }),
       serviceClient
         .from("orden_cambios")
-        .select("id, orden_trabajo_id, tipo, descripcion, motivo, estado, created_at")
+        .select("id, orden_trabajo_id, accion, antes, despues, motivo, usuario_id, creado_el")
         .eq("organizacion_id", orgId)
         .in("orden_trabajo_id", ordenIds)
-        .order("created_at", { ascending: false }),
+        .order("creado_el", { ascending: false }),
     ]);
 
-    ordenFases = ofRes.data || [];
-    despieceLineas = dlRes.data || [];
-    despieceEntregas = deRes.data || [];
-    calidadFolios = cfRes.data || [];
-    calidadInspecciones = ciRes.data || [];
-    cambios = ocRes.data || [];
+    if (ofRes.error) {
+      erroresSecciones.fases = ofRes.error.message || "Error al consultar fases de producción.";
+    } else {
+      ordenFases = ofRes.data || [];
+    }
+
+    if (avRes.error) {
+      erroresSecciones.almacen = avRes.error.message || "Error al consultar avance de almacén.";
+    } else {
+      despieceAvance = avRes.data || [];
+    }
+
+    if (deRes.error) {
+      erroresSecciones.almacen = erroresSecciones.almacen
+        ? `${erroresSecciones.almacen} | ${deRes.error.message || "Error al consultar entregas."}`
+        : (deRes.error.message || "Error al consultar entregas de almacén.");
+    } else {
+      despieceEntregas = deRes.data || [];
+    }
+
+    if (ciRes.error) {
+      erroresSecciones.calidad = ciRes.error.message || "Error al consultar inspecciones de calidad.";
+    } else {
+      calidadInspecciones = ciRes.data || [];
+    }
+
+    if (ocRes.error) {
+      erroresSecciones.cambios = ocRes.error.message || "Error al consultar cambios de equipo.";
+    } else {
+      cambios = ocRes.data || [];
+    }
+  }
+
+  // Mapa linea_id -> datos de línea para enriquecer entregas (C1)
+  const lineaMap = new Map<string, any>();
+  for (const l of despieceAvance) {
+    if (l.linea_id) lineaMap.set(String(l.linea_id), l);
   }
 
   // Enriquecer equipos con fase actual y avance de entregas
@@ -708,14 +769,14 @@ export async function obtenerDetalleProyectoMotor(
       fasesEq.find((f: any) => f.estado !== "terminada") ||
       null;
 
-    const lineasEq = despieceLineas.filter((l: any) => l.orden_trabajo_id === eq.id);
+    const lineasEq = despieceAvance.filter((l: any) => l.orden_trabajo_id === eq.id);
     const entregasEq = despieceEntregas.filter((e: any) => e.orden_trabajo_id === eq.id);
 
     return {
       ...eq,
       fase_actual_nombre: faseActual?.fase?.nombre || null,
       avance_fases: { terminadas, total: totalFases },
-      avance_almacen: calcularPorcentajeDespiece(lineasEq),
+      avance_almacen: resumirAvanceDeLineas(lineasEq),
       entregas_count: entregasEq.filter((e: any) => !e.anulada).length,
       expediente_url: `/expediente/${eq.id}`,
     };
@@ -723,24 +784,37 @@ export async function obtenerDetalleProyectoMotor(
 
   // Almacén agrupado por equipo y fase
   const almacenPorEquipo = equiposRaw.map((eq: any) => {
-    const lineasEq = despieceLineas.filter((l: any) => l.orden_trabajo_id === eq.id && !l.anulada);
+    const lineasEq = despieceAvance.filter((l: any) => l.orden_trabajo_id === eq.id);
     const entregasEq = despieceEntregas.filter((e: any) => e.orden_trabajo_id === eq.id);
 
-    const fasesMap = new Map<string, { fase_clave: string; lineas: any[]; entregas: any[] }>();
+    const fasesMap = new Map<string, { fase_clave: string; fase_nombre: string | null; lineas: any[]; entregas: any[] }>();
     for (const l of lineasEq) {
       const clave = String(l.fase_clave || "sin_fase");
-      if (!fasesMap.has(clave)) fasesMap.set(clave, { fase_clave: clave, lineas: [], entregas: [] });
+      if (!fasesMap.has(clave)) {
+        fasesMap.set(clave, { fase_clave: clave, fase_nombre: l.fase_nombre || null, lineas: [], entregas: [] });
+      }
       fasesMap.get(clave)!.lineas.push(l);
     }
     for (const ent of entregasEq) {
-      const clave = String(ent.fase_clave || "sin_fase");
-      if (!fasesMap.has(clave)) fasesMap.set(clave, { fase_clave: clave, lineas: [], entregas: [] });
-      fasesMap.get(clave)!.entregas.push(ent);
+      const lin = ent.linea_id ? lineaMap.get(String(ent.linea_id)) : null;
+      const clave = String(lin?.fase_clave || "sin_fase");
+      if (!fasesMap.has(clave)) {
+        fasesMap.set(clave, { fase_clave: clave, fase_nombre: lin?.fase_nombre || null, lineas: [], entregas: [] });
+      }
+      fasesMap.get(clave)!.entregas.push({
+        ...ent,
+        fase_clave: clave,
+        descripcion_material: lin?.descripcion || "Material",
+        unidad: lin?.unidad || "",
+        operario: ent.operario_nombre || null,
+        es_reposicion: ent.tipo === "reposicion",
+      });
     }
 
     const fases = Array.from(fasesMap.values()).map((f) => ({
       fase_clave: f.fase_clave,
-      resumen: calcularPorcentajeDespiece(f.lineas),
+      fase_nombre: f.fase_nombre,
+      resumen: resumirAvanceDeLineas(f.lineas),
       lineas: f.lineas,
       entregas: f.entregas,
     }));
@@ -750,7 +824,7 @@ export async function obtenerDetalleProyectoMotor(
       nomenclatura_id: eq.nomenclatura_id,
       etiqueta: eq.etiqueta,
       modelo: eq.modelo,
-      resumen: calcularPorcentajeDespiece(lineasEq),
+      resumen: resumirAvanceDeLineas(lineasEq),
       fases,
     };
   });
@@ -781,12 +855,14 @@ export async function obtenerDetalleProyectoMotor(
     proyecto: {
       ...proyecto,
       cliente,
-      fusionado_en: fusionadoEn,
+      fusionado_en_detalle: fusionadoEnObj,
     },
     permisos: {
       puede_ver_costos: puedeVerCostos,
       puede_administrar: puedeVerCostos,
     },
+    secciones_con_error: Object.keys(erroresSecciones),
+    errores_secciones: erroresSecciones,
     resumen: {
       equipos: equipos.length,
       cotizaciones: cotizacionesSanitizadas.length,
@@ -795,7 +871,7 @@ export async function obtenerDetalleProyectoMotor(
       facturas_proveedor: facturasProveedor.length,
       facturas_cliente: facturasCliente.filter((f: any) => f.estado !== "cancelada").length,
       facturas_cliente_canceladas: facturasCliente.filter((f: any) => f.estado === "cancelada").length,
-      avance_almacen: calcularPorcentajeDespiece(despieceLineas),
+      avance_almacen: resumirAvanceDeLineas(despieceAvance),
       calidad_inspecciones: calidadInspecciones.length,
       cambios: cambios.length,
     },
@@ -808,7 +884,6 @@ export async function obtenerDetalleProyectoMotor(
     facturas_cliente: facturasCliente,
     almacen: almacenPorEquipo,
     calidad: {
-      folios: calidadFolios,
       inspecciones: calidadInspecciones,
     },
     cambios,
@@ -816,7 +891,7 @@ export async function obtenerDetalleProyectoMotor(
 }
 
 // ============================================================================
-// 3. BITÁCORA COMBINADA DEL PROYECTO (cronológica, filtrable y paginada)
+// 3. BITÁCORA COMBINADA DEL PROYECTO (sin tragar errores, columnas reales)
 // ============================================================================
 
 export async function obtenerBitacoraProyectoMotor(
@@ -837,7 +912,7 @@ export async function obtenerBitacoraProyectoMotor(
   const [evProyRes, eqRes, cotRes, compRes, fcRes] = await Promise.all([
     serviceClient
       .from("proyecto_eventos")
-      .select("id, evento, detalle, usuario_id, created_at")
+      .select("id, evento, detalle, usuario_id, creado_el")
       .eq("organizacion_id", orgId)
       .eq("proyecto_id", proyectoId),
     serviceClient
@@ -862,6 +937,12 @@ export async function obtenerBitacoraProyectoMotor(
       .eq("proyecto_id", proyectoId),
   ]);
 
+  if (evProyRes.error) throw evProyRes.error;
+  if (eqRes.error) throw eqRes.error;
+  if (cotRes.error) throw cotRes.error;
+  if (compRes.error) throw compRes.error;
+  if (fcRes.error) throw fcRes.error;
+
   const equipos = eqRes.data || [];
   const ordenIds = equipos.map((e: any) => e.id);
   const cotIds = (cotRes.data || []).map((c: any) => c.id);
@@ -885,7 +966,7 @@ export async function obtenerBitacoraProyectoMotor(
     eventos.push({
       id: `proy-${ev.id}`,
       tipo: "proyecto",
-      fecha: ev.created_at,
+      fecha: ev.creado_el,
       titulo: `Proyecto: ${ev.evento}`,
       descripcion: det?.motivo || det?.folio || ev.evento,
       orden_trabajo_id: otId,
@@ -921,11 +1002,12 @@ export async function obtenerBitacoraProyectoMotor(
   }
 
   if (cotIds.length > 0) {
-    const { data: cotEvs } = await serviceClient
+    const { data: cotEvs, error: errCotEv } = await serviceClient
       .from("cotizacion_eventos")
       .select("id, cotizacion_id, evento, created_at")
       .eq("organizacion_id", orgId)
       .in("cotizacion_id", cotIds);
+    if (errCotEv) throw errCotEv;
     for (const ce of cotEvs || []) {
       eventos.push({
         id: `cot-${ce.id}`,
@@ -940,36 +1022,60 @@ export async function obtenerBitacoraProyectoMotor(
   }
 
   if (ordenIds.length > 0) {
-    const [hfRes, deRes, ciRes, ocRes] = await Promise.all([
+    const [hfRes, fasesRes, dlRes, deRes, ciRes, ocRes] = await Promise.all([
       serviceClient
         .from("historial_fases")
-        .select("id, orden_trabajo_id, fase_anterior, fase_nueva, nota, created_at")
+        .select("id, orden_trabajo_id, fase_id, estado, estado_anterior, fecha_cambio, nota")
+        .eq("organizacion_id", orgId)
+        .in("orden_trabajo_id", ordenIds),
+      serviceClient
+        .from("fases_produccion")
+        .select("id, nombre")
+        .eq("organizacion_id", orgId),
+      serviceClient
+        .from("orden_despiece_lineas")
+        .select("id, fase_clave, descripcion, unidad")
+        .eq("organizacion_id", orgId)
         .in("orden_trabajo_id", ordenIds),
       serviceClient
         .from("orden_despiece_entregas")
-        .select("id, orden_trabajo_id, fase_clave, descripcion_material, cantidad, unidad, operario, es_reposicion, anulada, created_at")
+        .select("id, orden_trabajo_id, linea_id, tipo, cantidad, operario_nombre, fecha, hora, anulada, created_at")
         .eq("organizacion_id", orgId)
         .in("orden_trabajo_id", ordenIds),
       serviceClient
         .from("orden_calidad_inspecciones")
-        .select("id, orden_trabajo_id, fase_clave, resultado, inspector, created_at")
+        .select("id, orden_trabajo_id, folio, formato, estado, evaluado_por, created_at")
         .eq("organizacion_id", orgId)
         .in("orden_trabajo_id", ordenIds),
       serviceClient
         .from("orden_cambios")
-        .select("id, orden_trabajo_id, tipo, descripcion, created_at")
+        .select("id, orden_trabajo_id, accion, motivo, creado_el")
         .eq("organizacion_id", orgId)
         .in("orden_trabajo_id", ordenIds),
     ]);
 
+    if (hfRes.error) throw hfRes.error;
+    if (fasesRes.error) throw fasesRes.error;
+    if (dlRes.error) throw dlRes.error;
+    if (deRes.error) throw deRes.error;
+    if (ciRes.error) throw ciRes.error;
+    if (ocRes.error) throw ocRes.error;
+
+    const faseNombreMap = new Map<string, string>();
+    for (const f of fasesRes.data || []) faseNombreMap.set(String(f.id), f.nombre);
+
+    const lineaMap = new Map<string, any>();
+    for (const l of dlRes.data || []) lineaMap.set(String(l.id), l);
+
     for (const hf of hfRes.data || []) {
       const otId = String(hf.orden_trabajo_id);
+      const faseNombre = hf.fase_id ? faseNombreMap.get(String(hf.fase_id)) || "Fase" : "Fase";
       eventos.push({
         id: `fase-${hf.id}`,
         tipo: "produccion",
-        fecha: hf.created_at,
-        titulo: `Cambio de fase (${eqLabel.get(otId) || otId})`,
-        descripcion: hf.nota || `${hf.fase_anterior || "Inicio"} → ${hf.fase_nueva || ""}`,
+        fecha: hf.fecha_cambio,
+        titulo: `${faseNombre} (${eqLabel.get(otId) || otId})`,
+        descripcion: hf.nota || `${hf.estado_anterior || "pendiente"} → ${hf.estado || ""}`,
         orden_trabajo_id: otId,
         equipo_label: eqLabel.get(otId) || null,
       });
@@ -977,12 +1083,14 @@ export async function obtenerBitacoraProyectoMotor(
 
     for (const de of deRes.data || []) {
       const otId = String(de.orden_trabajo_id);
+      const lin = de.linea_id ? lineaMap.get(String(de.linea_id)) : null;
+      const esRep = de.tipo === "reposicion";
       eventos.push({
         id: `alm-${de.id}`,
         tipo: "almacen",
         fecha: de.created_at,
-        titulo: `${de.es_reposicion ? "Reposición" : "Entrega"} almacén${de.anulada ? " (anulada)" : ""}`,
-        descripcion: `${de.cantidad} ${de.unidad || ""} ${de.descripcion_material || ""} — Fase ${de.fase_clave || ""}${de.operario ? ` (${de.operario})` : ""}`.trim(),
+        titulo: `${esRep ? "Reposición" : "Entrega"} almacén${de.anulada ? " (anulada)" : ""}`,
+        descripcion: `${de.cantidad} ${lin?.unidad || ""} ${lin?.descripcion || "Material"}${lin?.fase_clave ? ` — Fase ${lin.fase_clave}` : ""}${de.operario_nombre ? ` (${de.operario_nombre})` : ""}`.trim(),
         orden_trabajo_id: otId,
         equipo_label: eqLabel.get(otId) || null,
       });
@@ -994,8 +1102,8 @@ export async function obtenerBitacoraProyectoMotor(
         id: `cal-${ci.id}`,
         tipo: "calidad",
         fecha: ci.created_at,
-        titulo: `Inspección de calidad (${ci.fase_clave || "general"})`,
-        descripcion: `Resultado: ${ci.resultado || "registrada"}${ci.inspector ? ` — ${ci.inspector}` : ""}`,
+        titulo: `Calidad ${ci.folio || ci.formato || ""}`.trim(),
+        descripcion: `Estado: ${ci.estado || "registrada"}${ci.evaluado_por ? ` — ${ci.evaluado_por}` : ""}`,
         orden_trabajo_id: otId,
         equipo_label: eqLabel.get(otId) || null,
       });
@@ -1006,9 +1114,9 @@ export async function obtenerBitacoraProyectoMotor(
       eventos.push({
         id: `chg-${oc.id}`,
         tipo: "cambios",
-        fecha: oc.created_at,
-        titulo: `Cambio de equipo: ${oc.tipo || "modificación"}`,
-        descripcion: oc.descripcion || "",
+        fecha: oc.creado_el,
+        titulo: `Cambio de equipo: ${oc.accion || "modificación"}`,
+        descripcion: oc.motivo || "",
         orden_trabajo_id: otId,
         equipo_label: eqLabel.get(otId) || null,
       });
@@ -1064,12 +1172,13 @@ export async function crearProyectoMotor(
 
   const clienteId = payload?.cliente_id ? String(payload.cliente_id).trim() : null;
   if (clienteId) {
-    const { data: cli } = await serviceClient
+    const { data: cli, error: errCli } = await serviceClient
       .from("clientes")
       .select("id")
       .eq("id", clienteId)
       .eq("organizacion_id", orgId)
       .maybeSingle();
+    if (errCli) throw errCli;
     if (!cli) {
       throw new ProyectosError(404, "cliente_no_encontrado", "El cliente seleccionado no existe en esta organización.");
     }
@@ -1082,7 +1191,10 @@ export async function crearProyectoMotor(
     p_org: orgId,
   });
   if (errFolio) throw errFolio;
-  const folio = String(folioRpc || `PROY-${new Date().getFullYear()}-0001`);
+  const folio = String(folioRpc || "").trim();
+  if (!folio) {
+    throw new ProyectosError(500, "error_folio", "No se pudo generar el folio consecutivo del proyecto.");
+  }
 
   const { data: proyecto, error: errIns } = await serviceClient
     .from("proyectos_pedido")
@@ -1095,9 +1207,9 @@ export async function crearProyectoMotor(
       estado: "activo",
       origen: "manual",
       notas,
-      created_by: userId,
+      creado_por: userId,
     })
-    .select("*")
+    .select("id, organizacion_id, folio, nombre, cliente_id, fecha_pedido, estado, fusionado_en, origen, notas, creado_por, created_at, updated_at")
     .single();
 
   if (errIns) throw errIns;
@@ -1149,11 +1261,12 @@ export async function actualizarProyectoMotor(
   if (payload.cliente_id !== undefined) {
     const nuevoCli = payload.cliente_id ? String(payload.cliente_id).trim() : null;
     if (nuevoCli !== (actual.cliente_id || null)) {
-      const { count } = await serviceClient
+      const { count, error: errCnt } = await serviceClient
         .from("cotizaciones")
         .select("id", { count: "exact", head: true })
         .eq("organizacion_id", orgId)
         .eq("proyecto_id", proyectoId);
+      if (errCnt) throw errCnt;
 
       if ((count || 0) > 0) {
         throw new ProyectosError(
@@ -1164,12 +1277,13 @@ export async function actualizarProyectoMotor(
       }
 
       if (nuevoCli) {
-        const { data: cli } = await serviceClient
+        const { data: cli, error: errCli } = await serviceClient
           .from("clientes")
           .select("id")
           .eq("id", nuevoCli)
           .eq("organizacion_id", orgId)
           .maybeSingle();
+        if (errCli) throw errCli;
         if (!cli) {
           throw new ProyectosError(404, "cliente_no_encontrado", "El cliente seleccionado no existe en esta organización.");
         }
@@ -1183,7 +1297,7 @@ export async function actualizarProyectoMotor(
     .update(updates)
     .eq("id", proyectoId)
     .eq("organizacion_id", orgId)
-    .select("*")
+    .select("id, organizacion_id, folio, nombre, cliente_id, fecha_pedido, estado, fusionado_en, origen, notas, creado_por, created_at, updated_at")
     .single();
 
   if (error) throw error;
@@ -1233,7 +1347,7 @@ export async function cambiarEstadoProyectoMotor(
     .update({ estado: nuevoEstado, updated_at: new Date().toISOString() })
     .eq("id", proyectoId)
     .eq("organizacion_id", orgId)
-    .select("*")
+    .select("id, organizacion_id, folio, nombre, cliente_id, fecha_pedido, estado, fusionado_en, origen, notas, creado_por, created_at, updated_at")
     .single();
 
   if (error) throw error;
@@ -1301,7 +1415,6 @@ export async function moverEquipoProyectoMotor(
     );
   }
 
-  // Validar cliente compatible con destino
   const origenId = orden.proyecto_id;
   let proyectoOrigen: any = null;
   if (origenId) {
@@ -1317,9 +1430,8 @@ export async function moverEquipoProyectoMotor(
     );
   }
 
-  // Validar que no deje vacío un proyecto origen con cotizaciones
   if (origenId) {
-    const [{ count: cotsOrigen }, { count: eqsOrigen }] = await Promise.all([
+    const [cotsOrigenRes, eqsOrigenRes] = await Promise.all([
       serviceClient
         .from("cotizaciones")
         .select("id", { count: "exact", head: true })
@@ -1331,8 +1443,10 @@ export async function moverEquipoProyectoMotor(
         .eq("organizacion_id", orgId)
         .eq("proyecto_id", origenId),
     ]);
+    if (cotsOrigenRes.error) throw cotsOrigenRes.error;
+    if (eqsOrigenRes.error) throw eqsOrigenRes.error;
 
-    if ((cotsOrigen || 0) > 0 && (eqsOrigen || 0) <= 1) {
+    if ((cotsOrigenRes.count || 0) > 0 && (eqsOrigenRes.count || 0) <= 1) {
       throw new ProyectosError(
         409,
         "proyecto_origen_con_cotizaciones",
@@ -1346,18 +1460,35 @@ export async function moverEquipoProyectoMotor(
     .update({ proyecto_id: proyectoDestinoId })
     .eq("id", ordenId)
     .eq("organizacion_id", orgId)
-    .select("*")
+    .select("id, proyecto_id, nomenclatura_id, etiqueta, cliente_id")
     .single();
 
   if (errUpd) throw errUpd;
 
-  // Si destino no tenía cliente y el equipo sí, heredarlo
+  // N2: mover también las compras y facturas al cliente ligadas específicamente a este equipo
+  const { data: compMov, error: errCompMov } = await serviceClient
+    .from("compras_proveedor")
+    .update({ proyecto_id: proyectoDestinoId })
+    .eq("organizacion_id", orgId)
+    .eq("orden_trabajo_id", ordenId)
+    .select("id");
+  if (errCompMov) throw errCompMov;
+
+  const { data: fcMov, error: errFcMov } = await serviceClient
+    .from("proyecto_facturas_cliente")
+    .update({ proyecto_id: proyectoDestinoId })
+    .eq("organizacion_id", orgId)
+    .eq("orden_trabajo_id", ordenId)
+    .select("id");
+  if (errFcMov) throw errFcMov;
+
   if (!destino.cliente_id && clienteEquipo) {
-    await serviceClient
+    const { error: errCliDest } = await serviceClient
       .from("proyectos_pedido")
       .update({ cliente_id: clienteEquipo, updated_at: new Date().toISOString() })
       .eq("id", proyectoDestinoId)
       .eq("organizacion_id", orgId);
+    if (errCliDest) throw errCliDest;
   }
 
   const detalle = {
@@ -1365,6 +1496,8 @@ export async function moverEquipoProyectoMotor(
     nomenclatura_id: orden.nomenclatura_id,
     proyecto_origen_id: origenId,
     proyecto_destino_id: proyectoDestinoId,
+    compras_movidas: (compMov || []).length,
+    facturas_cliente_movidas: (fcMov || []).length,
     motivo: payload?.motivo ? String(payload.motivo).trim() : null,
   };
 
@@ -1440,7 +1573,7 @@ export async function fusionarProyectosMotor(
 }
 
 // ============================================================================
-// 6. ASOCIACIONES: COTIZACIÓN, COMPRA, FACTURA DE PROVEEDOR
+// 6. ASOCIACIONES: COTIZACIÓN, COMPRA, FACTURA DE PROVEEDOR (incl. C6)
 // ============================================================================
 
 export async function asociarCotizacionProyectoMotor(
@@ -1480,7 +1613,6 @@ export async function asociarCotizacionProyectoMotor(
     throw new ProyectosError(409, "clientes_distintos", "La cotización pertenece a un cliente distinto al del proyecto.");
   }
 
-  // Buscar toda la familia de versiones en la org
   const todasCots = await paginarConsulta<any>(async (from, to) =>
     await serviceClient
       .from("cotizaciones")
@@ -1492,7 +1624,6 @@ export async function asociarCotizacionProyectoMotor(
   const byId = new Map<string, any>();
   for (const c of todasCots) byId.set(String(c.id), c);
 
-  // Subir a raíz
   let raizId = String(cot.id);
   const visit = new Set<string>();
   while (byId.get(raizId)?.cotizacion_padre_id && !visit.has(raizId)) {
@@ -1500,7 +1631,6 @@ export async function asociarCotizacionProyectoMotor(
     raizId = String(byId.get(raizId).cotizacion_padre_id);
   }
 
-  // Recoger raíz y todos los descendientes
   const familia = new Set<string>([raizId]);
   let crecio = true;
   while (crecio) {
@@ -1534,11 +1664,12 @@ export async function asociarCotizacionProyectoMotor(
   if (errUpd) throw errUpd;
 
   if (!proyecto.cliente_id && cot.cliente_id) {
-    await serviceClient
+    const { error: errCliProy } = await serviceClient
       .from("proyectos_pedido")
       .update({ cliente_id: cot.cliente_id, updated_at: new Date().toISOString() })
       .eq("id", proyectoId)
       .eq("organizacion_id", orgId);
+    if (errCliProy) throw errCliProy;
   }
 
   await registrarEventoProyecto(serviceClient, {
@@ -1609,13 +1740,14 @@ export async function asociarCompraProyectoMotor(
   let ordenTrabajoId: string | null = null;
   if (payload?.orden_trabajo_id) {
     const otId = String(payload.orden_trabajo_id).trim();
-    const { data: ot } = await serviceClient
+    const { data: ot, error: errOt } = await serviceClient
       .from("ordenes_trabajo")
       .select("id")
       .eq("id", otId)
       .eq("organizacion_id", orgId)
       .eq("proyecto_id", proyectoId)
       .maybeSingle();
+    if (errOt) throw errOt;
     if (!ot) {
       throw new ProyectosError(400, "equipo_no_pertenece_proyecto", "El equipo seleccionado no pertenece a este proyecto.");
     }
@@ -1659,7 +1791,7 @@ export async function asociarFacturaProveedorProyectoMotor(
 
   const { data: factura, error: errF } = await serviceClient
     .from("facturas_proveedor")
-    .select("id, numero_factura, proyecto_id, compra_id")
+    .select("id, folio, proyecto_id, compra_id")
     .eq("id", facturaId)
     .eq("organizacion_id", orgId)
     .maybeSingle();
@@ -1684,10 +1816,49 @@ export async function asociarFacturaProveedorProyectoMotor(
       organizacion_id: orgId,
       proyecto_id: proyectoId,
       evento: "factura_proveedor_desasociada",
-      detalle: { factura_id: facturaId, numero_factura: factura.numero_factura },
+      detalle: { factura_id: facturaId, folio: factura.folio },
       usuario_id: userId,
     });
     return { ok: true, factura_id: facturaId, asociada: false };
+  }
+
+  // C6: Si la factura tiene compra_id y esa compra ya tiene proyecto (directo o vía cotización), rechazar con 409 + folio
+  if (factura.compra_id) {
+    const { data: compra, error: errComp } = await serviceClient
+      .from("compras_proveedor")
+      .select("id, proyecto_id, cotizacion_id")
+      .eq("id", factura.compra_id)
+      .eq("organizacion_id", orgId)
+      .maybeSingle();
+    if (errComp) throw errComp;
+
+    let proyDeCompraId: string | null = compra?.proyecto_id || null;
+    if (!proyDeCompraId && compra?.cotizacion_id) {
+      const { data: cotComp, error: errCotComp } = await serviceClient
+        .from("cotizaciones")
+        .select("proyecto_id")
+        .eq("id", compra.cotizacion_id)
+        .eq("organizacion_id", orgId)
+        .maybeSingle();
+      if (errCotComp) throw errCotComp;
+      proyDeCompraId = cotComp?.proyecto_id || null;
+    }
+
+    if (proyDeCompraId) {
+      const { data: proyInfo, error: errProyInfo } = await serviceClient
+        .from("proyectos_pedido")
+        .select("folio")
+        .eq("id", proyDeCompraId)
+        .eq("organizacion_id", orgId)
+        .maybeSingle();
+      if (errProyInfo) throw errProyInfo;
+      const folioProy = proyInfo?.folio || proyDeCompraId;
+      throw new ProyectosError(
+        409,
+        "factura_ligada_a_compra",
+        `Esta factura ya llega al proyecto ${folioProy} por medio de su orden de compra y no se puede ligar directamente.`,
+      );
+    }
   }
 
   if (factura.proyecto_id && factura.proyecto_id !== proyectoId) {
@@ -1705,7 +1876,7 @@ export async function asociarFacturaProveedorProyectoMotor(
     organizacion_id: orgId,
     proyecto_id: proyectoId,
     evento: "factura_proveedor_asociada",
-    detalle: { factura_id: facturaId, numero_factura: factura.numero_factura },
+    detalle: { factura_id: facturaId, folio: factura.folio },
     usuario_id: userId,
   });
 
@@ -1721,21 +1892,24 @@ async function verificarUuidClienteUnico(
   orgId: string,
   uuidFiscal: string,
 ): Promise<void> {
-  const { data: existente } = await serviceClient
+  const { data: existente, error: errEx } = await serviceClient
     .from("proyecto_facturas_cliente")
     .select("id, proyecto_id")
     .eq("organizacion_id", orgId)
     .eq("uuid_fiscal", uuidFiscal)
     .maybeSingle();
 
+  if (errEx) throw errEx;
+
   if (existente) {
     let folioProy = existente.proyecto_id;
-    const { data: proy } = await serviceClient
+    const { data: proy, error: errProy } = await serviceClient
       .from("proyectos_pedido")
       .select("folio")
       .eq("id", existente.proyecto_id)
       .eq("organizacion_id", orgId)
       .maybeSingle();
+    if (errProy) throw errProy;
     if (proy?.folio) folioProy = proy.folio;
 
     throw new ProyectosError(
@@ -1776,29 +1950,31 @@ export async function registrarFacturaClienteMotor(
   let ordenTrabajoId: string | null = null;
   if (payload?.orden_trabajo_id) {
     const otId = String(payload.orden_trabajo_id).trim();
-    const { data: ot } = await serviceClient
+    const { data: ot, error: errOt } = await serviceClient
       .from("ordenes_trabajo")
       .select("id")
       .eq("id", otId)
       .eq("organizacion_id", orgId)
       .eq("proyecto_id", proyectoId)
       .maybeSingle();
+    if (errOt) throw errOt;
     if (!ot) {
       throw new ProyectosError(400, "equipo_no_pertenece_proyecto", "El equipo seleccionado no pertenece a este proyecto.");
     }
     ordenTrabajoId = otId;
   }
 
-  // RFC del cliente del proyecto (para advertencia informativa, no bloqueante)
-  let rfcClienteProyecto: string | null = null;
+  // C1: clientes no tiene rfc; comparar nombre del receptor contra nombre_razon_social normalizado
+  let nombreClienteProyecto: string | null = null;
   if (proyecto.cliente_id) {
-    const { data: cli } = await serviceClient
+    const { data: cli, error: errCli } = await serviceClient
       .from("clientes")
-      .select("rfc")
+      .select("nombre_razon_social")
       .eq("id", proyecto.cliente_id)
       .eq("organizacion_id", orgId)
       .maybeSingle();
-    if (cli?.rfc) rfcClienteProyecto = String(cli.rfc).trim().toUpperCase();
+    if (errCli) throw errCli;
+    if (cli?.nombre_razon_social) nombreClienteProyecto = String(cli.nombre_razon_social).trim();
   }
 
   const advertencias: string[] = [];
@@ -1807,12 +1983,13 @@ export async function registrarFacturaClienteMotor(
   const xmlStr = payload?.xml_contenido ? String(payload.xml_contenido).trim() : "";
 
   if (xmlStr) {
-    // Obtener RFC de la empresa desde ajustes
-    const { data: ajuste } = await serviceClient
+    const { data: ajuste, error: errAj } = await serviceClient
       .from("ajustes")
       .select("data")
       .eq("id", orgId)
       .maybeSingle();
+    if (errAj) throw errAj;
+
     const rfcEmpresa = String(ajuste?.data?.rfc || "").trim().toUpperCase();
     if (!rfcEmpresa) {
       throw new ProyectosError(
@@ -1843,9 +2020,11 @@ export async function registrarFacturaClienteMotor(
       advertencias.push(...parsed.advertencias);
     }
 
-    if (rfcClienteProyecto && parsed.receptor.rfc && parsed.receptor.rfc !== rfcClienteProyecto) {
+    const nomCliNorm = normalizarNombreComparacion(nombreClienteProyecto);
+    const nomRecNorm = normalizarNombreComparacion(parsed.receptor.nombre);
+    if (nomCliNorm && nomRecNorm && nomCliNorm !== nomRecNorm) {
       advertencias.push(
-        `El RFC del receptor (${parsed.receptor.rfc}) es distinto al RFC del cliente del proyecto (${rfcClienteProyecto}).`,
+        `El receptor del CFDI (${parsed.receptor.nombre}) es distinto al cliente del proyecto (${nombreClienteProyecto}).`,
       );
     }
 
@@ -1864,6 +2043,7 @@ export async function registrarFacturaClienteMotor(
       subtotal: parsed.subtotal,
       iva: parsed.impuestos_trasladados,
       total: parsed.total,
+      metodo_pago: parsed.metodo_pago || null,
       rfc_emisor: parsed.emisor.rfc || rfcEmpresa,
       rfc_receptor: parsed.receptor.rfc || null,
       nombre_receptor: parsed.receptor.nombre || null,
@@ -1871,10 +2051,9 @@ export async function registrarFacturaClienteMotor(
       xml_contenido: xmlStr,
       estado: "vigente",
       notas: payload?.notas ? String(payload.notas).trim() : null,
-      created_by: userId,
+      creado_por: userId,
     };
   } else {
-    // Captura manual por UUID
     const uuidRaw = String(payload?.uuid_fiscal || "").trim().toUpperCase();
     if (!uuidRaw || !UUID_RE.test(uuidRaw)) {
       throw new ProyectosError(
@@ -1906,10 +2085,12 @@ export async function registrarFacturaClienteMotor(
 
     await verificarUuidClienteUnico(serviceClient, orgId, uuidRaw);
 
-    const rfcRec = payload?.rfc_receptor ? String(payload.rfc_receptor).trim().toUpperCase() : null;
-    if (rfcClienteProyecto && rfcRec && rfcRec !== rfcClienteProyecto) {
+    const nomRec = payload?.nombre_receptor ? String(payload.nombre_receptor).trim() : null;
+    const nomCliNorm = normalizarNombreComparacion(nombreClienteProyecto);
+    const nomRecNorm = normalizarNombreComparacion(nomRec);
+    if (nomCliNorm && nomRecNorm && nomCliNorm !== nomRecNorm) {
       advertencias.push(
-        `El RFC del receptor (${rfcRec}) es distinto al RFC del cliente del proyecto (${rfcClienteProyecto}).`,
+        `El nombre del receptor (${nomRec}) es distinto al cliente del proyecto (${nombreClienteProyecto}).`,
       );
     }
 
@@ -1929,14 +2110,15 @@ export async function registrarFacturaClienteMotor(
       subtotal: Number.isFinite(subtotal as number) ? subtotal : null,
       iva: Number.isFinite(iva as number) ? iva : null,
       total: Math.round(total * 100) / 100,
+      metodo_pago: null,
       rfc_emisor: null,
-      rfc_receptor: rfcRec,
-      nombre_receptor: payload?.nombre_receptor ? String(payload.nombre_receptor).trim() : null,
+      rfc_receptor: payload?.rfc_receptor ? String(payload.rfc_receptor).trim().toUpperCase() : null,
+      nombre_receptor: nomRec,
       origen: "manual",
       xml_contenido: null,
       estado: "vigente",
       notas: payload?.notas ? String(payload.notas).trim() : null,
-      created_by: userId,
+      creado_por: userId,
     };
   }
 
@@ -2016,12 +2198,12 @@ export async function cancelarFacturaClienteMotor(
     .update({
       estado: "cancelada",
       motivo_cancelacion: motivo,
-      cancelada_en: new Date().toISOString(),
+      cancelada_el: new Date().toISOString(),
       cancelada_por: userId,
     })
     .eq("id", facturaId)
     .eq("organizacion_id", orgId)
-    .select("id, proyecto_id, uuid_fiscal, serie, folio, fecha_emision, tipo_comprobante, moneda, subtotal, iva, total, estado, motivo_cancelacion, cancelada_en")
+    .select("id, proyecto_id, uuid_fiscal, serie, folio, fecha_emision, tipo_comprobante, moneda, subtotal, iva, total, estado, motivo_cancelacion, cancelada_el")
     .single();
 
   if (errUpd) throw errUpd;

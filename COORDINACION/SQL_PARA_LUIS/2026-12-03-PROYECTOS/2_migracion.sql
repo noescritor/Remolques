@@ -87,13 +87,17 @@ CREATE TABLE IF NOT EXISTS proyecto_facturas_cliente (
     folio TEXT NULL,
     tipo_comprobante TEXT NOT NULL CHECK (tipo_comprobante IN ('I', 'E')),
     fecha_emision DATE NOT NULL,
+    rfc_emisor TEXT NULL,
     rfc_receptor TEXT NULL,
     nombre_receptor TEXT NULL,
     moneda TEXT NOT NULL DEFAULT 'MXN',
     subtotal NUMERIC(14,2) NULL,
+    iva NUMERIC(14,2) NULL,
     total NUMERIC(14,2) NULL,
     metodo_pago TEXT NULL,
+    origen TEXT NOT NULL DEFAULT 'manual' CHECK (origen IN ('xml', 'manual')),
     xml_contenido TEXT NULL,
+    notas TEXT NULL,
     estado TEXT NOT NULL DEFAULT 'vigente' CHECK (estado IN ('vigente', 'cancelada')),
     motivo_cancelacion TEXT NULL,
     cancelada_el TIMESTAMPTZ NULL,
@@ -102,6 +106,12 @@ CREATE TABLE IF NOT EXISTS proyecto_facturas_cliente (
     created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
     CONSTRAINT uq_proyecto_facturas_cliente_org_uuid UNIQUE (organizacion_id, uuid_fiscal)
 );
+
+ALTER TABLE proyecto_facturas_cliente
+    ADD COLUMN IF NOT EXISTS origen TEXT NOT NULL DEFAULT 'manual' CHECK (origen IN ('xml', 'manual')),
+    ADD COLUMN IF NOT EXISTS iva NUMERIC(14,2) NULL,
+    ADD COLUMN IF NOT EXISTS rfc_emisor TEXT NULL,
+    ADD COLUMN IF NOT EXISTS notas TEXT NULL;
 
 CREATE INDEX IF NOT EXISTS idx_proyecto_facturas_cliente_org_proy
     ON proyecto_facturas_cliente (organizacion_id, proyecto_id, fecha_emision DESC);
@@ -272,6 +282,12 @@ BEGIN
     IF NEW.cotizacion_id IS NOT NULL THEN
         v_raiz_id := cotizacion_raiz_id(NEW.cotizacion_id);
 
+        -- Serializar altas concurrentes sobre la misma cotización raíz (N1)
+        PERFORM 1
+        FROM cotizaciones
+        WHERE id = COALESCE(v_raiz_id, NEW.cotizacion_id)
+        FOR UPDATE;
+
         -- Buscar si la cotización o su raíz ya tienen proyecto_id
         SELECT proyecto_id INTO v_proy_id
         FROM cotizaciones
@@ -402,6 +418,47 @@ CREATE TRIGGER trg_ordenes_trabajo_asignar_proyecto
     BEFORE INSERT ON ordenes_trabajo
     FOR EACH ROW
     EXECUTE FUNCTION fn_trg_ordenes_trabajo_asignar_proyecto();
+
+-- ============================================================================
+-- 8b. Trigger BEFORE INSERT/UPDATE en compras_proveedor: hereda proyecto de cotizacion_id
+-- ============================================================================
+CREATE OR REPLACE FUNCTION fn_trg_compras_proveedor_heredar_proyecto()
+RETURNS TRIGGER
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public
+AS $$
+DECLARE
+    v_proy_id UUID;
+    v_raiz_id TEXT;
+BEGIN
+    IF NEW.proyecto_id IS NULL AND NEW.cotizacion_id IS NOT NULL THEN
+        SELECT proyecto_id INTO v_proy_id
+        FROM cotizaciones
+        WHERE id = NEW.cotizacion_id AND proyecto_id IS NOT NULL;
+
+        IF v_proy_id IS NULL THEN
+            v_raiz_id := cotizacion_raiz_id(NEW.cotizacion_id);
+            IF v_raiz_id IS NOT NULL THEN
+                SELECT proyecto_id INTO v_proy_id
+                FROM cotizaciones
+                WHERE id = v_raiz_id AND proyecto_id IS NOT NULL;
+            END IF;
+        END IF;
+
+        IF v_proy_id IS NOT NULL THEN
+            NEW.proyecto_id := v_proy_id;
+        END IF;
+    END IF;
+    RETURN NEW;
+END;
+$$;
+
+DROP TRIGGER IF EXISTS trg_compras_proveedor_heredar_proyecto ON compras_proveedor;
+CREATE TRIGGER trg_compras_proveedor_heredar_proyecto
+    BEFORE INSERT OR UPDATE OF cotizacion_id, proyecto_id ON compras_proveedor
+    FOR EACH ROW
+    EXECUTE FUNCTION fn_trg_compras_proveedor_heredar_proyecto();
 
 -- ============================================================================
 -- 9. RPC atómica para fusionar dos proyectos (patrón CXP_ERR|codigo|mensaje)
