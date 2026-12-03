@@ -1,4 +1,5 @@
 import { validarSeguridadXML } from "./cfdi_parser.ts";
+import { auditarParcialidadesRep, emparejarPagosRepConPagos } from "./conciliacion_cxp_bloque3.ts";
 
 // ── UTILIDADES GENERALES ──
 
@@ -491,6 +492,9 @@ export interface RegistrarPagoProveedorInput {
   notas?: string | null;
   aplicaciones?: Array<{ factura_id: string; monto: number }> | null;
   aplicar_automatico?: boolean;
+  es_anticipo?: boolean;
+  referencia_anticipo?: string | null;
+  recibido_por?: string | null;
 }
 
 function statusErrorRpcCxP(codigo: string): number {
@@ -504,6 +508,7 @@ function statusErrorRpcCxP(codigo: string): number {
     case "excede_saldo":
     case "excede_saldo_partida":
     case "cancelada":
+    case "es_respaldo_nota":
       return 409;
     case "monto_invalido":
     case "fecha_invalida":
@@ -515,6 +520,8 @@ function statusErrorRpcCxP(codigo: string): number {
     case "proveedor_distinto":
     case "moneda_distinta":
     case "motivo_requerido":
+    case "efectivo_requiere_folio":
+    case "efectivo_requiere_recibido_por":
       return 400;
     default:
       return 500;
@@ -552,10 +559,26 @@ export async function registrarPagoProveedorMotor(
   const forma_pago = String(payload.forma_pago || "transferencia").trim() || "transferencia";
   const referencia = payload.referencia ? String(payload.referencia).trim() : null;
   const notas = payload.notas ? String(payload.notas).trim() : null;
+  const es_anticipo = Boolean(payload.es_anticipo);
+  const referencia_anticipo = payload.referencia_anticipo ? String(payload.referencia_anticipo).trim() : null;
+  const recibido_por = payload.recibido_por ? String(payload.recibido_por).trim() : null;
   const tipo_cambio =
     payload.tipo_cambio !== undefined && payload.tipo_cambio !== null && String(payload.tipo_cambio) !== ""
       ? Number(payload.tipo_cambio)
       : null;
+
+  if (forma_pago.toLowerCase() === "efectivo") {
+    if (!referencia) {
+      const err: any = new Error("Para pagos en efectivo el folio del recibo es obligatorio");
+      err.status = 400;
+      throw err;
+    }
+    if (!recibido_por) {
+      const err: any = new Error("Para pagos en efectivo debes indicar quién recibió el dinero");
+      err.status = 400;
+      throw err;
+    }
+  }
 
   if (tipo_cambio !== null && (!Number.isFinite(tipo_cambio) || tipo_cambio <= 0)) {
     const err: any = new Error("El tipo de cambio debe ser mayor a 0");
@@ -572,7 +595,7 @@ export async function registrarPagoProveedorMotor(
   // Camino principal (producción y Postgres): RPC SQL transaccional que reusa registrar_pago_factura
   const rpcClient = serviceClient || supabase;
   if (typeof rpcClient?.rpc === "function") {
-    const appsParam = Array.isArray(payload.aplicaciones)
+    const appsParam = !es_anticipo && Array.isArray(payload.aplicaciones)
       ? payload.aplicaciones
           .filter((a) => a && a.factura_id && Number(a.monto) > 0)
           .map((a) => ({ factura_id: a.factura_id, monto: redondear2(Number(a.monto)) }))
@@ -589,8 +612,11 @@ export async function registrarPagoProveedorMotor(
       p_referencia: referencia,
       p_notas: notas,
       p_aplicaciones: appsParam,
-      p_aplicar_fifo: Array.isArray(payload.aplicaciones) ? false : payload.aplicar_automatico !== false,
+      p_aplicar_fifo: es_anticipo ? false : Array.isArray(payload.aplicaciones) ? false : payload.aplicar_automatico !== false,
       p_usuario_id: userId,
+      p_es_anticipo: es_anticipo,
+      p_referencia_anticipo: referencia_anticipo,
+      p_recibido_por: recibido_por,
     });
 
     if (errRpc) {
@@ -622,9 +648,13 @@ export async function registrarPagoProveedorMotor(
         forma_pago,
         referencia,
         notas,
+        es_anticipo,
+        referencia_anticipo,
+        recibido_por,
         anulado: false,
       },
       aplicaciones: Array.isArray(resRpc.aplicaciones) ? resRpc.aplicaciones : [],
+      aplicado_por_fifo: Boolean(resRpc.aplicado_por_fifo),
       total_aplicado: redondear2(Number(resRpc.monto_aplicado || 0)),
       saldo_a_favor: redondear2(Number(resRpc.saldo_a_favor || 0)),
     };
@@ -645,11 +675,11 @@ export async function registrarPagoProveedorMotor(
     throw err;
   }
 
-  // Cargar facturas abiertas del proveedor y moneda para validar o repartir FIFO
-  const facturasAbiertas = await cargarTodosEnLotes((from, to) =>
+  // Cargar facturas abiertas del proveedor y moneda para validar o repartir FIFO (excluir respaldo_nota)
+  const facturasAbiertasRaw = await cargarTodosEnLotes((from, to) =>
     supabase
       .from("v_facturas_proveedor_saldo")
-      .select("id, folio, fecha_vencimiento, fecha_emision, moneda, estado, importe, pagado, saldo")
+      .select("id, folio, fecha_vencimiento, fecha_emision, moneda, estado, importe, pagado, saldo, tipo_documento")
       .eq("organizacion_id", orgId)
       .eq("proveedor_id", payload.proveedor_id)
       .eq("moneda", moneda)
@@ -659,12 +689,14 @@ export async function registrarPagoProveedorMotor(
       .order("id", { ascending: true })
       .range(from, to)
   );
+  const facturasAbiertas = facturasAbiertasRaw.filter((f: any) => f.tipo_documento !== "respaldo_nota");
 
   let aplicacionesFinales: Array<{ factura_id: string; monto: number }> = [];
   let total_aplicado = 0;
   let saldo_a_favor = monto;
+  let aplicado_por_fifo = false;
 
-  if (Array.isArray(payload.aplicaciones)) {
+  if (!es_anticipo && Array.isArray(payload.aplicaciones)) {
     // Aplicación manual explícita (puede ser [] para dejar 100% como saldo a favor)
     const facMap = new Map<string, any>();
     for (const f of facturasAbiertas) facMap.set(f.id, f);
@@ -700,7 +732,7 @@ export async function registrarPagoProveedorMotor(
       throw err;
     }
     saldo_a_favor = redondear2(Math.max(0, monto - total_aplicado));
-  } else if (payload.aplicar_automatico !== false) {
+  } else if (!es_anticipo && payload.aplicar_automatico !== false) {
     const fifo = calcularAplicacionAutomaticaFIFO(
       monto,
       facturasAbiertas.map((f) => ({
@@ -714,6 +746,7 @@ export async function registrarPagoProveedorMotor(
     aplicacionesFinales = fifo.aplicaciones;
     total_aplicado = fifo.total_aplicado;
     saldo_a_favor = fifo.saldo_a_favor;
+    aplicado_por_fifo = aplicacionesFinales.length > 0;
   }
 
   // Insertar pago al proveedor
@@ -730,6 +763,9 @@ export async function registrarPagoProveedorMotor(
         forma_pago,
         referencia,
         notas,
+        es_anticipo,
+        referencia_anticipo,
+        recibido_por,
         usuario_id: userId,
       },
     ])
@@ -780,6 +816,7 @@ export async function registrarPagoProveedorMotor(
   return {
     pago: pagoCreado,
     aplicaciones: aplicacionesGuardadas,
+    aplicado_por_fifo,
     total_aplicado,
     saldo_a_favor,
   };
@@ -1699,19 +1736,20 @@ export async function obtenerConciliacionGeneralMotor(
   const page = Math.max(1, Number(filtros.page) || 1);
   const pageSize = Math.min(Math.max(1, Number(filtros.page_size) || 50), 200);
 
-  // 1. Cargar proveedores, facturas (en el rango y anteriores), CFDIs, pagos al proveedor (en el rango y anteriores), pagos directos, notas de crédito (rango y anteriores) y doctos REP en lotes de 1000
+  // 1. Cargar proveedores, facturas (en el rango y anteriores), CFDIs, pagos al proveedor (en el rango y anteriores), pagos directos, notas de crédito (rango y anteriores), doctos REP y devoluciones pendientes en lotes de 1000
   const [
     proveedores,
-    facturasRaw,
+    facturasRawAll,
     cfdisRaw,
     pagosProvRaw,
     pagosFacRaw,
     doctosRepRaw,
-    facturasPreviasRaw,
+    facturasPreviasRawAll,
     pagosProvPreviosRaw,
     pagosFacPreviosRaw,
     notasCreditoRaw,
     notasCreditoPreviasRaw,
+    devolucionesPendientesRaw,
   ] = await Promise.all([
     cargarTodosEnLotes((from, to) =>
       supabase
@@ -1724,7 +1762,7 @@ export async function obtenerConciliacionGeneralMotor(
     cargarTodosEnLotes((from, to) => {
       let q = supabase
         .from("v_facturas_proveedor_saldo")
-        .select("id, proveedor_id, folio, fecha_emision, fecha_vencimiento, moneda, importe, pagado, notas_credito, saldo, fecha_ultimo_pago, estado, uuid_fiscal, tipo_documento")
+        .select("id, proveedor_id, folio, fecha_emision, fecha_vencimiento, moneda, importe, pagado, notas_credito, saldo, fecha_ultimo_pago, estado, uuid_fiscal, tipo_documento, nota_remision_id, facturado_respaldos, pagado_sin_factura, por_facturar")
         .eq("organizacion_id", orgId)
         .neq("estado", "cancelada")
         .gte("fecha_emision", desde)
@@ -1744,7 +1782,7 @@ export async function obtenerConciliacionGeneralMotor(
     cargarTodosEnLotes((from, to) => {
       let q = supabase
         .from("cxp_pagos_proveedor")
-        .select("id, proveedor_id, fecha_pago, monto, moneda, forma_pago, referencia, anulado")
+        .select("id, proveedor_id, fecha_pago, monto, moneda, forma_pago, referencia, es_anticipo, referencia_anticipo, anulado")
         .eq("organizacion_id", orgId)
         .eq("anulado", false)
         .gte("fecha_pago", desde)
@@ -1768,7 +1806,7 @@ export async function obtenerConciliacionGeneralMotor(
     cargarTodosEnLotes((from, to) =>
       supabase
         .from("cxp_complementos_pago_doctos")
-        .select("id, complemento_id, factura_id, id_documento, imp_pagado, imp_saldo_insoluto, num_parcialidad")
+        .select("id, complemento_id, factura_id, id_documento, imp_pagado, imp_saldo_insoluto, num_parcialidad, imp_saldo_ant")
         .eq("organizacion_id", orgId)
         .order("id", { ascending: true })
         .range(from, to)
@@ -1777,7 +1815,7 @@ export async function obtenerConciliacionGeneralMotor(
     cargarTodosEnLotes((from, to) => {
       let q = supabase
         .from("v_facturas_proveedor_saldo")
-        .select("id, proveedor_id, moneda, importe, estado")
+        .select("id, proveedor_id, moneda, importe, estado, tipo_documento")
         .eq("organizacion_id", orgId)
         .neq("estado", "cancelada")
         .lt("fecha_emision", desde);
@@ -1833,7 +1871,21 @@ export async function obtenerConciliacionGeneralMotor(
       if (monedaFiltro !== "todas") q = q.eq("moneda", monedaFiltro);
       return q.order("id", { ascending: true }).range(from, to);
     }),
+    // Bloque 3-C: Devoluciones sin nota de crédito pendientes (propaga error siempre, nunca .catch(() => []))
+    cargarTodosEnLotes((from, to) => {
+      let q = supabase
+        .from("cxp_devoluciones_proveedor")
+        .select("id, proveedor_id, importe, estado")
+        .eq("organizacion_id", orgId)
+        .eq("estado", "pendiente");
+      if (filtros.proveedor_id) q = q.eq("proveedor_id", filtros.proveedor_id);
+      return q.order("id", { ascending: true }).range(from, to);
+    }),
   ]);
+
+  // Bloque 3-A: Excluir facturas tipo respaldo_nota de toda deuda, saldo e indicadores fiscales
+  const facturasRaw = facturasRawAll.filter((f: any) => f.tipo_documento !== "respaldo_nota");
+  const facturasPreviasRaw = facturasPreviasRawAll.filter((f: any) => f.tipo_documento !== "respaldo_nota");
 
   // También leer metodo_pago_manual de facturas_proveedor para las facturas en el rango
   const metodoManualPorFactura = new Map<string, string | null>();
@@ -1887,6 +1939,14 @@ export async function obtenerConciliacionGeneralMotor(
   }
 
   // Evaluar estado fiscal de cada factura
+  const devPendPorProv = new Map<string, { count: number; importe: number }>();
+  for (const d of devolucionesPendientesRaw) {
+    const cur = devPendPorProv.get(d.proveedor_id) || { count: 0, importe: 0 };
+    cur.count++;
+    cur.importe = redondear2(cur.importe + Number(d.importe || 0));
+    devPendPorProv.set(d.proveedor_id, cur);
+  }
+
   const resumen_fiscal = {
     total_facturas: 0,
     pue: 0,
@@ -1898,6 +1958,10 @@ export async function obtenerConciliacionGeneralMotor(
     alertas_pagada_sin_rep: 0,
     alertas_diferencia_rep: 0,
     reps_sin_factura,
+    devoluciones_pendientes: devolucionesPendientesRaw.length,
+    devoluciones_pendientes_importe: redondear2(
+      devolucionesPendientesRaw.reduce((s: number, d: any) => s + Number(d.importe || 0), 0)
+    ),
   };
 
   const facturasEvaluadas = facturasRaw.map((f) => {
@@ -1994,6 +2058,9 @@ export async function obtenerConciliacionGeneralMotor(
         total_notas_credito: 0,
         saldo: 0,
         saldo_a_favor: 0,
+        anticipos_count: 0,
+        devoluciones_pendientes: devPendPorProv.get(provId)?.count || 0,
+        devoluciones_pendientes_importe: devPendPorProv.get(provId)?.importe || 0,
         pue: 0,
         ppd_cerrada: 0,
         ppd_parcial: 0,
@@ -2070,6 +2137,7 @@ export async function obtenerConciliacionGeneralMotor(
     const b = asegurarBucket(pp.proveedor_id, pp.moneda);
     b.total_pagado = redondear2(b.total_pagado + monto);
     b.saldo_a_favor = redondear2(b.saldo_a_favor + saldoFavor);
+    if (pp.es_anticipo) b.anticipos_count = (b.anticipos_count || 0) + 1;
 
     const bm = asegurarMes(pp.fecha_pago, pp.moneda);
     bm.pagado = redondear2(bm.pagado + monto);
@@ -2246,22 +2314,24 @@ export async function obtenerDetalleConciliacionProveedorMotor(
   }
 
   const [
-    facturasRaw,
+    facturasRawAll,
     facsMetodoRaw,
     cfdisRaw,
     pagosProvRaw,
     pagosFacRaw,
     repsRaw,
+    pagosRepRaw,
     doctosRepRaw,
-    facturasPreviasRaw,
+    facturasPreviasRawAll,
     pagosProvPreviosRaw,
     notasCreditoRaw,
     notasCreditoPreviasRaw,
+    devolucionesRaw,
   ] = await Promise.all([
     cargarTodosEnLotes((from, to) => {
       let q = supabase
         .from("v_facturas_proveedor_saldo")
-        .select("id, proveedor_id, folio, fecha_emision, fecha_vencimiento, moneda, importe, pagado, notas_credito, saldo, fecha_ultimo_pago, estado, uuid_fiscal, tipo_documento")
+        .select("id, proveedor_id, folio, fecha_emision, fecha_vencimiento, moneda, importe, pagado, notas_credito, saldo, fecha_ultimo_pago, estado, uuid_fiscal, tipo_documento, nota_remision_id, facturado_respaldos, pagado_sin_factura, por_facturar")
         .eq("organizacion_id", orgId)
         .eq("proveedor_id", proveedorId)
         .neq("estado", "cancelada")
@@ -2273,7 +2343,7 @@ export async function obtenerDetalleConciliacionProveedorMotor(
     cargarTodosEnLotes((from, to) =>
       supabase
         .from("facturas_proveedor")
-        .select("id, metodo_pago_manual, tipo_documento")
+        .select("id, metodo_pago_manual, tipo_documento, nota_remision_id")
         .eq("organizacion_id", orgId)
         .eq("proveedor_id", proveedorId)
         .neq("estado", "cancelada")
@@ -2304,7 +2374,7 @@ export async function obtenerDetalleConciliacionProveedorMotor(
     cargarTodosEnLotes((from, to) =>
       supabase
         .from("pagos_factura")
-        .select("id, factura_id, pago_proveedor_id, fecha_pago, monto, metodo_pago, referencia, notas, anulado, factura:facturas_proveedor(id, folio, proveedor_id, moneda, estado)")
+        .select("id, factura_id, pago_proveedor_id, fecha_pago, monto, metodo_pago, referencia, notas, recibido_por, anulado, factura:facturas_proveedor(id, folio, proveedor_id, moneda, estado)")
         .eq("organizacion_id", orgId)
         .eq("anulado", false)
         .order("fecha_pago", { ascending: false })
@@ -2324,6 +2394,14 @@ export async function obtenerDetalleConciliacionProveedorMotor(
     }),
     cargarTodosEnLotes((from, to) =>
       supabase
+        .from("cxp_complementos_pago_pagos")
+        .select("id, complemento_id, fecha_pago, forma_pago_p, moneda_p, monto, num_operacion")
+        .eq("organizacion_id", orgId)
+        .order("fecha_pago", { ascending: false })
+        .range(from, to)
+    ),
+    cargarTodosEnLotes((from, to) =>
+      supabase
         .from("cxp_complementos_pago_doctos")
         .select("id, complemento_id, pago_rep_id, factura_id, id_documento, serie, folio, moneda_dr, equivalencia_dr, num_parcialidad, imp_saldo_ant, imp_pagado, imp_saldo_insoluto")
         .eq("organizacion_id", orgId)
@@ -2334,7 +2412,7 @@ export async function obtenerDetalleConciliacionProveedorMotor(
     cargarTodosEnLotes((from, to) => {
       let q = supabase
         .from("v_facturas_proveedor_saldo")
-        .select("id, moneda, importe, estado")
+        .select("id, moneda, importe, estado, tipo_documento")
         .eq("organizacion_id", orgId)
         .eq("proveedor_id", proveedorId)
         .neq("estado", "cancelada")
@@ -2378,7 +2456,38 @@ export async function obtenerDetalleConciliacionProveedorMotor(
       if (monedaFiltro !== "todas") q = q.eq("moneda", monedaFiltro);
       return q.order("id", { ascending: true }).range(from, to);
     }),
+    // Bloque 3-C: Devoluciones sin nota de crédito del proveedor (propaga errores siempre)
+    cargarTodosEnLotes((from, to) =>
+      supabase
+        .from("cxp_devoluciones_proveedor")
+        .select("*")
+        .eq("organizacion_id", orgId)
+        .eq("proveedor_id", proveedorId)
+        .order("fecha", { ascending: false })
+        .order("created_at", { ascending: false })
+        .range(from, to)
+    ),
   ]);
+
+  // Bloque 3-A: Separar respaldos de notas de remisión (no cuentan en deuda/saldo; se muestran bajo su nota)
+  const facturasRespaldo = facturasRawAll.filter((f: any) => f.tipo_documento === "respaldo_nota");
+  const respaldosPorNota = new Map<string, any[]>();
+  for (const r of facturasRespaldo) {
+    if (!r.nota_remision_id) continue;
+    const arr = respaldosPorNota.get(r.nota_remision_id) || [];
+    arr.push({
+      id: r.id,
+      folio: r.folio,
+      fecha_emision: r.fecha_emision,
+      moneda: r.moneda || "MXN",
+      importe: redondear2(Number(r.importe || 0)),
+      uuid_fiscal: r.uuid_fiscal || null,
+      nota_remision_id: r.nota_remision_id,
+    });
+    respaldosPorNota.set(r.nota_remision_id, arr);
+  }
+  const facturasRaw = facturasRawAll.filter((f: any) => f.tipo_documento !== "respaldo_nota");
+  const facturasPreviasRaw = facturasPreviasRawAll.filter((f: any) => f.tipo_documento !== "respaldo_nota");
 
   const metodoManualMap = new Map<string, string | null>();
   for (const fm of facsMetodoRaw) metodoManualMap.set(fm.id, fm.metodo_pago_manual || null);
@@ -2426,6 +2535,20 @@ export async function obtenerDetalleConciliacionProveedorMotor(
       doctosRep: doctos,
       fechaHoy: hoy,
     });
+    const respaldos = respaldosPorNota.get(f.id) || [];
+    const facturadoResp =
+      f.facturado_respaldos !== undefined && f.facturado_respaldos !== null
+        ? redondear2(Number(f.facturado_respaldos))
+        : redondear2(respaldos.reduce((s, r) => s + r.importe, 0));
+    const pagadoSinFactura =
+      tipoDoc === "nota_remision"
+        ? redondear2(Math.max(0, Number(f.pagado || 0) - facturadoResp))
+        : 0;
+    const porFacturar =
+      tipoDoc === "nota_remision"
+        ? redondear2(Math.max(0, Number(f.importe || 0) - facturadoResp))
+        : 0;
+    const auditoriaParcialidades = auditarParcialidadesRep(doctos);
     return {
       ...f,
       tipo_documento: tipoDoc,
@@ -2433,9 +2556,14 @@ export async function obtenerDetalleConciliacionProveedorMotor(
       pagado: redondear2(Number(f.pagado || 0)),
       notas_credito: redondear2(Number(f.notas_credito || 0)),
       saldo: redondear2(Number(f.saldo || 0)),
+      facturado_respaldos: facturadoResp,
+      pagado_sin_factura: pagadoSinFactura,
+      por_facturar: porFacturar,
+      respaldos,
       tiene_xml: Boolean(cfdi),
       metodo_pago_manual: metodoManualMap.get(f.id) || null,
       ...fiscal,
+      auditoria_parcialidades: auditoriaParcialidades,
       doctos_rep: doctos,
     };
   });
@@ -2502,6 +2630,43 @@ export async function obtenerDetalleConciliacionProveedorMotor(
     };
   });
 
+  // F4: Emparejar pagos de los REP contra pagos registrados por proveedor + monto + fecha (±3d)
+  const repIdsProv = new Set(repsRaw.map((r: any) => r.id));
+  const pagosRepDeEsteProv = pagosRepRaw
+    .filter((pr: any) => repIdsProv.has(pr.complemento_id))
+    .map((pr: any) => ({
+      id: pr.id,
+      complemento_id: pr.complemento_id,
+      proveedor_id: proveedorId,
+      fecha_pago: pr.fecha_pago,
+      monto: redondear2(Number(pr.monto || 0)),
+      moneda_p: pr.moneda_p || "MXN",
+      num_operacion: pr.num_operacion || null,
+    }));
+
+  const emparejamientosRep = emparejarPagosRepConPagos(
+    pagosRepDeEsteProv,
+    pagosProveedor.map((p: any) => ({
+      id: p.id,
+      proveedor_id: proveedorId,
+      fecha_pago: p.fecha_pago,
+      monto: p.monto,
+      moneda: p.moneda,
+      referencia: p.referencia,
+      anulado: p.anulado,
+    }))
+  );
+
+  const pagosRepPorComp = new Map<string, any[]>();
+  for (const pr of pagosRepDeEsteProv) {
+    const arr = pagosRepPorComp.get(pr.complemento_id) || [];
+    arr.push({
+      ...pr,
+      pago_emparejado: emparejamientosRep.get(pr.id) || null,
+    });
+    pagosRepPorComp.set(pr.complemento_id, arr);
+  }
+
   const complementos = repsRaw.map((r) => {
     const doctos = (doctosPorComp.get(r.id) || []).map((d) => ({
       ...d,
@@ -2510,6 +2675,7 @@ export async function obtenerDetalleConciliacionProveedorMotor(
     }));
     return {
       ...r,
+      pagos_rep: pagosRepPorComp.get(r.id) || [],
       doctos,
       doctos_sin_factura: doctos.filter((d) => d.sin_factura_en_sistema).length,
     };
@@ -2565,12 +2731,20 @@ export async function obtenerDetalleConciliacionProveedorMotor(
     );
   }
 
+  const anticipos = pagosProveedor.filter((p) => !p.anulado && (p.es_anticipo || p.saldo_a_favor > 0.005));
+  const saldo_a_favor_total = redondear2(
+    pagosProveedor.filter((p) => !p.anulado).reduce((s, p) => s + Number(p.saldo_a_favor || 0), 0)
+  );
+
   return {
     proveedor,
     rango: { desde, hasta },
     resumen,
+    saldo_a_favor_total,
+    anticipos,
     facturas: facturasPaginadas,
     facturas_todas: facturasAll,
+    facturas_respaldo: facturasRespaldo,
     total_facturas: totalFacturas,
     page,
     page_size: pageSize,
@@ -2579,6 +2753,7 @@ export async function obtenerDetalleConciliacionProveedorMotor(
       String(b.fecha_pago).localeCompare(String(a.fecha_pago))
     ),
     notas_credito: notasCreditoRaw,
+    devoluciones: devolucionesRaw,
     complementos,
   };
 }

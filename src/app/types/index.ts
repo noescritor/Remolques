@@ -275,6 +275,7 @@ export interface Ajustes {
   email?: string;
   sitio_web?: string;
   cuenta_bancaria?: string;
+  cuentas_propias?: string[];
   // Logo de la empresa (Sub-bloque 2R-9)
   logo?: string; // data URL PNG para fondo oscuro (o logo general)
   logo_claro?: string; // data URL PNG opcional para fondo claro

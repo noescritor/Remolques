@@ -434,8 +434,29 @@ export function AjustesForm({ ajustes, onActualizarAjustes }: AjustesFormProps) 
               onChange={(e) => setFormData(prev => ({ ...prev, cuenta_bancaria: e.target.value }))}
               placeholder="Cuenta: 123456789 - Banco XYZ"
             />
-            <p className="text-sm text-gray-500 mt-1">
+            <p className="text-sm text-muted-foreground mt-1">
               Información de cuenta bancaria para transferencias
+            </p>
+          </div>
+
+          <div>
+            <Label>Cuentas propias (una por línea)</Label>
+            <Textarea
+              rows={3}
+              value={(formData.cuentas_propias || []).join('\n')}
+              onChange={(e) =>
+                setFormData(prev => ({
+                  ...prev,
+                  cuentas_propias: e.target.value
+                    .split(/\r?\n/)
+                    .map(s => s.trim())
+                    .filter(Boolean),
+                }))
+              }
+              placeholder={'012345678901234567\n0129876543'}
+            />
+            <p className="text-sm text-muted-foreground mt-1">
+              Cuentas y CLABEs propias de la empresa. Al importar estados de cuenta bancarios, los cargos hacia estas cuentas se marcan automáticamente como Traspaso entre cuentas propias.
             </p>
           </div>
         </CardContent>

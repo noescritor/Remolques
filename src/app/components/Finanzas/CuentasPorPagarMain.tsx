@@ -289,6 +289,48 @@ export function CuentasPorPagarMain(props: CuentasPorPagarMainProps) {
     }
 
     toast.success(`Factura ${payload.folio} registrada`);
+
+    // Bloque 3-B: Verificar si el proveedor tiene anticipos / saldo a favor y ofrecer aplicarlo
+    if (nuevaId && payload.proveedor_id) {
+      try {
+        const mon = (payload.moneda || 'MXN').toUpperCase();
+        const resSf = await fetch(
+          `${BASE_URL}/cxp/proveedores/${payload.proveedor_id}/saldo-a-favor?moneda=${mon}`,
+          { headers: { Authorization: `Bearer ${token}` } }
+        );
+        if (resSf.ok) {
+          const sf = await resSf.json();
+          if (Number(sf?.saldo_a_favor || 0) > 0.005) {
+            const montoFmt = Number(sf.saldo_a_favor).toLocaleString('es-MX', {
+              minimumFractionDigits: 2,
+              maximumFractionDigits: 2,
+            });
+            const aplicar = window.confirm(
+              `Este proveedor tiene $${montoFmt} ${mon} a favor (anticipos). ¿Aplicarlo a este documento?`
+            );
+            if (aplicar) {
+              const resAp = await fetch(`${BASE_URL}/cxp/facturas/${nuevaId}/aplicar-anticipo`, {
+                method: 'POST',
+                headers: {
+                  'Content-Type': 'application/json',
+                  Authorization: `Bearer ${token}`,
+                },
+                body: JSON.stringify({ proveedor_id: payload.proveedor_id, moneda: mon }),
+              });
+              const apJson = await resAp.json().catch(() => ({}));
+              if (resAp.ok && Number(apJson?.monto_aplicado || 0) > 0) {
+                toast.success(`Anticipo aplicado: $${Number(apJson.monto_aplicado).toLocaleString('es-MX', { minimumFractionDigits: 2 })}`);
+              } else if (!resAp.ok) {
+                toast.error(apJson?.error || 'No se pudo aplicar el anticipo');
+              }
+            }
+          }
+        }
+      } catch {
+        // No bloquear el flujo de captura si falla la consulta informativa
+      }
+    }
+
     await Promise.all([fetchFacturas(nuevosFiltros), fetchResumen()]);
   };
 

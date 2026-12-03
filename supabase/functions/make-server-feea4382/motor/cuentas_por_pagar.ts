@@ -93,6 +93,7 @@ export interface RegistrarPagoPayload {
   tipo_cambio?: number | null;
   metodo_pago?: string;
   referencia?: string | null;
+  recibido_por?: string | null;
   complemento_pago?: string | null;
   notas?: string | null;
   asignaciones?: AsignacionPartidaPayload[];
@@ -235,7 +236,7 @@ export async function obtenerResumenCxp(
       .from("v_facturas_proveedor_saldo")
       .select(`
         id, proveedor_id, folio, sucursal, fecha_emision, fecha_vencimiento,
-        moneda, importe, pagado, saldo, estado,
+        moneda, importe, pagado, saldo, estado, tipo_documento,
         proveedor:proveedores(id, nombre, razon_social, rfc, moneda_default, dias_credito, limite_credito, limite_credito_moneda)
       `)
       .eq("organizacion_id", orgId)
@@ -251,10 +252,11 @@ export async function obtenerResumenCxp(
       throw new Error(`Error al consultar facturas: ${errF.message}`);
     }
 
-    const rows = batch || [];
+    const rawRows = batch || [];
+    const rows = rawRows.filter((r: any) => r.tipo_documento !== "respaldo_nota");
     facturasFiltradas.push(...rows);
 
-    if (rows.length < BATCH) {
+    if (rawRows.length < BATCH) {
       break;
     }
     offset += BATCH;
@@ -1015,7 +1017,7 @@ export async function cancelarFactura(
 ) {
   const { data: factura, error: errF } = await supabase
     .from("facturas_proveedor")
-    .select("id, organizacion_id, estado, pagos:pagos_factura(id, monto, anulado)")
+    .select("id, organizacion_id, estado, tipo_documento, pagos:pagos_factura(id, monto, anulado)")
     .eq("id", facturaId)
     .eq("organizacion_id", orgId)
     .single();
@@ -1061,6 +1063,25 @@ export async function cancelarFactura(
       const tieneNotasActivas = ncRes.data.some((na: any) => na?.anulada !== true && na?.nota?.anulada !== true);
       if (tieneNotasActivas) {
         const err: any = new Error("Cancela o reasigna las notas de crédito antes de cancelar la factura");
+        err.status = 409;
+        throw err;
+      }
+    }
+
+    // R5: Bloquear cancelación de una nota de remisión si tiene facturas de respaldo vigentes (y propagar error si falla la consulta)
+    if (factura.tipo_documento === "nota_remision") {
+      const respRes = await supabase
+        .from("facturas_proveedor")
+        .select("id")
+        .eq("organizacion_id", orgId)
+        .eq("nota_remision_id", facturaId)
+        .eq("tipo_documento", "respaldo_nota")
+        .neq("estado", "cancelada");
+      if (respRes?.error) {
+        throw new Error(`Error al verificar facturas de respaldo: ${respRes.error.message || "Error de base de datos"}`);
+      }
+      if (Array.isArray(respRes?.data) && respRes.data.length > 0) {
+        const err: any = new Error("Desvincula las facturas de respaldo antes de cancelar la nota");
         err.status = 409;
         throw err;
       }
@@ -1160,6 +1181,23 @@ export async function registrarPago(
     }
   }
 
+  const metodoLimpio = payload.metodo_pago ? payload.metodo_pago.trim() : "Transferencia";
+  const refLimpia = payload.referencia ? payload.referencia.trim() : null;
+  const recibidoPorLimpio = payload.recibido_por ? payload.recibido_por.trim() : null;
+
+  if (metodoLimpio.toLowerCase() === "efectivo") {
+    if (!refLimpia) {
+      const err: any = new Error("Para pagos en efectivo el folio del recibo es obligatorio");
+      err.status = 400;
+      throw err;
+    }
+    if (!recibidoPorLimpio) {
+      const err: any = new Error("Para pagos en efectivo debes indicar quién recibió el dinero");
+      err.status = 400;
+      throw err;
+    }
+  }
+
   // Llamada a la función PostgreSQL registrar_pago_factura USANDO serviceClient
   const { data: res, error: errRpc } = await serviceClient.rpc("registrar_pago_factura", {
     p_org: orgId,
@@ -1167,11 +1205,12 @@ export async function registrarPago(
     p_fecha: payload.fecha_pago,
     p_monto: montoRedondeado,
     p_tipo_cambio: tcPago,
-    p_metodo: payload.metodo_pago ? payload.metodo_pago.trim() : "Transferencia",
-    p_referencia: payload.referencia ? payload.referencia.trim() : null,
+    p_metodo: metodoLimpio,
+    p_referencia: refLimpia,
     p_complemento: payload.complemento_pago ? payload.complemento_pago.trim() : null,
     p_notas: payload.notas ? payload.notas.trim() : null,
     p_asignaciones: asignacionesRpc,
+    p_recibido_por: recibidoPorLimpio,
   });
 
   if (errRpc) {
@@ -1188,7 +1227,8 @@ export async function registrarPago(
     } else if (
       errCodigo === "excede_saldo" ||
       errCodigo === "excede_saldo_partida" ||
-      errCodigo === "cancelada"
+      errCodigo === "cancelada" ||
+      errCodigo === "es_respaldo_nota"
     ) {
       err.status = 409;
     } else {
@@ -1735,10 +1775,10 @@ export async function obtenerConciliacionProveedor(
     throw err;
   }
 
-  // 2. Facturas del proveedor emitidas <= fechaCorte
-  const { data: facturas, error: errF } = await supabase
+  // 2. Facturas del proveedor emitidas <= fechaCorte (excluyendo respaldo_nota)
+  const { data: facturasRaw, error: errF } = await supabase
     .from("facturas_proveedor")
-    .select("id, folio, sucursal, fecha_emision, fecha_vencimiento, moneda, importe, estado, concepto")
+    .select("id, folio, sucursal, fecha_emision, fecha_vencimiento, moneda, importe, estado, concepto, tipo_documento")
     .eq("organizacion_id", orgId)
     .eq("proveedor_id", proveedorId)
     .lte("fecha_emision", fechaCorte)
@@ -1748,7 +1788,8 @@ export async function obtenerConciliacionProveedor(
     throw new Error(`Error al consultar facturas para conciliación: ${errF.message}`);
   }
 
-  const facturasIds = (facturas || []).map((f: any) => f.id);
+  const facturas = (facturasRaw || []).filter((f: any) => f.tipo_documento !== "respaldo_nota");
+  const facturasIds = facturas.map((f: any) => f.id);
 
   // 3. Pagos de esas facturas con fecha <= fechaCorte
   let pagosValidos: PagoRef[] = [];
@@ -2093,6 +2134,31 @@ export async function guardarFacturaConPartidasMotor(
     }
     if (msg.includes("nuevo_total_menor_que_pagado")) {
       const err: any = new Error("El nuevo importe de la factura no puede ser menor a lo ya pagado o acreditado con notas");
+      err.status = 409;
+      throw err;
+    }
+    if (msg.includes("respaldo_excede_por_facturar")) {
+      const err: any = new Error("El respaldo excede lo pendiente por facturar de la nota");
+      err.status = 409;
+      throw err;
+    }
+    if (msg.includes("respaldo_proveedor_distinto")) {
+      const err: any = new Error("El respaldo debe pertenecer al mismo proveedor de la nota de remisión");
+      err.status = 409;
+      throw err;
+    }
+    if (msg.includes("respaldo_moneda_distinta")) {
+      const err: any = new Error("El respaldo debe tener la misma moneda de la nota de remisión");
+      err.status = 409;
+      throw err;
+    }
+    if (msg.includes("nota_menor_que_respaldos")) {
+      const err: any = new Error("El importe de la nota no puede ser menor a lo ya facturado en respaldos");
+      err.status = 409;
+      throw err;
+    }
+    if (msg.includes("nota_con_respaldos_proveedor") || msg.includes("nota_con_respaldos_moneda")) {
+      const err: any = new Error("Desvincula las facturas de respaldo antes de cambiar proveedor o moneda de la nota");
       err.status = 409;
       throw err;
     }
@@ -2561,7 +2627,7 @@ export async function obtenerReporteFacturacion(
       .select(`
         id, proveedor_id, folio, sucursal, fecha_emision, fecha_vencimiento,
         moneda, importe, pagado, saldo, estado, estado_vencimiento, dias_vencimiento,
-        uuid_fiscal, subtotal, impuestos_trasladados, impuestos_retenidos,
+        uuid_fiscal, subtotal, impuestos_trasladados, impuestos_retenidos, tipo_documento,
         proveedor:proveedores(id, nombre, razon_social, rfc)
       `)
       .eq("organizacion_id", orgId)
@@ -2608,10 +2674,11 @@ export async function obtenerReporteFacturacion(
       throw new Error(`Error al generar reporte de facturación: ${error.message}`);
     }
 
-    const rows = Array.isArray(batch) ? batch : [];
+    const rawRows = Array.isArray(batch) ? batch : [];
+    const rows = rawRows.filter((r: any) => r.tipo_documento !== "respaldo_nota");
     todasRaw.push(...rows);
 
-    if (rows.length < BATCH || typeof q.range !== "function") {
+    if (rawRows.length < BATCH || typeof q.range !== "function") {
       break;
     }
     offset += BATCH;
