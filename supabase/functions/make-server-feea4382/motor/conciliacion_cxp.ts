@@ -1113,6 +1113,7 @@ export interface FilaImportacionPagoInput {
   moneda?: string;
   forma_pago?: string;
   referencia?: string;
+  recibido_por?: string | null;
   notas?: string;
   tipo_cambio?: unknown;
 }
@@ -1128,6 +1129,7 @@ export interface FilaPrevisualizacionPago {
   moneda: "MXN" | "USD";
   forma_pago: string;
   referencia: string | null;
+  recibido_por: string | null;
   notas: string | null;
   tipo_cambio: number | null;
 }
@@ -1221,7 +1223,18 @@ export async function previsualizarImportacionPagosMotor(
 
     const forma_pago = String(raw.forma_pago || "transferencia").trim() || "transferencia";
     const referencia = raw.referencia ? String(raw.referencia).trim() : null;
+    const recibido_por = raw.recibido_por ? String(raw.recibido_por).trim() : null;
     const notas = raw.notas ? String(raw.notas).trim() : null;
+
+    if (forma_pago.toLowerCase() === "efectivo") {
+      if (!referencia) {
+        errores.push("Para pagos en efectivo el folio del recibo es obligatorio");
+      }
+      if (!recibido_por) {
+        errores.push("Para pagos en efectivo debes indicar quién recibió el dinero (columna Recibió)");
+      }
+    }
+
     const tcNum =
       raw.tipo_cambio !== undefined && raw.tipo_cambio !== null && String(raw.tipo_cambio).trim() !== ""
         ? Number(String(raw.tipo_cambio).replace(/,/g, ""))
@@ -1254,6 +1267,7 @@ export async function previsualizarImportacionPagosMotor(
       moneda,
       forma_pago,
       referencia,
+      recibido_por,
       notas,
       tipo_cambio,
     });
@@ -1304,6 +1318,7 @@ export async function importarPagosProveedorMotor(
         tipo_cambio: f.tipo_cambio,
         forma_pago: f.forma_pago,
         referencia: f.referencia,
+        recibido_por: f.recibido_por,
         notas: f.notas,
         aplicar_automatico: true,
       }, serviceClient);

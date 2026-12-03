@@ -352,6 +352,7 @@ export function CxpConciliacionContablePanel({ proveedores }: CxpConciliacionCon
         tipo_cambio: normalizarCol(r, ['tipo de cambio', 'tipo_cambio', 'tc']),
         forma_pago: String(normalizarCol(r, ['forma', 'metodo']) || 'transferencia').trim(),
         referencia: String(normalizarCol(r, ['referencia', 'folio', 'operacion']) || '').trim(),
+        recibido_por: String(normalizarCol(r, ['recibio', 'recibido_por', 'recibido por']) || '').trim(),
         notas: String(normalizarCol(r, ['nota', 'observacion', 'concepto']) || '').trim(),
       }));
 
@@ -1236,7 +1237,7 @@ export function CxpConciliacionContablePanel({ proveedores }: CxpConciliacionCon
           <DialogHeader>
             <DialogTitle>Importar pagos desde Excel o CSV</DialogTitle>
             <DialogDescription>
-              Columnas esperadas: proveedor o RFC, fecha, monto, moneda (MXN/USD), forma de pago y referencia. Los repetidos no se duplican.
+              Columnas esperadas: proveedor o RFC, fecha, monto, moneda (MXN/USD), forma de pago, referencia (folio del recibo en efectivo) y Recibió (obligatorio para pagos en efectivo). Los repetidos no se duplican.
             </DialogDescription>
           </DialogHeader>
           <div className="space-y-4">

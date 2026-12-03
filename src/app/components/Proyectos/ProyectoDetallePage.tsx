@@ -86,6 +86,22 @@ function formatearMoneda(n: number | string | null | undefined, moneda = 'MXN'):
   return num.toLocaleString('es-MX', { style: 'currency', currency: moneda === 'USD' ? 'USD' : 'MXN' });
 }
 
+function formatearFecha(iso?: string | null): string {
+  if (!iso) return '—';
+  const str = String(iso).trim();
+  const match = /^(\d{4})-(\d{2})-(\d{2})/.exec(str);
+  const d = match
+    ? new Date(Date.UTC(Number(match[1]), Number(match[2]) - 1, Number(match[3])))
+    : new Date(str);
+  if (Number.isNaN(d.getTime())) return str;
+  return d.toLocaleDateString('es-MX', {
+    day: '2-digit',
+    month: 'short',
+    year: 'numeric',
+    timeZone: 'UTC',
+  });
+}
+
 function formatearFechaHora(iso?: string | null): string {
   if (!iso) return '—';
   const d = new Date(iso);
@@ -460,7 +476,7 @@ export function ProyectoDetallePage({ clientes = [] }: ProyectoDetallePageProps)
                 {proyecto.fecha_pedido && (
                   <span className="inline-flex items-center gap-1">
                     <Calendar className="w-3.5 h-3.5" />
-                    Pedido: {proyecto.fecha_pedido}
+                    Pedido: {formatearFecha(proyecto.fecha_pedido)}
                   </span>
                 )}
               </div>
@@ -702,7 +718,7 @@ export function ProyectoDetallePage({ clientes = [] }: ProyectoDetallePageProps)
                         Almacén:{' '}
                         {eq.avance_almacen.porcentaje !== null ? `${eq.avance_almacen.porcentaje}%` : 'Sin despiece'}
                       </span>
-                      {eq.fecha_compromiso && <span>Compromiso: {eq.fecha_compromiso}</span>}
+                      {eq.fecha_compromiso && <span>Compromiso: {formatearFecha(eq.fecha_compromiso)}</span>}
                     </div>
                   </div>
                   <div className="flex flex-wrap items-center gap-2 shrink-0">
@@ -744,7 +760,7 @@ export function ProyectoDetallePage({ clientes = [] }: ProyectoDetallePageProps)
                         <Badge variant="outline" className="text-[11px]">v{cot.version || 1}</Badge>
                         <Badge variant="secondary" className="text-[11px]">{cot.estado || 'borrador'}</Badge>
                       </div>
-                      <span className="text-xs text-muted-foreground">{cot.fecha || '—'}</span>
+                      <span className="text-xs text-muted-foreground">{formatearFecha(cot.fecha)}</span>
                     </div>
                     {cot.descripcion && <p className="text-xs text-muted-foreground">{cot.descripcion}</p>}
                     {cot.versiones?.length > 0 && (
@@ -781,7 +797,7 @@ export function ProyectoDetallePage({ clientes = [] }: ProyectoDetallePageProps)
                     <div className="space-y-0.5">
                       <div className="flex items-center gap-2">
                         <span className="font-mono font-semibold text-foreground">{pre.folio || pre.id}</span>
-                        {pre.fecha && <span className="text-muted-foreground">{pre.fecha}</span>}
+                        {pre.fecha && <span className="text-muted-foreground">{formatearFecha(pre.fecha)}</span>}
                       </div>
                       {pre.concepto && <div className="text-muted-foreground">{pre.concepto}</div>}
                     </div>
@@ -813,17 +829,46 @@ export function ProyectoDetallePage({ clientes = [] }: ProyectoDetallePageProps)
                 {detalle.compras.map((cp) => (
                   <div key={cp.id} className="rounded-lg border border-border bg-background p-3 flex flex-wrap items-center justify-between gap-2 text-xs">
                     <div className="space-y-0.5">
-                      <div className="flex items-center gap-2">
+                      <div className="flex flex-wrap items-center gap-2">
                         <span className="font-mono font-semibold text-primary">{cp.folio || cp.id}</span>
                         <Badge variant="secondary" className="text-[11px]">{cp.estado || 'Pendiente'}</Badge>
+                        {cp.cotizacion_id && (
+                          <Badge
+                            variant="outline"
+                            className="text-[10px]"
+                            title="Esta compra viene de una cotización del proyecto. Para quitarla, quita la cotización de la orden de compra."
+                          >
+                            Por cotización
+                          </Badge>
+                        )}
                       </div>
                       <div className="text-muted-foreground">
                         Proveedor: {cp.proveedor?.nombre || '—'} · Partidas: {(cp.items || []).length}
                       </div>
                     </div>
-                    {permisos.puede_ver_costos && cp.total !== undefined && (
-                      <div className="font-semibold text-foreground">{formatearMoneda(cp.total)}</div>
-                    )}
+                    <div className="flex items-center gap-2">
+                      {permisos.puede_ver_costos && cp.total !== undefined && (
+                        <div className="font-semibold text-foreground">{formatearMoneda(cp.total)}</div>
+                      )}
+                      {proyecto.estado === 'activo' && !cp.cotizacion_id && (
+                        <Button
+                          size="sm"
+                          variant="ghost"
+                          className="h-7 text-xs text-muted-foreground hover:text-destructive"
+                          onClick={async () => {
+                            try {
+                              await proyectosApi.asociarCompra(proyecto.id, { compra_id: cp.id, desasociar: true });
+                              toast.success(`Compra ${cp.folio || ''} desasociada del proyecto.`);
+                              await cargarDetalle();
+                            } catch (err: any) {
+                              toast.error(err?.message || 'No se pudo desasociar la compra.');
+                            }
+                          }}
+                        >
+                          Desasociar
+                        </Button>
+                      )}
+                    </div>
                   </div>
                 ))}
               </div>
@@ -849,7 +894,7 @@ export function ProyectoDetallePage({ clientes = [] }: ProyectoDetallePageProps)
                         <Badge variant="secondary" className="text-[10px]">{fp.estado || 'activa'}</Badge>
                       </div>
                       <div className="text-muted-foreground">
-                        Proveedor: {fp.proveedor?.nombre || '—'} · Emisión: {fp.fecha_emision || '—'}
+                        Proveedor: {fp.proveedor?.nombre || '—'} · Emisión: {formatearFecha(fp.fecha_emision)}
                       </div>
                     </div>
                     {permisos.puede_ver_costos && fp.importe !== undefined && (
@@ -935,7 +980,7 @@ export function ProyectoDetallePage({ clientes = [] }: ProyectoDetallePageProps)
                       {(fc.serie || fc.folio) && (
                         <span>Folio: {[fc.serie, fc.folio].filter(Boolean).join('-')}</span>
                       )}
-                      <span>Emisión: {fc.fecha_emision}</span>
+                      <span>Emisión: {formatearFecha(fc.fecha_emision)}</span>
                       {fc.rfc_receptor && <span className="font-mono">Receptor: {fc.rfc_receptor}</span>}
                     </div>
                     {fc.estado === 'cancelada' && fc.motivo_cancelacion && (

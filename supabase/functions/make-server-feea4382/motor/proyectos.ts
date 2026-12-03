@@ -945,7 +945,12 @@ export async function obtenerBitacoraProyectoMotor(
 
   const equipos = eqRes.data || [];
   const ordenIds = equipos.map((e: any) => e.id);
-  const cotIds = (cotRes.data || []).map((c: any) => c.id);
+  const cotizacionesProyecto = cotRes.data || [];
+  const cotIds = cotizacionesProyecto.map((c: any) => c.id);
+  const cotFolioMap = new Map<string, string>();
+  for (const c of cotizacionesProyecto) {
+    if (c.id && c.folio) cotFolioMap.set(String(c.id), String(c.folio));
+  }
   const eqLabel = new Map<string, string>();
   for (const e of equipos) eqLabel.set(String(e.id), e.nomenclatura_id || e.etiqueta || String(e.id));
 
@@ -1009,12 +1014,13 @@ export async function obtenerBitacoraProyectoMotor(
       .in("cotizacion_id", cotIds);
     if (errCotEv) throw errCotEv;
     for (const ce of cotEvs || []) {
+      const cotLabel = cotFolioMap.get(String(ce.cotizacion_id)) || ce.cotizacion_id;
       eventos.push({
         id: `cot-${ce.id}`,
         tipo: "cotizacion",
         fecha: ce.created_at,
         titulo: `Cotización: ${ce.evento}`,
-        descripcion: `Cotización ${ce.cotizacion_id}`,
+        descripcion: `Cotización ${cotLabel}`,
         orden_trabajo_id: null,
         equipo_label: null,
       });
@@ -1702,7 +1708,7 @@ export async function asociarCompraProyectoMotor(
 
   const { data: compra, error: errComp } = await serviceClient
     .from("compras_proveedor")
-    .select("id, folio, proyecto_id, orden_trabajo_id")
+    .select("id, folio, proyecto_id, orden_trabajo_id, cotizacion_id")
     .eq("id", compraId)
     .eq("organizacion_id", orgId)
     .maybeSingle();
@@ -1713,6 +1719,13 @@ export async function asociarCompraProyectoMotor(
   }
 
   if (payload?.desasociar) {
+    if (compra.cotizacion_id) {
+      throw new ProyectosError(
+        409,
+        "compra_por_cotizacion",
+        "Esta compra viene de una cotización del proyecto. Para quitarla, quita la cotización de la orden de compra.",
+      );
+    }
     if (compra.proyecto_id !== proyectoId) {
       throw new ProyectosError(409, "compra_no_asociada", "Esta compra no está asociada a este proyecto.");
     }
