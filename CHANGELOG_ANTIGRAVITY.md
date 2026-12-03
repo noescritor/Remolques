@@ -3,6 +3,12 @@
 Bitácora obligatoria para cualquier cambio hecho con Antigravity o Claude Code.
 Formato: entradas nuevas **arriba**.
 
+## 2026-12-03 - Hotfix: la ruta de pago de factura descartaba `recibido_por`
+**Herramienta:** Claude Code  
+**Tipo:** fix (la ruta `POST /cxp/facturas/:id/pagos` en `index.ts` arma su propio payload y no copiaba `recibido_por`; todo pago en Efectivo fallaba con "debes indicar quién recibió el dinero" aunque el modal lo mandara. Se agrega el campo y una prueba de la ruta real `pago_efectivo_rutas.test.ts`)  
+**Rama:** `hotfix-recibido-por-ruta-2026-12-03`  
+**Despliegue:** sin SQL; Rebuild de `remolques-api`.
+
 ## 2026-12-03 - Módulo Proyectos: Bloque T · Ronda 2 (C1–C8, N1–N4)
 **Herramienta:** Antigravity  
 **Tipo:** fix (C1: alineación completa a columnas reales de `proyectos_pedido`, `proyecto_facturas_cliente`, `proyecto_eventos`, `clientes`, `facturas_proveedor`, `presupuestos`, `v_orden_despiece_avance`, `orden_despiece_entregas`, `orden_calidad_inspecciones`, `orden_cambios`, `historial_fases`; agregadas `origen`/`iva`/`rfc_emisor`/`notas` en `proyecto_facturas_cliente`; módulo puro compartido `src/app/utils/presupuestoProyecto.ts` + `Dockerfile.backend`; ocultamiento de `importe`/`tipo_cambio_emision`/`datos` para rol `usuario`; aviso de receptor por nombre normalizado; C2: revisión de `error` en todas las consultas del detalle y bitácora con `secciones_con_error`/`errores_secciones` y botón Reintentar en UI; C3: simulador estricto en `proyectos.test.ts` que rechaza columnas inexistentes con `42703` + verificación real en PG17 `rev_proy` y `revisar_columnas.py` con salida vacía; C4: trigger `trg_compras_proveedor_heredar_proyecto` + inclusión de compras por `cotizacion_id` en detalle/listado; C5: validación de proyecto/estado/equipo/cotización en `compras_recepcion.ts`; C6: bloqueo `409` con folio al intentar ligar directo una factura ya vinculada por su compra; C7: `ProyectoSelectorBuscable.tsx` remoto sin `limite: 200` en `NuevoEquipoModal.tsx`, `ProyectoDetallePage.tsx` y modal `"Nueva orden de compra"` en `ComprasProveedorList.tsx`; C8: reporte corregido; N1: `FOR UPDATE` en cotización raíz; N2: mover equipo mueve sus compras y facturas cliente; N3: sin folio fallback)  

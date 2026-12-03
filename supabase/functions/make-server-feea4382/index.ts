@@ -4528,6 +4528,7 @@ app.post("/cxp/facturas/:id/pagos", async (c) => {
       tipo_cambio: body.tipo_cambio !== undefined ? body.tipo_cambio : null,
       metodo_pago: body.metodo_pago || "Transferencia",
       referencia: body.referencia || null,
+      recibido_por: body.recibido_por || null,
       complemento_pago: body.complemento_pago || null,
       notas: body.notas || null,
       asignaciones: body.asignaciones || null,
