@@ -237,6 +237,22 @@ import {
   crearCompraProveedorMotor,
   actualizarCompraProveedorMotor,
 } from "./motor/compras_recepcion.ts";
+import {
+  ProyectosError,
+  listarProyectosMotor,
+  obtenerDetalleProyectoMotor,
+  obtenerBitacoraProyectoMotor,
+  crearProyectoMotor,
+  actualizarProyectoMotor,
+  cambiarEstadoProyectoMotor,
+  moverEquipoProyectoMotor,
+  fusionarProyectosMotor,
+  asociarCotizacionProyectoMotor,
+  asociarCompraProyectoMotor,
+  asociarFacturaProveedorProyectoMotor,
+  registrarFacturaClienteMotor,
+  cancelarFacturaClienteMotor,
+} from "./motor/proyectos.ts";
 
 import { Cliente, Cotizacion, ItemCotizacion, Producto, EstadoCotizacion, Ajustes, Pago, Plantilla } from "../../../src/app/types/index.ts";
 
@@ -3524,6 +3540,7 @@ app.get("/compras-proveedor", async (c) => {
 app.post("/compras-proveedor", async (c) => {
   try {
     const supabase = c.get("supabase") as SupabaseClient;
+    const serviceClient = getServiceClient();
     const orgId = c.get("organizacionId");
     const userId = c.get("user")?.id || null;
     const payload = await c.req.json();
@@ -3534,6 +3551,7 @@ app.post("/compras-proveedor", async (c) => {
       userId,
       payload,
       registrarEvento,
+      serviceClient,
     );
     return c.json(compra);
   } catch (err: any) {
@@ -5628,6 +5646,249 @@ app.get("/recetas/:modeloId/historial", async (c) => {
   }
 });
 
+
+// ============================================================================
+// MÓDULO PROYECTOS — BLOQUE T (TRAZABILIDAD)
+// ============================================================================
+
+function responderErrorProyecto(c: any, err: any, contexto: string) {
+  if (err instanceof ProyectosError) {
+    return c.json({ error: err.message, codigo: err.codigo }, err.status as any);
+  }
+  console.error(`[${contexto}] Error inesperado:`, err);
+  return c.json(
+    { error: err?.message || "Error interno en módulo Proyectos.", codigo: "error_interno" },
+    500,
+  );
+}
+
+app.get("/proyectos", async (c) => {
+  try {
+    const supabase = (c as any).get("supabase") as any;
+    const serviceClient = getServiceClient();
+    const orgId = (c as any).get("organizacionId") as string;
+    void supabase;
+
+    const resultado = await listarProyectosMotor(serviceClient, orgId, {
+      estado: c.req.query("estado") || undefined,
+      cliente_id: c.req.query("cliente_id") || undefined,
+      origen: c.req.query("origen") || undefined,
+      busqueda: c.req.query("busqueda") || undefined,
+      pagina: c.req.query("pagina") ? Number(c.req.query("pagina")) : 1,
+      limite: c.req.query("limite") ? Number(c.req.query("limite")) : 50,
+      incluir_fusionados: c.req.query("incluir_fusionados") === "true",
+    });
+    return c.json(resultado);
+  } catch (err: any) {
+    return responderErrorProyecto(c, err, "GET /proyectos");
+  }
+});
+
+app.post("/proyectos", async (c) => {
+  try {
+    const supabase = (c as any).get("supabase") as any;
+    const serviceClient = getServiceClient();
+    const orgId = (c as any).get("organizacionId") as string;
+    const userId = (c as any).get("user")?.id || null;
+    void supabase;
+
+    const payload = await c.req.json();
+    const proyecto = await crearProyectoMotor(serviceClient, orgId, userId, payload);
+    return c.json(proyecto, 201);
+  } catch (err: any) {
+    return responderErrorProyecto(c, err, "POST /proyectos");
+  }
+});
+
+app.get("/proyectos/:id", async (c) => {
+  try {
+    const supabase = (c as any).get("supabase") as any;
+    const serviceClient = getServiceClient();
+    const orgId = (c as any).get("organizacionId") as string;
+    const userId = (c as any).get("user")?.id || null;
+    void supabase;
+
+    const id = c.req.param("id");
+    const detalle = await obtenerDetalleProyectoMotor(serviceClient, orgId, id, userId);
+    return c.json(detalle);
+  } catch (err: any) {
+    return responderErrorProyecto(c, err, "GET /proyectos/:id");
+  }
+});
+
+app.put("/proyectos/:id", async (c) => {
+  try {
+    const supabase = (c as any).get("supabase") as any;
+    const serviceClient = getServiceClient();
+    const orgId = (c as any).get("organizacionId") as string;
+    const userId = (c as any).get("user")?.id || null;
+    void supabase;
+
+    const id = c.req.param("id");
+    const payload = await c.req.json();
+    const proyecto = await actualizarProyectoMotor(serviceClient, orgId, id, userId, payload);
+    return c.json(proyecto);
+  } catch (err: any) {
+    return responderErrorProyecto(c, err, "PUT /proyectos/:id");
+  }
+});
+
+app.put("/proyectos/:id/estado", async (c) => {
+  try {
+    const supabase = (c as any).get("supabase") as any;
+    const serviceClient = getServiceClient();
+    const orgId = (c as any).get("organizacionId") as string;
+    const userId = (c as any).get("user")?.id || null;
+    void supabase;
+
+    const id = c.req.param("id");
+    const payload = await c.req.json();
+    const proyecto = await cambiarEstadoProyectoMotor(serviceClient, orgId, id, userId, payload);
+    return c.json(proyecto);
+  } catch (err: any) {
+    return responderErrorProyecto(c, err, "PUT /proyectos/:id/estado");
+  }
+});
+
+app.get("/proyectos/:id/bitacora", async (c) => {
+  try {
+    const supabase = (c as any).get("supabase") as any;
+    const serviceClient = getServiceClient();
+    const orgId = (c as any).get("organizacionId") as string;
+    const userId = (c as any).get("user")?.id || null;
+    void supabase;
+
+    const id = c.req.param("id");
+    const bitacora = await obtenerBitacoraProyectoMotor(serviceClient, orgId, id, userId, {
+      tipo: c.req.query("tipo") || undefined,
+      orden_trabajo_id: c.req.query("orden_trabajo_id") || undefined,
+      pagina: c.req.query("pagina") ? Number(c.req.query("pagina")) : 1,
+      limite: c.req.query("limite") ? Number(c.req.query("limite")) : 50,
+    });
+    return c.json(bitacora);
+  } catch (err: any) {
+    return responderErrorProyecto(c, err, "GET /proyectos/:id/bitacora");
+  }
+});
+
+app.post("/proyectos/:id/equipos", async (c) => {
+  try {
+    const supabase = (c as any).get("supabase") as any;
+    const serviceClient = getServiceClient();
+    const orgId = (c as any).get("organizacionId") as string;
+    const userId = (c as any).get("user")?.id || null;
+    void supabase;
+
+    const id = c.req.param("id");
+    const payload = await c.req.json();
+    const res = await moverEquipoProyectoMotor(serviceClient, orgId, id, userId, payload);
+    return c.json(res);
+  } catch (err: any) {
+    return responderErrorProyecto(c, err, "POST /proyectos/:id/equipos");
+  }
+});
+
+app.post("/proyectos/:id/fusionar", async (c) => {
+  try {
+    const supabase = (c as any).get("supabase") as any;
+    const serviceClient = getServiceClient();
+    const orgId = (c as any).get("organizacionId") as string;
+    const userId = (c as any).get("user")?.id || null;
+    void supabase;
+
+    const id = c.req.param("id");
+    const payload = await c.req.json();
+    const res = await fusionarProyectosMotor(serviceClient, orgId, id, userId, payload);
+    return c.json(res);
+  } catch (err: any) {
+    return responderErrorProyecto(c, err, "POST /proyectos/:id/fusionar");
+  }
+});
+
+app.post("/proyectos/:id/cotizaciones", async (c) => {
+  try {
+    const supabase = (c as any).get("supabase") as any;
+    const serviceClient = getServiceClient();
+    const orgId = (c as any).get("organizacionId") as string;
+    const userId = (c as any).get("user")?.id || null;
+    void supabase;
+
+    const id = c.req.param("id");
+    const payload = await c.req.json();
+    const res = await asociarCotizacionProyectoMotor(serviceClient, orgId, id, userId, payload);
+    return c.json(res);
+  } catch (err: any) {
+    return responderErrorProyecto(c, err, "POST /proyectos/:id/cotizaciones");
+  }
+});
+
+app.post("/proyectos/:id/compras", async (c) => {
+  try {
+    const supabase = (c as any).get("supabase") as any;
+    const serviceClient = getServiceClient();
+    const orgId = (c as any).get("organizacionId") as string;
+    const userId = (c as any).get("user")?.id || null;
+    void supabase;
+
+    const id = c.req.param("id");
+    const payload = await c.req.json();
+    const res = await asociarCompraProyectoMotor(serviceClient, orgId, id, userId, payload);
+    return c.json(res);
+  } catch (err: any) {
+    return responderErrorProyecto(c, err, "POST /proyectos/:id/compras");
+  }
+});
+
+app.post("/proyectos/:id/facturas-proveedor", async (c) => {
+  try {
+    const supabase = (c as any).get("supabase") as any;
+    const serviceClient = getServiceClient();
+    const orgId = (c as any).get("organizacionId") as string;
+    const userId = (c as any).get("user")?.id || null;
+    void supabase;
+
+    const id = c.req.param("id");
+    const payload = await c.req.json();
+    const res = await asociarFacturaProveedorProyectoMotor(serviceClient, orgId, id, userId, payload);
+    return c.json(res);
+  } catch (err: any) {
+    return responderErrorProyecto(c, err, "POST /proyectos/:id/facturas-proveedor");
+  }
+});
+
+app.post("/proyectos/:id/facturas-cliente", async (c) => {
+  try {
+    const supabase = (c as any).get("supabase") as any;
+    const serviceClient = getServiceClient();
+    const orgId = (c as any).get("organizacionId") as string;
+    const userId = (c as any).get("user")?.id || null;
+    void supabase;
+
+    const id = c.req.param("id");
+    const payload = await c.req.json();
+    const res = await registrarFacturaClienteMotor(serviceClient, orgId, id, userId, payload);
+    return c.json(res, 201);
+  } catch (err: any) {
+    return responderErrorProyecto(c, err, "POST /proyectos/:id/facturas-cliente");
+  }
+});
+
+app.put("/proyecto-facturas-cliente/:id/cancelar", async (c) => {
+  try {
+    const supabase = (c as any).get("supabase") as any;
+    const serviceClient = getServiceClient();
+    const orgId = (c as any).get("organizacionId") as string;
+    const userId = (c as any).get("user")?.id || null;
+    void supabase;
+
+    const id = c.req.param("id");
+    const payload = await c.req.json();
+    const res = await cancelarFacturaClienteMotor(serviceClient, orgId, id, userId, payload);
+    return c.json(res);
+  } catch (err: any) {
+    return responderErrorProyecto(c, err, "PUT /proyecto-facturas-cliente/:id/cancelar");
+  }
+});
 
 export { app };
 

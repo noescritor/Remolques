@@ -499,6 +499,14 @@ export function ExpedienteEquipoPage({
                   <Badge variant="secondary" className="text-[11px]">
                     {orden.estado || 'Pendiente'}
                   </Badge>
+                  {(orden as any).proyecto_id && (
+                    <Link
+                      to={`/proyectos/${(orden as any).proyecto_id}`}
+                      className="inline-flex items-center gap-1 rounded-md border border-primary/40 bg-primary/10 px-2 py-0.5 text-[11px] font-medium text-primary hover:bg-primary/20 transition-colors"
+                    >
+                      Ver proyecto <ExternalLink className="w-3 h-3" />
+                    </Link>
+                  )}
                   {faseActualTablero ? (
                     <Badge variant="outline" className="text-[11px] border-primary/40 text-primary">
                       Tablero: en {faseActualTablero.nombre}

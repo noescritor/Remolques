@@ -141,6 +141,7 @@ export async function crearOrdenProduccion(
     modelo?: string;
     etiqueta?: string;
     cliente_id?: string | null;
+    proyecto_id?: string | null;
     fecha_compromiso?: string | null;
     fecha_pedido?: string | null;
     caracteristicas?: any;

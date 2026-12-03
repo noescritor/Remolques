@@ -6,6 +6,8 @@ const CAMPOS_EDITABLES_COMPRA = new Set([
   "estado",
   "proveedor_id",
   "cotizacion_id",
+  "proyecto_id",
+  "orden_trabajo_id",
   "fecha",
   "fecha_vencimiento_pago",
 ]);
@@ -149,6 +151,94 @@ export function validarPartidasCompraNueva(items: unknown): PartidaCompraInput[]
   });
 }
 
+async function validarProyectoYEquipoCompra(
+  client: SupabaseClient,
+  orgId: string,
+  opts: {
+    proyecto_id?: string | null;
+    orden_trabajo_id?: string | null;
+    cotizacion_id?: string | null;
+  },
+): Promise<{ proyecto_id: string | null; orden_trabajo_id: string | null }> {
+  let proyectoId = opts.proyecto_id ? String(opts.proyecto_id).trim() : null;
+  const ordenId = opts.orden_trabajo_id ? String(opts.orden_trabajo_id).trim() : null;
+  const cotId = opts.cotizacion_id ? String(opts.cotizacion_id).trim() : null;
+
+  if (!proyectoId && !ordenId) {
+    return { proyecto_id: null, orden_trabajo_id: null };
+  }
+
+  if (proyectoId) {
+    if (!UUID_RE.test(proyectoId)) {
+      throw new ComprasRecepcionError(404, "proyecto_no_encontrado", "El proyecto seleccionado no existe o pertenece a otra organización.");
+    }
+    const { data: proy, error: errProy } = await client
+      .from("proyectos_pedido")
+      .select("id, estado")
+      .eq("id", proyectoId)
+      .eq("organizacion_id", orgId)
+      .maybeSingle();
+    if (errProy) {
+      throw new ComprasRecepcionError(500, "error_consulta_proyecto", "No se pudo validar el proyecto de la compra.");
+    }
+    if (!proy) {
+      throw new ComprasRecepcionError(404, "proyecto_no_encontrado", "El proyecto seleccionado no existe o pertenece a otra organización.");
+    }
+    if (proy.estado === "fusionado" || proy.estado === "cancelado") {
+      throw new ComprasRecepcionError(
+        409,
+        "proyecto_estado_invalido",
+        `El proyecto está ${proy.estado} y no admite nuevas compras.`,
+      );
+    }
+  }
+
+  if (cotId && proyectoId) {
+    const { data: cot, error: errCot } = await client
+      .from("cotizaciones")
+      .select("id, proyecto_id")
+      .eq("id", cotId)
+      .eq("organizacion_id", orgId)
+      .maybeSingle();
+    if (errCot) {
+      throw new ComprasRecepcionError(500, "error_consulta_cotizacion", "No se pudo validar la cotización de la compra.");
+    }
+    if (cot?.proyecto_id && String(cot.proyecto_id) !== proyectoId) {
+      throw new ComprasRecepcionError(
+        409,
+        "proyecto_cotizacion_distinto",
+        "El proyecto indicado no coincide con el proyecto de la cotización asociada.",
+      );
+    }
+  }
+
+  if (ordenId) {
+    if (!UUID_RE.test(ordenId)) {
+      throw new ComprasRecepcionError(400, "equipo_no_pertenece_proyecto", "El identificador del equipo no es válido.");
+    }
+    const { data: orden, error: errOrd } = await client
+      .from("ordenes_trabajo")
+      .select("id, proyecto_id")
+      .eq("id", ordenId)
+      .eq("organizacion_id", orgId)
+      .maybeSingle();
+    if (errOrd) {
+      throw new ComprasRecepcionError(500, "error_consulta_equipo", "No se pudo validar el equipo de la compra.");
+    }
+    if (!orden) {
+      throw new ComprasRecepcionError(400, "equipo_no_pertenece_proyecto", "El equipo seleccionado no existe o no pertenece al proyecto.");
+    }
+    if (proyectoId && String(orden.proyecto_id || "") !== proyectoId) {
+      throw new ComprasRecepcionError(400, "equipo_no_pertenece_proyecto", "El equipo seleccionado no pertenece al proyecto indicado.");
+    }
+    if (!proyectoId && orden.proyecto_id) {
+      proyectoId = String(orden.proyecto_id);
+    }
+  }
+
+  return { proyecto_id: proyectoId, orden_trabajo_id: ordenId };
+}
+
 export async function crearCompraProveedorMotor(
   supabase: SupabaseClient,
   orgId: string,
@@ -158,6 +248,7 @@ export async function crearCompraProveedorMotor(
     sb: SupabaseClient,
     ev: { cotizacion_id: string; organizacion_id: string; evento: string; usuario_id: string | null },
   ) => Promise<void>,
+  serviceClient?: SupabaseClient,
 ) {
   const partidas = validarPartidasCompraNueva(payload?.items);
 
@@ -185,6 +276,12 @@ export async function crearCompraProveedorMotor(
 
   // Lista blanca para creación (siempre arranca en Pendiente)
   const campos = sanitizarCamposCompraUpdate(payload);
+  const validacionProy = await validarProyectoYEquipoCompra(serviceClient || supabase, orgId, {
+    proyecto_id: (campos.proyecto_id as string | null) ?? null,
+    orden_trabajo_id: (campos.orden_trabajo_id as string | null) ?? null,
+    cotizacion_id: (campos.cotizacion_id as string | null) ?? null,
+  });
+
   const compraData: Record<string, unknown> = {
     proveedor_id: campos.proveedor_id ?? null,
     cotizacion_id: campos.cotizacion_id ?? null,
@@ -193,6 +290,12 @@ export async function crearCompraProveedorMotor(
     estado: "Pendiente",
     organizacion_id: orgId,
   };
+  if (validacionProy.proyecto_id) {
+    compraData.proyecto_id = validacionProy.proyecto_id;
+  }
+  if (validacionProy.orden_trabajo_id) {
+    compraData.orden_trabajo_id = validacionProy.orden_trabajo_id;
+  }
   if (compraData.fecha === undefined) delete compraData.fecha;
 
   // Generar folio MAX+1
@@ -306,6 +409,25 @@ export async function actualizarCompraProveedorMotor(
 
   const campos = sanitizarCamposCompraUpdate(payload);
   validarTransicionEstadoCompra(String(prevCompra.estado), campos.estado);
+
+  if (
+    campos.proyecto_id !== undefined ||
+    campos.orden_trabajo_id !== undefined ||
+    campos.cotizacion_id !== undefined
+  ) {
+    const proyEfectivo =
+      campos.proyecto_id !== undefined ? (campos.proyecto_id as string | null) : (prevCompra.proyecto_id ?? null);
+    const ordenEfectiva =
+      campos.orden_trabajo_id !== undefined ? (campos.orden_trabajo_id as string | null) : (prevCompra.orden_trabajo_id ?? null);
+    const cotEfectiva =
+      campos.cotizacion_id !== undefined ? (campos.cotizacion_id as string | null) : (prevCompra.cotizacion_id ?? null);
+
+    await validarProyectoYEquipoCompra(serviceClient || supabase, orgId, {
+      proyecto_id: proyEfectivo,
+      orden_trabajo_id: ordenEfectiva,
+      cotizacion_id: cotEfectiva,
+    });
+  }
 
   const esRecepcion = campos.estado === "Recibida";
   const { estado: _est, ...otrosCampos } = campos;

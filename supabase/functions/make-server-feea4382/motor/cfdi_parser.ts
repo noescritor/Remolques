@@ -82,8 +82,23 @@ function parseNumero(val: string | null, def = 0): number {
   return Number.isFinite(num) ? Math.round((num + Number.EPSILON) * 100) / 100 : def;
 }
 
-export function parsearCFDI(xmlStr: string, rfcOrganizacionEsperado?: string): CFDIParseado {
+export interface OpcionesParseoCFDI {
+  validarComo?: 'receptor' | 'emisor';
+  tiposPermitidos?: string[];
+}
+
+export function parsearCFDI(
+  xmlStr: string,
+  rfcOrganizacionEsperado?: string,
+  opciones?: OpcionesParseoCFDI,
+): CFDIParseado {
   validarSeguridadXML(xmlStr);
+  const validarComo = opciones?.validarComo ?? 'receptor';
+  const tiposPermitidos = opciones?.tiposPermitidos
+    ? opciones.tiposPermitidos.map((t) => t.toUpperCase())
+    : validarComo === 'emisor'
+    ? ['I', 'E']
+    : ['I'];
 
   // 1. Extraer etiqueta Comprobante
   const compMatch = xmlStr.match(/<(?:\w+:)?Comprobante\b([^>]*)/i);
@@ -137,51 +152,53 @@ export function parsearCFDI(xmlStr: string, rfcOrganizacionEsperado?: string): C
   const tipoComprobante = (getAttr(compAttrs, 'TipoDeComprobante') || 'I').toUpperCase();
 
   // Filtrado por tipo de comprobante
-  if (tipoComprobante === 'E') {
-    return {
-      ok: false,
-      version,
-      tipo_comprobante: 'E',
-      uuid_fiscal: '',
-      fecha_emision: '',
-      moneda: 'MXN',
-      tipo_cambio: 1,
-      subtotal: 0,
-      descuento: 0,
-      impuestos_trasladados: 0,
-      impuestos_retenidos: 0,
-      total: 0,
-      emisor: { rfc: '', nombre: '' },
-      receptor: { rfc: '', nombre: '' },
-      conceptos: [],
-      impuestos: [],
-      error: 'Nota de crédito (egreso), no importada como factura de proveedor',
-    };
-  }
+  if (!tiposPermitidos.includes(tipoComprobante)) {
+    if (tipoComprobante === 'E') {
+      return {
+        ok: false,
+        version,
+        tipo_comprobante: 'E',
+        uuid_fiscal: '',
+        fecha_emision: '',
+        moneda: 'MXN',
+        tipo_cambio: 1,
+        subtotal: 0,
+        descuento: 0,
+        impuestos_trasladados: 0,
+        impuestos_retenidos: 0,
+        total: 0,
+        emisor: { rfc: '', nombre: '' },
+        receptor: { rfc: '', nombre: '' },
+        conceptos: [],
+        impuestos: [],
+        error: 'Nota de crédito (egreso), no importada como factura de proveedor',
+      };
+    }
 
-  if (tipoComprobante === 'P') {
-    return {
-      ok: false,
-      version,
-      tipo_comprobante: 'P',
-      uuid_fiscal: '',
-      fecha_emision: '',
-      moneda: 'MXN',
-      tipo_cambio: 1,
-      subtotal: 0,
-      descuento: 0,
-      impuestos_trasladados: 0,
-      impuestos_retenidos: 0,
-      total: 0,
-      emisor: { rfc: '', nombre: '' },
-      receptor: { rfc: '', nombre: '' },
-      conceptos: [],
-      impuestos: [],
-      error: 'Complemento para recepción de pagos, no importado como factura de proveedor',
-    };
-  }
+    if (tipoComprobante === 'P') {
+      return {
+        ok: false,
+        version,
+        tipo_comprobante: 'P',
+        uuid_fiscal: '',
+        fecha_emision: '',
+        moneda: 'MXN',
+        tipo_cambio: 1,
+        subtotal: 0,
+        descuento: 0,
+        impuestos_trasladados: 0,
+        impuestos_retenidos: 0,
+        total: 0,
+        emisor: { rfc: '', nombre: '' },
+        receptor: { rfc: '', nombre: '' },
+        conceptos: [],
+        impuestos: [],
+        error: validarComo === 'emisor'
+          ? 'Complemento para recepción de pagos (tipo P), no permitido como factura al cliente'
+          : 'Complemento para recepción de pagos, no importado como factura de proveedor',
+      };
+    }
 
-  if (tipoComprobante !== 'I') {
     return {
       ok: false,
       version,
@@ -199,7 +216,9 @@ export function parsearCFDI(xmlStr: string, rfcOrganizacionEsperado?: string): C
       receptor: { rfc: '', nombre: '' },
       conceptos: [],
       impuestos: [],
-      error: `Tipo de comprobante no soportado (${tipoComprobante}). Solo se admiten facturas de ingreso (I)`,
+      error: validarComo === 'emisor'
+        ? `Tipo de comprobante no permitido (${tipoComprobante}). Solo se admiten: ${tiposPermitidos.join(', ')}`
+        : `Tipo de comprobante no soportado (${tipoComprobante}). Solo se admiten facturas de ingreso (I)`,
     };
   }
 
@@ -282,7 +301,32 @@ export function parsearCFDI(xmlStr: string, rfcOrganizacionEsperado?: string): C
     advertencias.push('Factura en USD sin tipo de cambio especificado en el comprobante (se requiere tipo de cambio manual)');
   }
 
-  if (rfcOrganizacionEsperado && rfcReceptor && rfcReceptor !== rfcOrganizacionEsperado.toUpperCase().trim()) {
+  if (validarComo === 'emisor') {
+    if (rfcOrganizacionEsperado) {
+      const rfcEsp = rfcOrganizacionEsperado.toUpperCase().trim();
+      if (!rfcEmisor || rfcEmisor !== rfcEsp) {
+        return {
+          ok: false,
+          version,
+          tipo_comprobante: tipoComprobante,
+          uuid_fiscal: uuidFiscal,
+          fecha_emision: fechaEmision,
+          moneda,
+          tipo_cambio: tipoCambio,
+          subtotal: 0,
+          descuento: 0,
+          impuestos_trasladados: 0,
+          impuestos_retenidos: 0,
+          total: 0,
+          emisor: { rfc: rfcEmisor, nombre: nombreEmisor, regimen_fiscal: regimenFiscal },
+          receptor: { rfc: rfcReceptor, nombre: nombreReceptor, uso_cfdi: usoCFDI },
+          conceptos: [],
+          impuestos: [],
+          error: `El RFC del emisor (${rfcEmisor || 'vacío'}) no coincide con el RFC de la empresa (${rfcEsp})`,
+        };
+      }
+    }
+  } else if (rfcOrganizacionEsperado && rfcReceptor && rfcReceptor !== rfcOrganizacionEsperado.toUpperCase().trim()) {
     advertencias.push(`El RFC del receptor (${rfcReceptor}) no coincide con el RFC de la empresa (${rfcOrganizacionEsperado.toUpperCase().trim()})`);
   }
 
