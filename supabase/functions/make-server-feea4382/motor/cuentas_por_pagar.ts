@@ -252,10 +252,11 @@ export async function obtenerResumenCxp(
       throw new Error(`Error al consultar facturas: ${errF.message}`);
     }
 
-    const rows = (batch || []).filter((r: any) => r.tipo_documento !== "respaldo_nota");
+    const rawRows = batch || [];
+    const rows = rawRows.filter((r: any) => r.tipo_documento !== "respaldo_nota");
     facturasFiltradas.push(...rows);
 
-    if (rows.length < BATCH) {
+    if (rawRows.length < BATCH) {
       break;
     }
     offset += BATCH;
@@ -1016,7 +1017,7 @@ export async function cancelarFactura(
 ) {
   const { data: factura, error: errF } = await supabase
     .from("facturas_proveedor")
-    .select("id, organizacion_id, estado, pagos:pagos_factura(id, monto, anulado)")
+    .select("id, organizacion_id, estado, tipo_documento, pagos:pagos_factura(id, monto, anulado)")
     .eq("id", facturaId)
     .eq("organizacion_id", orgId)
     .single();
@@ -1062,6 +1063,25 @@ export async function cancelarFactura(
       const tieneNotasActivas = ncRes.data.some((na: any) => na?.anulada !== true && na?.nota?.anulada !== true);
       if (tieneNotasActivas) {
         const err: any = new Error("Cancela o reasigna las notas de crédito antes de cancelar la factura");
+        err.status = 409;
+        throw err;
+      }
+    }
+
+    // R5: Bloquear cancelación de una nota de remisión si tiene facturas de respaldo vigentes (y propagar error si falla la consulta)
+    if (factura.tipo_documento === "nota_remision") {
+      const respRes = await supabase
+        .from("facturas_proveedor")
+        .select("id")
+        .eq("organizacion_id", orgId)
+        .eq("nota_remision_id", facturaId)
+        .eq("tipo_documento", "respaldo_nota")
+        .neq("estado", "cancelada");
+      if (respRes?.error) {
+        throw new Error(`Error al verificar facturas de respaldo: ${respRes.error.message || "Error de base de datos"}`);
+      }
+      if (Array.isArray(respRes?.data) && respRes.data.length > 0) {
+        const err: any = new Error("Desvincula las facturas de respaldo antes de cancelar la nota");
         err.status = 409;
         throw err;
       }
@@ -2117,6 +2137,31 @@ export async function guardarFacturaConPartidasMotor(
       err.status = 409;
       throw err;
     }
+    if (msg.includes("respaldo_excede_por_facturar")) {
+      const err: any = new Error("El respaldo excede lo pendiente por facturar de la nota");
+      err.status = 409;
+      throw err;
+    }
+    if (msg.includes("respaldo_proveedor_distinto")) {
+      const err: any = new Error("El respaldo debe pertenecer al mismo proveedor de la nota de remisión");
+      err.status = 409;
+      throw err;
+    }
+    if (msg.includes("respaldo_moneda_distinta")) {
+      const err: any = new Error("El respaldo debe tener la misma moneda de la nota de remisión");
+      err.status = 409;
+      throw err;
+    }
+    if (msg.includes("nota_menor_que_respaldos")) {
+      const err: any = new Error("El importe de la nota no puede ser menor a lo ya facturado en respaldos");
+      err.status = 409;
+      throw err;
+    }
+    if (msg.includes("nota_con_respaldos_proveedor") || msg.includes("nota_con_respaldos_moneda")) {
+      const err: any = new Error("Desvincula las facturas de respaldo antes de cambiar proveedor o moneda de la nota");
+      err.status = 409;
+      throw err;
+    }
     if (msg.includes("notas_asignadas_activas")) {
       const err: any = new Error("Cancela las notas de crédito aplicadas antes de modificar las partidas");
       err.status = 409;
@@ -2629,10 +2674,11 @@ export async function obtenerReporteFacturacion(
       throw new Error(`Error al generar reporte de facturación: ${error.message}`);
     }
 
-    const rows = (Array.isArray(batch) ? batch : []).filter((r: any) => r.tipo_documento !== "respaldo_nota");
+    const rawRows = Array.isArray(batch) ? batch : [];
+    const rows = rawRows.filter((r: any) => r.tipo_documento !== "respaldo_nota");
     todasRaw.push(...rows);
 
-    if (rows.length < BATCH || typeof q.range !== "function") {
+    if (rawRows.length < BATCH || typeof q.range !== "function") {
       break;
     }
     offset += BATCH;

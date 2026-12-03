@@ -944,8 +944,8 @@ export async function importarMovimientosBancariosMotor(
     };
   }
 
-  // Cargar cuentas bancarias activas, proveedores activos, huellas existentes, mapeo del banco y cuentas propias
-  const [cuentas, proveedores, movsExistentes, mapeoBancoRes, orgConfigRes] = await Promise.all([
+  // Cargar cuentas bancarias activas, proveedores activos, huellas existentes, mapeo del banco y cuentas propias (ajustes.data.cuentas_propias)
+  const [cuentas, proveedores, movsExistentes, mapeoBancoRes, ajustesRes] = await Promise.all([
     cargarTodosEnLotesB2((from, to) =>
       supabase
         .from("proveedor_cuentas_bancarias")
@@ -978,11 +978,18 @@ export async function importarMovimientosBancariosMotor(
       .eq("banco", banco)
       .maybeSingle(),
     supabase
-      .from("organizaciones")
-      .select("configuracion")
+      .from("ajustes")
+      .select("data")
       .eq("id", orgId)
       .maybeSingle(),
   ]);
+
+  if (mapeoBancoRes?.error) {
+    throw new Error(`Error al consultar mapeo bancario: ${mapeoBancoRes.error.message || "Error de base de datos"}`);
+  }
+  if (ajustesRes?.error) {
+    throw new Error(`Error al consultar cuentas propias en ajustes: ${ajustesRes.error.message || "Error de base de datos"}`);
+  }
 
   const codigosBancoGuardados = Array.isArray(mapeoBancoRes?.data?.mapeo?.codigos_no_proveedor)
     ? mapeoBancoRes.data.mapeo.codigos_no_proveedor
@@ -997,8 +1004,8 @@ export async function importarMovimientosBancariosMotor(
 
   const cuentasPropias: string[] = Array.isArray(payload.cuentas_propias)
     ? payload.cuentas_propias
-    : Array.isArray(orgConfigRes?.data?.configuracion?.cuentas_propias)
-      ? orgConfigRes.data.configuracion.cuentas_propias
+    : Array.isArray(ajustesRes?.data?.data?.cuentas_propias)
+      ? ajustesRes.data.data.cuentas_propias
       : [];
 
   const huellasSet = new Set<string>(movsExistentes.map((m) => m.huella_dedup));

@@ -19,7 +19,14 @@ import {
   obtenerFacturasPorPedirMotor,
   obtenerPosiblesDuplicadosNotasMotor,
 } from "./conciliacion_cxp_bloque3.ts";
-import { previsualizarCFDIsMotor, importarCFDIsMotor } from "./cuentas_por_pagar.ts";
+import {
+  previsualizarCFDIsMotor,
+  importarCFDIsMotor,
+  obtenerResumenCxp,
+  obtenerReporteFacturacion,
+  cancelarFactura,
+  guardarFacturaConPartidasMotor,
+} from "./cuentas_por_pagar.ts";
 import {
   construirFilasEstadoCuentaExcel,
   construirFilasFacturasGeneralExcel,
@@ -35,7 +42,8 @@ function crearMockDb(
   options: { failTables?: Record<string, string> } = {}
 ) {
   const tables: Record<string, any[]> = {
-    organizaciones: [{ id: ORG, configuracion: { rfc: RFC_ORG, cuentas_propias: ["012180001122334455"] } }],
+    ajustes: [{ id: ORG, data: { rfc: RFC_ORG, cuentas_propias: ["012180001122334455"] } }],
+    tipos_cambio: [],
     proveedores: [],
     facturas_proveedor: [],
     facturas_proveedor_cfdi: [],
@@ -69,8 +77,10 @@ function crearMockDb(
       );
       const facturado_respaldos = respaldos.reduce((s, r) => s + Number(r.importe || 0), 0);
       const saldo = f.tipo_documento === "respaldo_nota" ? 0 : Number(f.importe || 0) - pagado - notas_credito;
+      const proveedor = (tables.proveedores || []).find((pr) => pr.id === f.proveedor_id) || null;
       return {
         ...f,
+        proveedor,
         pagado,
         notas_credito,
         saldo,
@@ -126,6 +136,10 @@ function crearMockDb(
         if (table === "pagos_factura") {
           const fac = (tables.facturas_proveedor || []).find((f) => f.id === r.factura_id);
           return { ...r, factura: fac || null };
+        }
+        if (table === "facturas_proveedor") {
+          const pagos = (tables.pagos_factura || []).filter((p) => p.factura_id === r.id);
+          return { ...r, pagos };
         }
         return r;
       });
@@ -590,4 +604,178 @@ Deno.test("B3-A: respaldo_nota excluido de deuda/Excel, Facturas por pedir y Pos
   ]);
   assertEquals(excelDev.length, 1);
   assertEquals(excelDev[0].Importe, 3000);
+});
+
+Deno.test("B3-R2-R1/R2: guardarFacturaConPartidasMotor traduce errores de respaldo_nota y nota_remision a 409", async () => {
+  const mkFakeRpc = (errMsg: string) => ({
+    rpc: async () => ({ data: null, error: { message: errMsg } }),
+  });
+  const payloadBase = {
+    proveedor_id: "p-1",
+    folio: "F-1",
+    fecha_emision: "2026-12-01",
+    fecha_vencimiento: "2026-12-31",
+    moneda: "MXN" as const,
+    importe: 90000,
+    partidas: [],
+  };
+
+  const e1: any = await assertRejects(() =>
+    guardarFacturaConPartidasMotor(
+      mkFakeRpc("respaldo_excede_por_facturar: El respaldo excede lo pendiente por facturar de la nota"),
+      ORG,
+      "resp-1",
+      payloadBase
+    )
+  );
+  assertEquals(e1.status, 409);
+  assertEquals(e1.message, "El respaldo excede lo pendiente por facturar de la nota");
+
+  const e2: any = await assertRejects(() =>
+    guardarFacturaConPartidasMotor(
+      mkFakeRpc("nota_menor_que_respaldos: El importe de la nota no puede ser menor a lo ya facturado en respaldos"),
+      ORG,
+      "nota-1",
+      payloadBase
+    )
+  );
+  assertEquals(e2.status, 409);
+  assertEquals(e2.message, "El importe de la nota no puede ser menor a lo ya facturado en respaldos");
+});
+
+Deno.test("B3-R2-R3: 1,000 facturas (1 respaldo en el 1er lote) + 500 mas -> obtenerResumenCxp y obtenerReporteFacturacion ven 1,499", async () => {
+  const facturas: any[] = [];
+  for (let i = 1; i <= 1500; i++) {
+    facturas.push({
+      id: `fac-${i}`,
+      organizacion_id: ORG,
+      proveedor_id: "p-1",
+      folio: `F-${i}`,
+      fecha_emision: "2026-11-01",
+      fecha_vencimiento: "2026-12-15",
+      moneda: "MXN",
+      importe: 100,
+      estado: "abierta",
+      tipo_documento: i === 500 ? "respaldo_nota" : "factura",
+      nota_remision_id: i === 500 ? "fac-1" : null,
+    });
+  }
+  const db = crearMockDb({
+    proveedores: [{ id: "p-1", organizacion_id: ORG, nombre: "Prov Masivo", rfc: "PMA010101AAA", activo: true }],
+    facturas_proveedor: facturas,
+  });
+
+  // En obtenerResumenCxp: simulamos que un respaldo llega en el 1er lote de 1,000 con saldo > 0 para probar corte de paginacion
+  const dbResumen = {
+    from(table: string) {
+      if (table === "v_facturas_proveedor_saldo") {
+        let rangeFrom = 0;
+        let rangeTo = 999999;
+        const q: any = {
+          select() { return q; },
+          eq() { return q; },
+          neq() { return q; },
+          gt() { return q; },
+          order() { return q; },
+          range(f: number, t: number) { rangeFrom = f; rangeTo = t; return q; },
+          then(res: any, rej: any) {
+            const slice = facturas.slice(rangeFrom, rangeTo + 1).map((f) => ({
+              ...f,
+              pagado: 0,
+              saldo: 100,
+              proveedor: { id: "p-1", nombre: "Prov Masivo", rfc: "PMA010101AAA" },
+            }));
+            return Promise.resolve({ data: slice, error: null }).then(res, rej);
+          },
+        };
+        return q;
+      }
+      return db.from(table);
+    },
+  };
+
+  const resumen = await obtenerResumenCxp(dbResumen, ORG, "2026-12-02");
+  assertEquals(resumen.resumenGeneral.totalFacturasAbiertas, 1499);
+
+  const reporte = await obtenerReporteFacturacion(db, ORG, { corte: "2026-12-02", page: 1, page_size: 50 });
+  assertEquals(reporte.total, 1499);
+  assertEquals(reporte.totales_mxn.cantidad, 1499);
+});
+
+Deno.test("B3-R2-R4: Lee cuentas_propias desde ajustes.data.cuentas_propias y propaga error si falla ajustes", async () => {
+  const db = crearMockDb({
+    ajustes: [{ id: ORG, data: { rfc: RFC_ORG, cuentas_propias: ["012180009988776655"] } }],
+  });
+
+  // Sin pasar cuentas_propias en el payload: debe leerlo desde ajustes.data.cuentas_propias
+  const res = await importarMovimientosBancariosMotor(db, ORG, "u-1", {
+    banco: "BBVA",
+    filas: [
+      {
+        fecha: "2026-12-02",
+        cargo: 25000,
+        concepto: "T17 SPEI ENVIADO 00012180009988776655 CUENTA PROPIA EMPRESA",
+        referencia: "TRASP-AJ-1",
+      },
+    ],
+  });
+  assertEquals(res.no_proveedor_auto, 1);
+  assertEquals(res.en_bandeja, 0);
+  assertEquals(db.tables.cxp_movimientos_bancarios[0].estado, "no_proveedor");
+  assertEquals(db.tables.cxp_movimientos_bancarios[0].motivo_descarte, "Traspaso entre cuentas propias");
+
+  // Falla inyectada al leer ajustes -> debe propagar el error (nunca tragarlo en silencio)
+  const dbFail = crearMockDb({}, { failTables: { ajustes: "permission denied for table ajustes" } });
+  await assertRejects(
+    () =>
+      importarMovimientosBancariosMotor(dbFail, ORG, "u-1", {
+        banco: "BBVA",
+        filas: [{ fecha: "2026-12-02", cargo: 1000, concepto: "Pago X", referencia: "R-ERR" }],
+      }),
+    Error,
+    "permission denied for table ajustes"
+  );
+});
+
+Deno.test("B3-R2-R5: cancelarFactura rechaza nota_remision con respaldo vigente (409), propaga error y permite tras desvincular", async () => {
+  const db = crearMockDb({
+    facturas_proveedor: [
+      { id: "nota-r5", organizacion_id: ORG, proveedor_id: "p-1", folio: "NR-R5", estado: "abierta", tipo_documento: "nota_remision", importe: 50000, moneda: "MXN" },
+      { id: "resp-r5", organizacion_id: ORG, proveedor_id: "p-1", folio: "FAC-R5", estado: "abierta", tipo_documento: "respaldo_nota", nota_remision_id: "nota-r5", importe: 20000, moneda: "MXN" },
+    ],
+  });
+
+  // 1. Con respaldo vigente -> 409 con mensaje exacto
+  const err409: any = await assertRejects(() => cancelarFactura(db, ORG, "nota-r5"));
+  assertEquals(err409.status, 409);
+  assertEquals(err409.message, "Desvincula las facturas de respaldo antes de cancelar la nota");
+  assertEquals(db.tables.facturas_proveedor[0].estado, "abierta");
+
+  // 2. Falla inyectada al consultar respaldos -> error y NO cancela la nota
+  let facQueries = 0;
+  const dbFailResp = {
+    from(table: string) {
+      if (table === "facturas_proveedor") {
+        facQueries++;
+        if (facQueries === 2) {
+          const q: any = {
+            select() { return q; },
+            eq() { return q; },
+            neq() { return q; },
+            then(res: any) { return Promise.resolve({ data: null, error: { message: "timeout checking respaldos" } }).then(res); },
+          };
+          return q;
+        }
+      }
+      return db.from(table);
+    },
+  };
+  await assertRejects(() => cancelarFactura(dbFailResp, ORG, "nota-r5"), Error, "timeout checking respaldos");
+  assertEquals(db.tables.facturas_proveedor[0].estado, "abierta");
+
+  // 3. Con respaldo desvinculado -> cancelar pasa
+  db.tables.facturas_proveedor[1].tipo_documento = "factura";
+  db.tables.facturas_proveedor[1].nota_remision_id = null;
+  const cancelada = await cancelarFactura(db, ORG, "nota-r5");
+  assertEquals(cancelada.estado, "cancelada");
 });

@@ -61,3 +61,20 @@
    - Casos reales verificados en SQL: **Caso Jairo** (nota $50k, pagos $15k+$20k, respaldos $15k+$20k → deuda $15k, rechazo de 3er respaldo $20k, rechazo de pago y NC sobre respaldo), **Anticipo** ($14k sin tocar factura vieja $10k → aplicado a nota nueva $50k → saldo $36k), **Devolución** ($49,440 − $3,000 descontada → cancelar NC revierte atómicamente a `pendiente` y $49,440), **Vincular** (rechaza con pagos activos con mensaje exacto, vincula sin pagos y saca de deuda), **Efectivo** (rechaza sin folio o sin receptor) y **F5** (re-ligado de REP huérfano).
 2. **Pruebas Deno:** `conciliacion_cxp_bloque3.test.ts` (12/12) + `conciliacion_cxp_bloque2.test.ts` (14/14) + `conciliacion_cxp.test.ts` (12/12) → **38/38 OK**.
 3. **Verificador completo (`node scripts/verificar.mjs --limpio`):** 11/11 en verde (registrado tras el commit final).
+
+---
+
+## 5. Ronda 2 — Correcciones R1 a R5 (sobre `44e8a0c`)
+
+Atendiendo `COORDINACION/REVISIONES/CONCILIACION_CXP_BLOQUE3_REVISION_CLAUDE.md`:
+
+- **R1 (`guardar_factura_con_partidas` + `cuentas_por_pagar.ts`):** Al editar una factura `tipo_documento = 'respaldo_nota'`, bloquea la nota padre (`FOR UPDATE`), exige mismo proveedor y moneda de la nota y valida que `importe <= nota.importe - otros_respaldos_vigentes`; rechaza con `"El respaldo excede lo pendiente por facturar de la nota"` (mapeado a HTTP 409 en `guardarFacturaConPartidasMotor`).
+- **R2 (`guardar_factura_con_partidas` + `cuentas_por_pagar.ts`):** Al editar una `nota_remision` con respaldos vigentes, exige `importe >= facturado_respaldos` (además del candado de pagado + notas) y no permite cambiar proveedor/moneda mientras tenga respaldos; rechaza con `"El importe de la nota no puede ser menor a lo ya facturado en respaldos"` (mapeado a HTTP 409).
+- **R3 (`obtenerResumenCxp` y `obtenerReporteFacturacion` en `cuentas_por_pagar.ts`):** La decisión de corte de paginación (`rawRows.length < BATCH`) usa el lote **sin filtrar** antes de descartar `respaldo_nota`, evitando cortes prematuros cuando un lote de 1,000 contiene respaldos. Se revisaron todos los demás ciclos por lotes (`cargarTodosEnLotes*`): todos acumulan el lote crudo antes de filtrar.
+- **R4 (`importarMovimientosBancariosMotor` en `conciliacion_cxp_bloque2.ts`):** Lee las cuentas propias desde `ajustes.data.cuentas_propias` (tabla real `ajustes` por `id = orgId`, igual que `obtenerRfcOrganizacion`), propagando cualquier error de BD en `ajustes` o `cxp_mapeos_banco` sin tragarlo. Mock actualizado a la forma real de `ajustes`.
+- **R5 (`cancelarFactura` en `cuentas_por_pagar.ts`):** Rechaza con HTTP 409 `"Desvincula las facturas de respaldo antes de cancelar la nota"` cuando la `nota_remision` tiene respaldos vigentes, y propaga cualquier error al consultar respaldos sin permitir la cancelación.
+
+### Verificación Ronda 2
+- **Postgres 17 local:** migración `20261202_03_conciliacion_cxp_bloque3.sql` ejecutada **2 veces** (idempotente + permisos `service_role`-only en `guardar_factura_con_partidas`); **R1** (respaldo 20k en nota 50k con otro de 15k: editar a 90k → rechazado, a 35k → pasa, cambiar proveedor → rechazado) y **R2** (nota 50k con respaldo 30k sin pagos: bajar a 20k → rechazado, a 30k → pasa).
+- **Deno (`conciliacion_cxp_bloque3.test.ts`):** 4 pruebas nuevas (`B3-R2-R1/R2`, `B3-R2-R3` con 1,500 filas → 1,499, `B3-R2-R4` con `ajustes.data.cuentas_propias` + falla inyectada, `B3-R2-R5` con 409 + falla inyectada + cancelar tras desvincular) → 16/16 OK.
+- **`node scripts/verificar.mjs --limpio`:** 11/11 TODO OK.
