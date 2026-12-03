@@ -197,6 +197,21 @@ import {
   obtenerComplementosPorPedirMotor,
 } from "./motor/conciliacion_cxp_bloque2.ts";
 import {
+  crearRespaldoNotaMotor,
+  vincularFacturaComoRespaldoMotor,
+  desvincularRespaldoNotaMotor,
+  obtenerPosiblesDuplicadosNotasMotor,
+  obtenerFacturasPorPedirMotor,
+  obtenerSaldoAFavorProveedorMotor,
+  aplicarSaldoAFavorADocumentoMotor,
+  dejarPagoComoAnticipoMotor,
+  listarDevolucionesProveedorMotor,
+  crearDevolucionProveedorMotor,
+  marcarDevolucionRepuestaMotor,
+  descontarDevolucionProveedorMotor,
+  religarComplementosHuerfanosMotor,
+} from "./motor/conciliacion_cxp_bloque3.ts";
+import {
   listarDespieceOT,
   generarDespieceOT,
   registrarEntrega,
@@ -5217,6 +5232,220 @@ app.get("/cxp/conciliacion/complementos-por-pedir", async (c) => {
         hasta: q.hasta || undefined,
         proveedor_id: q.proveedor_id || undefined,
       })
+    );
+  } catch (err: any) {
+    const { status, body } = formatearErrorRespuesta(err);
+    return c.json(body, status as any);
+  }
+});
+
+// ── Conciliación CxP Bloque 3: Respaldos de notas, anticipos, devoluciones sin NC y re-ligado REP ──
+
+app.post("/cxp/facturas/:id/respaldo-xml", async (c) => {
+  try {
+    const supabase = (c as any).get("supabase") as any;
+    const orgId = (c as any).get("organizacionId") as string;
+    const serviceClient = getServiceClient();
+    const notaId = c.req.param("id");
+    const body = await c.req.json();
+    return c.json(
+      await crearRespaldoNotaMotor(supabase, orgId, notaId, body?.xml || "", serviceClient)
+    );
+  } catch (err: any) {
+    const { status, body } = formatearErrorRespuesta(err);
+    return c.json(body, status as any);
+  }
+});
+
+app.post("/cxp/facturas/:id/vincular-respaldo", async (c) => {
+  try {
+    const supabase = (c as any).get("supabase") as any;
+    const orgId = (c as any).get("organizacionId") as string;
+    const serviceClient = getServiceClient();
+    const facturaId = c.req.param("id");
+    const body = await c.req.json();
+    return c.json(
+      await vincularFacturaComoRespaldoMotor(supabase, orgId, facturaId, body?.nota_remision_id, serviceClient)
+    );
+  } catch (err: any) {
+    const { status, body } = formatearErrorRespuesta(err);
+    return c.json(body, status as any);
+  }
+});
+
+app.post("/cxp/facturas/:id/desvincular-respaldo", async (c) => {
+  try {
+    const supabase = (c as any).get("supabase") as any;
+    const orgId = (c as any).get("organizacionId") as string;
+    const serviceClient = getServiceClient();
+    const facturaId = c.req.param("id");
+    return c.json(
+      await desvincularRespaldoNotaMotor(supabase, orgId, facturaId, serviceClient)
+    );
+  } catch (err: any) {
+    const { status, body } = formatearErrorRespuesta(err);
+    return c.json(body, status as any);
+  }
+});
+
+app.get("/cxp/conciliacion/posibles-duplicados", async (c) => {
+  try {
+    const supabase = (c as any).get("supabase") as any;
+    const orgId = (c as any).get("organizacionId") as string;
+    const q = c.req.query();
+    return c.json(
+      await obtenerPosiblesDuplicadosNotasMotor(supabase, orgId, {
+        proveedor_id: q.proveedor_id || undefined,
+      })
+    );
+  } catch (err: any) {
+    const { status, body } = formatearErrorRespuesta(err);
+    return c.json(body, status as any);
+  }
+});
+
+app.get("/cxp/conciliacion/facturas-por-pedir", async (c) => {
+  try {
+    const supabase = (c as any).get("supabase") as any;
+    const orgId = (c as any).get("organizacionId") as string;
+    const q = c.req.query();
+    return c.json(
+      await obtenerFacturasPorPedirMotor(supabase, orgId, {
+        proveedor_id: q.proveedor_id || undefined,
+      })
+    );
+  } catch (err: any) {
+    const { status, body } = formatearErrorRespuesta(err);
+    return c.json(body, status as any);
+  }
+});
+
+app.get("/cxp/proveedores/:id/saldo-a-favor", async (c) => {
+  try {
+    const supabase = (c as any).get("supabase") as any;
+    const orgId = (c as any).get("organizacionId") as string;
+    const proveedorId = c.req.param("id");
+    const moneda = (c.req.query("moneda") || "MXN").toUpperCase() === "USD" ? "USD" : "MXN";
+    return c.json(
+      await obtenerSaldoAFavorProveedorMotor(supabase, orgId, proveedorId, moneda)
+    );
+  } catch (err: any) {
+    const { status, body } = formatearErrorRespuesta(err);
+    return c.json(body, status as any);
+  }
+});
+
+app.post("/cxp/facturas/:id/aplicar-anticipo", async (c) => {
+  try {
+    const supabase = (c as any).get("supabase") as any;
+    const orgId = (c as any).get("organizacionId") as string;
+    const serviceClient = getServiceClient();
+    const facturaId = c.req.param("id");
+    const body = await c.req.json();
+    const moneda = (body?.moneda || "MXN").toUpperCase() === "USD" ? "USD" : "MXN";
+    return c.json(
+      await aplicarSaldoAFavorADocumentoMotor(supabase, orgId, body?.proveedor_id, facturaId, moneda, serviceClient)
+    );
+  } catch (err: any) {
+    const { status, body } = formatearErrorRespuesta(err);
+    return c.json(body, status as any);
+  }
+});
+
+app.post("/cxp/pagos-proveedor/:id/dejar-como-anticipo", async (c) => {
+  try {
+    const supabase = (c as any).get("supabase") as any;
+    const orgId = (c as any).get("organizacionId") as string;
+    const serviceClient = getServiceClient();
+    const pagoId = c.req.param("id");
+    const body = await c.req.json().catch(() => ({}));
+    return c.json(
+      await dejarPagoComoAnticipoMotor(supabase, orgId, pagoId, body?.referencia_anticipo ?? null, serviceClient)
+    );
+  } catch (err: any) {
+    const { status, body } = formatearErrorRespuesta(err);
+    return c.json(body, status as any);
+  }
+});
+
+app.get("/cxp/devoluciones", async (c) => {
+  try {
+    const supabase = (c as any).get("supabase") as any;
+    const orgId = (c as any).get("organizacionId") as string;
+    const q = c.req.query();
+    return c.json(
+      await listarDevolucionesProveedorMotor(supabase, orgId, {
+        proveedor_id: q.proveedor_id || undefined,
+        estado: q.estado || undefined,
+      })
+    );
+  } catch (err: any) {
+    const { status, body } = formatearErrorRespuesta(err);
+    return c.json(body, status as any);
+  }
+});
+
+app.post("/cxp/devoluciones", async (c) => {
+  try {
+    const supabase = (c as any).get("supabase") as any;
+    const orgId = (c as any).get("organizacionId") as string;
+    const userId = (c as any).get("userId") as string | null;
+    const body = await c.req.json();
+    return c.json(await crearDevolucionProveedorMotor(supabase, orgId, userId, body), 201);
+  } catch (err: any) {
+    const { status, body } = formatearErrorRespuesta(err);
+    return c.json(body, status as any);
+  }
+});
+
+app.post("/cxp/devoluciones/:id/repuesta", async (c) => {
+  try {
+    const supabase = (c as any).get("supabase") as any;
+    const orgId = (c as any).get("organizacionId") as string;
+    const id = c.req.param("id");
+    const body = await c.req.json().catch(() => ({}));
+    return c.json(
+      await marcarDevolucionRepuestaMotor(supabase, orgId, id, body?.fecha_resolucion ?? null, body?.notas ?? null)
+    );
+  } catch (err: any) {
+    const { status, body } = formatearErrorRespuesta(err);
+    return c.json(body, status as any);
+  }
+});
+
+app.post("/cxp/devoluciones/:id/descontar", async (c) => {
+  try {
+    const supabase = (c as any).get("supabase") as any;
+    const orgId = (c as any).get("organizacionId") as string;
+    const userId = (c as any).get("userId") as string | null;
+    const serviceClient = getServiceClient();
+    const id = c.req.param("id");
+    const body = await c.req.json().catch(() => ({}));
+    return c.json(
+      await descontarDevolucionProveedorMotor(
+        supabase,
+        orgId,
+        userId,
+        id,
+        body?.factura_id ?? null,
+        body?.fecha ?? null,
+        serviceClient
+      )
+    );
+  } catch (err: any) {
+    const { status, body } = formatearErrorRespuesta(err);
+    return c.json(body, status as any);
+  }
+});
+
+app.post("/cxp/complementos-pago/religar-huerfanos", async (c) => {
+  try {
+    const supabase = (c as any).get("supabase") as any;
+    const orgId = (c as any).get("organizacionId") as string;
+    const serviceClient = getServiceClient();
+    const body = await c.req.json().catch(() => ({}));
+    return c.json(
+      await religarComplementosHuerfanosMotor(supabase, orgId, body?.factura_id ?? null, serviceClient)
     );
   } catch (err: any) {
     const { status, body } = formatearErrorRespuesta(err);

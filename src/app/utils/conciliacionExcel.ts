@@ -20,7 +20,7 @@ export interface MovimientoEstadoCuentaInput {
 export function construirFilasEstadoCuentaExcel(params: {
   saldo_inicial: number;
   fecha_desde: string;
-  facturas: Array<{ folio?: string | null; fecha_emision: string; importe: number; pagado: number; notas_credito?: number; saldo: number }>;
+  facturas: Array<{ folio?: string | null; fecha_emision: string; importe: number; pagado: number; notas_credito?: number; saldo: number; tipo_documento?: string }>;
   pagos: Array<{ fecha_pago: string; monto: number; referencia?: string | null; anulado?: boolean }>;
   notas_credito: Array<{ fecha: string; folio?: string | null; importe: number; tipo?: string; anulada?: boolean }>;
 }) {
@@ -28,6 +28,7 @@ export function construirFilasEstadoCuentaExcel(params: {
   const movimientos: MovimientoEstadoCuentaInput[] = [];
 
   for (const f of params.facturas || []) {
+    if (f.tipo_documento === 'respaldo_nota') continue;
     movimientos.push({
       tipo: 'factura',
       no_factura: f.folio || 'Sin folio',
@@ -134,19 +135,72 @@ export function construirFilasFacturasGeneralExcel(
     pagado: number;
     notas_credito?: number;
     saldo: number;
+    tipo_documento?: string;
   }>
 ) {
-  return (facturas || []).map((f) => ({
-    Proveedor: f.proveedor_nombre || 'Proveedor',
-    RFC: f.rfc || '',
-    Moneda: f.moneda || 'MXN',
-    'No. de factura': f.folio || 'Sin folio',
-    Fecha: String(f.fecha_emision || '').slice(0, 10),
-    Importe: r2(f.importe),
-    Pagado: r2(f.pagado),
-    'Notas de crédito': r2(f.notas_credito || 0),
-    'Saldo por pagar': r2(f.saldo),
+  return (facturas || [])
+    .filter((f) => f.tipo_documento !== 'respaldo_nota')
+    .map((f) => ({
+      Proveedor: f.proveedor_nombre || 'Proveedor',
+      RFC: f.rfc || '',
+      Moneda: f.moneda || 'MXN',
+      'No. de factura': f.folio || 'Sin folio',
+      Fecha: String(f.fecha_emision || '').slice(0, 10),
+      Importe: r2(f.importe),
+      Pagado: r2(f.pagado),
+      'Notas de crédito': r2(f.notas_credito || 0),
+      'Saldo por pagar': r2(f.saldo),
+    }));
+}
+
+export function construirFilasFacturasPorPedirExcel(
+  items: Array<{
+    proveedor_nombre: string;
+    rfc: string;
+    folio: string;
+    fecha_emision: string;
+    moneda?: string;
+    importe: number;
+    pagado: number;
+    facturado: number;
+    monto_a_pedir: number;
+    por_facturar?: number;
+  }>
+) {
+  return (items || []).map((it) => ({
+    Proveedor: it.proveedor_nombre,
+    RFC: it.rfc || '',
+    'Nota de remisión': it.folio || 'Sin folio',
+    Fecha: String(it.fecha_emision || '').slice(0, 10),
+    Moneda: it.moneda || 'MXN',
+    'Importe nota': r2(it.importe),
+    Pagado: r2(it.pagado),
+    Facturado: r2(it.facturado),
+    'Monto a pedir en factura': r2(it.monto_a_pedir),
+    'Por facturar total': r2(it.por_facturar ?? Math.max(0, it.importe - it.facturado)),
   }));
+}
+
+export function construirFilasDevolucionesPendientesExcel(
+  devoluciones: Array<{
+    fecha: string;
+    descripcion: string;
+    cantidad: number;
+    importe: number;
+    estado: string;
+    notas?: string | null;
+  }>
+) {
+  return (devoluciones || [])
+    .filter((d) => d.estado === 'pendiente')
+    .map((d) => ({
+      Fecha: String(d.fecha || '').slice(0, 10),
+      Descripción: d.descripcion,
+      Cantidad: Number(d.cantidad || 1),
+      Importe: r2(d.importe),
+      Estado: 'Pendiente',
+      Notas: d.notas || '',
+    }));
 }
 
 export function construirFilasComplementosPorPedirExcel(

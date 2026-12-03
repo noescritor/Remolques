@@ -3,6 +3,22 @@
 Bitácora obligatoria para cualquier cambio hecho con Antigravity o Claude Code.
 Formato: entradas nuevas **arriba**.
 
+## 2026-12-02 - Conciliación de proveedores CxP (Bloque 3: respaldos PUE de notas de remisión, anticipos, devoluciones sin NC, efectivo con recibo, 2025->2026 y ajustes BBVA/APINTEC F1-F6)
+**Herramienta:** Antigravity  
+**Tipo:** feat (migración aditiva idempotente `20261202_03_conciliacion_cxp_bloque3.sql` con `facturas_proveedor.nota_remision_id`, `tipo_documento = 'respaldo_nota'`, columnas de anticipo/efectivo en `cxp_pagos_proveedor`/`pagos_factura`, tabla `cxp_devoluciones_proveedor` con RLS, actualización de vistas `v_facturas_proveedor_saldo`/`v_factura_partidas_saldo` y RPCs `service_role`-only `crear_respaldo_nota`, `vincular_factura_como_respaldo`, `desvincular_respaldo_nota`, `descontar_devolucion_proveedor`, `religar_complementos_huerfanos` y reversión atómica en `cancelar_nota_credito`; diagnóstico solo lectura `COORDINACION/SQL_PARA_LUIS/2026-12-02-CONCILIACION-B3/diagnostico.sql`; motor `motor/conciliacion_cxp_bloque3.ts` + 13 rutas Hono en `index.ts`; exclusión de `respaldo_nota` en toda consulta de deuda/saldo/Excel; extractor BBVA N06/T17, huella con `cuenta_destino`, códigos no-proveedor + `cuentas_propias` en Ajustes, emparejamiento REP por monto+fecha ±3d, re-ligado REP huérfanos y auditoría de huecos de parcialidades; UI `CxpConciliacionBloque3Modales.tsx`, `CxpConciliacionContablePanel.tsx`, `CxpConciliacionBloque2Modales.tsx`, `CuentasPorPagarMain.tsx` y `AjustesForm.tsx`; 12 pruebas Deno y verificación integral en Postgres 17 local)  
+**Rama:** `conciliacion-cxp-bloque3-2026-12-02`  
+**Referencia auditoría:** `COORDINACION/REPORTES/CONCILIACION_CXP_BLOQUE3_REPORTE_ANTY.md`  
+**Archivos tocados:**  
+- `supabase/migrations/20261202_03_conciliacion_cxp_bloque3.sql`, `COORDINACION/SQL_PARA_LUIS/2026-12-02-CONCILIACION-B3/diagnostico.sql`
+- `supabase/functions/make-server-feea4382/motor/conciliacion_cxp_bloque3.ts`, `supabase/functions/make-server-feea4382/motor/conciliacion_cxp_bloque3.test.ts`, `supabase/functions/make-server-feea4382/motor/conciliacion_cxp.ts`, `supabase/functions/make-server-feea4382/motor/conciliacion_cxp_bloque2.ts`, `supabase/functions/make-server-feea4382/motor/cuentas_por_pagar.ts`, `supabase/functions/make-server-feea4382/index.ts`
+- `src/app/utils/conciliacionExcel.ts`, `src/app/types/index.ts`, `src/app/components/Ajustes/AjustesForm.tsx`, `src/app/components/Finanzas/CxpConciliacionBloque3Modales.tsx`, `src/app/components/Finanzas/CxpConciliacionContablePanel.tsx`, `src/app/components/Finanzas/CxpConciliacionBloque2Modales.tsx`, `src/app/components/Finanzas/CuentasPorPagarMain.tsx`
+- `COORDINACION/REPORTES/CONCILIACION_CXP_BLOQUE3_REPORTE_ANTY.md`, `CHANGELOG_ANTIGRAVITY.md`
+**Acciones manuales pendientes:**  
+- 1) Ejecutar `COORDINACION/SQL_PARA_LUIS/2026-12-02-CONCILIACION-B3/diagnostico.sql` (solo lectura) en SQL Editor de Supabase.
+- 2) Ejecutar `supabase/migrations/20261202_03_conciliacion_cxp_bloque3.sql` en SQL Editor de Supabase (verificada 2x idempotente en Postgres 17 local).
+- 3) Rebuild de `remolques-api` en EasyPanel.
+- 4) Rebuild de `remolques-web` en EasyPanel.
+
 ## 2026-12-02 - Conciliación de proveedores CxP (Bloque 2 · Ronda 3: R1, R2 y R3)
 **Herramienta:** Antigravity  
 **Tipo:** fix (R1: `guardarFacturaConPartidasMotor` en `motor/cuentas_por_pagar.ts` traduce `notas_asignadas_activas` a HTTP 409 con mensaje exacto y actualiza los mensajes de moneda/proveedor/importe para mencionar pagos o notas de crédito; R2: `cancelarFactura` propaga error y no cancela si falla la consulta a `cxp_notas_credito_aplicaciones`; R3: `importarMovimientosBancariosMotor` cuenta en `en_bandeja` con `estado: "pendiente"`, `movimiento_id` y `motivo` cuando falla la asignación automática tras guardar el movimiento; pruebas Deno `B2-R3-R1/R2/R3`)  

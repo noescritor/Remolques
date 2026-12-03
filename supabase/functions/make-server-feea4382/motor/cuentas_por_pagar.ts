@@ -93,6 +93,7 @@ export interface RegistrarPagoPayload {
   tipo_cambio?: number | null;
   metodo_pago?: string;
   referencia?: string | null;
+  recibido_por?: string | null;
   complemento_pago?: string | null;
   notas?: string | null;
   asignaciones?: AsignacionPartidaPayload[];
@@ -235,7 +236,7 @@ export async function obtenerResumenCxp(
       .from("v_facturas_proveedor_saldo")
       .select(`
         id, proveedor_id, folio, sucursal, fecha_emision, fecha_vencimiento,
-        moneda, importe, pagado, saldo, estado,
+        moneda, importe, pagado, saldo, estado, tipo_documento,
         proveedor:proveedores(id, nombre, razon_social, rfc, moneda_default, dias_credito, limite_credito, limite_credito_moneda)
       `)
       .eq("organizacion_id", orgId)
@@ -251,7 +252,7 @@ export async function obtenerResumenCxp(
       throw new Error(`Error al consultar facturas: ${errF.message}`);
     }
 
-    const rows = batch || [];
+    const rows = (batch || []).filter((r: any) => r.tipo_documento !== "respaldo_nota");
     facturasFiltradas.push(...rows);
 
     if (rows.length < BATCH) {
@@ -1160,6 +1161,23 @@ export async function registrarPago(
     }
   }
 
+  const metodoLimpio = payload.metodo_pago ? payload.metodo_pago.trim() : "Transferencia";
+  const refLimpia = payload.referencia ? payload.referencia.trim() : null;
+  const recibidoPorLimpio = payload.recibido_por ? payload.recibido_por.trim() : null;
+
+  if (metodoLimpio.toLowerCase() === "efectivo") {
+    if (!refLimpia) {
+      const err: any = new Error("Para pagos en efectivo el folio del recibo es obligatorio");
+      err.status = 400;
+      throw err;
+    }
+    if (!recibidoPorLimpio) {
+      const err: any = new Error("Para pagos en efectivo debes indicar quién recibió el dinero");
+      err.status = 400;
+      throw err;
+    }
+  }
+
   // Llamada a la función PostgreSQL registrar_pago_factura USANDO serviceClient
   const { data: res, error: errRpc } = await serviceClient.rpc("registrar_pago_factura", {
     p_org: orgId,
@@ -1167,11 +1185,12 @@ export async function registrarPago(
     p_fecha: payload.fecha_pago,
     p_monto: montoRedondeado,
     p_tipo_cambio: tcPago,
-    p_metodo: payload.metodo_pago ? payload.metodo_pago.trim() : "Transferencia",
-    p_referencia: payload.referencia ? payload.referencia.trim() : null,
+    p_metodo: metodoLimpio,
+    p_referencia: refLimpia,
     p_complemento: payload.complemento_pago ? payload.complemento_pago.trim() : null,
     p_notas: payload.notas ? payload.notas.trim() : null,
     p_asignaciones: asignacionesRpc,
+    p_recibido_por: recibidoPorLimpio,
   });
 
   if (errRpc) {
@@ -1188,7 +1207,8 @@ export async function registrarPago(
     } else if (
       errCodigo === "excede_saldo" ||
       errCodigo === "excede_saldo_partida" ||
-      errCodigo === "cancelada"
+      errCodigo === "cancelada" ||
+      errCodigo === "es_respaldo_nota"
     ) {
       err.status = 409;
     } else {
@@ -1735,10 +1755,10 @@ export async function obtenerConciliacionProveedor(
     throw err;
   }
 
-  // 2. Facturas del proveedor emitidas <= fechaCorte
-  const { data: facturas, error: errF } = await supabase
+  // 2. Facturas del proveedor emitidas <= fechaCorte (excluyendo respaldo_nota)
+  const { data: facturasRaw, error: errF } = await supabase
     .from("facturas_proveedor")
-    .select("id, folio, sucursal, fecha_emision, fecha_vencimiento, moneda, importe, estado, concepto")
+    .select("id, folio, sucursal, fecha_emision, fecha_vencimiento, moneda, importe, estado, concepto, tipo_documento")
     .eq("organizacion_id", orgId)
     .eq("proveedor_id", proveedorId)
     .lte("fecha_emision", fechaCorte)
@@ -1748,7 +1768,8 @@ export async function obtenerConciliacionProveedor(
     throw new Error(`Error al consultar facturas para conciliación: ${errF.message}`);
   }
 
-  const facturasIds = (facturas || []).map((f: any) => f.id);
+  const facturas = (facturasRaw || []).filter((f: any) => f.tipo_documento !== "respaldo_nota");
+  const facturasIds = facturas.map((f: any) => f.id);
 
   // 3. Pagos de esas facturas con fecha <= fechaCorte
   let pagosValidos: PagoRef[] = [];
@@ -2561,7 +2582,7 @@ export async function obtenerReporteFacturacion(
       .select(`
         id, proveedor_id, folio, sucursal, fecha_emision, fecha_vencimiento,
         moneda, importe, pagado, saldo, estado, estado_vencimiento, dias_vencimiento,
-        uuid_fiscal, subtotal, impuestos_trasladados, impuestos_retenidos,
+        uuid_fiscal, subtotal, impuestos_trasladados, impuestos_retenidos, tipo_documento,
         proveedor:proveedores(id, nombre, razon_social, rfc)
       `)
       .eq("organizacion_id", orgId)
@@ -2608,7 +2629,7 @@ export async function obtenerReporteFacturacion(
       throw new Error(`Error al generar reporte de facturación: ${error.message}`);
     }
 
-    const rows = Array.isArray(batch) ? batch : [];
+    const rows = (Array.isArray(batch) ? batch : []).filter((r: any) => r.tipo_documento !== "respaldo_nota");
     todasRaw.push(...rows);
 
     if (rows.length < BATCH || typeof q.range !== "function") {

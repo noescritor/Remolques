@@ -352,7 +352,9 @@ export function ModalEstadoCuentaBanco({
   const [importando, setImportando] = useState(false);
   const [progreso, setProgreso] = useState<{ procesados: number; total: number } | null>(null);
   const [bandeja, setBandeja] = useState<any[]>([]);
-  const [asignacionSel, setAsignacionSel] = useState<Record<string, { proveedor_id: string; guardar_cuenta: boolean }>>({});
+  const [asignacionSel, setAsignacionSel] = useState<
+    Record<string, { proveedor_id: string; guardar_cuenta: boolean; es_anticipo?: boolean; referencia_anticipo?: string }>
+  >({});
 
   const cargarMapeosYBandeja = async () => {
     const token = await getToken();
@@ -482,11 +484,20 @@ export function ModalEstadoCuentaBanco({
       const res = await fetch(`${BASE_URL}/cxp/banco/movimientos/${mov.id}/asignar`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
-        body: JSON.stringify({ proveedor_id: sel.proveedor_id, guardar_cuenta: Boolean(sel.guardar_cuenta) }),
+        body: JSON.stringify({
+          proveedor_id: sel.proveedor_id,
+          guardar_cuenta: Boolean(sel.guardar_cuenta),
+          es_anticipo: Boolean(sel.es_anticipo),
+          referencia_anticipo: sel.es_anticipo ? (sel.referencia_anticipo || null) : null,
+        }),
       });
       const json = await res.json().catch(() => ({}));
       if (!res.ok) throw new Error(json.error || `Error ${res.status}`);
-      toast.success('Movimiento asignado y pago registrado (FIFO)');
+      toast.success(
+        sel.es_anticipo
+          ? 'Movimiento asignado como anticipo (saldo a favor)'
+          : `Movimiento asignado (${json.detalle_aplicacion || 'aplicado por FIFO'})`
+      );
       cargarMapeosYBandeja();
       onActualizado();
     } catch (err: any) {
@@ -631,6 +642,22 @@ export function ModalEstadoCuentaBanco({
                             />
                             Guardar cuenta en el proveedor
                           </label>
+                        )}
+                        <label className="flex items-center gap-1.5 text-xs text-muted-foreground cursor-pointer">
+                          <input
+                            type="checkbox"
+                            checked={Boolean(sel.es_anticipo)}
+                            onChange={(e) => setAsignacionSel((prev) => ({ ...prev, [m.id]: { ...sel, es_anticipo: e.target.checked } }))}
+                          />
+                          Anticipo (no aplicar a facturas)
+                        </label>
+                        {sel.es_anticipo && (
+                          <Input
+                            className="w-48 h-8 text-xs"
+                            placeholder="Cotización / ref. anticipo"
+                            value={sel.referencia_anticipo || ''}
+                            onChange={(e) => setAsignacionSel((prev) => ({ ...prev, [m.id]: { ...sel, referencia_anticipo: e.target.value } }))}
+                          />
                         )}
                         <Button size="sm" onClick={() => handleAsignar(m)} disabled={!sel.proveedor_id}>
                           <CheckCircle2 className="h-3.5 w-3.5 mr-1" /> Asignar y registrar pago

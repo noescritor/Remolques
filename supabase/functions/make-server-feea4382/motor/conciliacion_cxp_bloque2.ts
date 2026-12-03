@@ -10,6 +10,13 @@ import {
   registrarPagoProveedorMotor,
   calcularEstadoFiscalFactura,
 } from "./conciliacion_cxp.ts";
+import {
+  CODIGOS_NO_PROVEEDOR_BBVA_DEFAULT,
+  extraerDatosConceptoBBVA,
+  detectarCodigoNoProveedor,
+  esCuentaPropia,
+  auditarParcialidadesRep,
+} from "./conciliacion_cxp_bloque3.ts";
 
 function redondear2(n: number): number {
   return Math.round((Number(n) || 0) * 100) / 100;
@@ -760,12 +767,17 @@ export function huellaMovimientoBancario(m: {
   importe: number;
   referencia?: string | null;
   cuenta_retiro?: string | null;
+  cuenta_destino?: string | null;
   ocurrencia?: number;
 }): string {
   const banco = String(m.banco || "").trim().toLowerCase();
   const ref = String(m.referencia || "").trim().toLowerCase();
   const ret = soloDigitos(m.cuenta_retiro);
-  const base = `${banco}|${m.fecha}|${redondear2(m.importe).toFixed(2)}|${ref}|${ret}`;
+  const dest = soloDigitos(m.cuenta_destino);
+  // F2: incluir dígitos de cuenta_destino para no colisionar misma ref+fecha+monto a dos cuentas distintas
+  const base = dest
+    ? `${banco}|${m.fecha}|${redondear2(m.importe).toFixed(2)}|${ref}|${ret}|${dest}`
+    : `${banco}|${m.fecha}|${redondear2(m.importe).toFixed(2)}|${ref}|${ret}`;
   // D5: Cuando falta referencia, incluir el número de ocurrencia dentro del archivo para no chocar dos cargos reales iguales
   if (!ref) {
     const occ = Math.max(1, Number(m.ocurrencia) || 1);
@@ -904,7 +916,12 @@ export async function importarMovimientosBancariosMotor(
   supabase: any,
   orgId: string,
   userId: string | null,
-  payload: { banco: string; filas: FilaMovimientoBancoInput[] },
+  payload: {
+    banco: string;
+    filas: FilaMovimientoBancoInput[];
+    cuentas_propias?: string[];
+    codigos_no_proveedor?: string[];
+  },
   serviceClient?: any
 ) {
   const banco = String(payload?.banco || "").trim().toUpperCase();
@@ -915,11 +932,20 @@ export async function importarMovimientosBancariosMotor(
   }
   const filas = Array.isArray(payload?.filas) ? payload.filas : [];
   if (filas.length === 0) {
-    return { importados: 0, asignados_auto: 0, en_bandeja: 0, abonos_ignorados: 0, duplicados: 0, errores: 0, detalles: [] };
+    return {
+      importados: 0,
+      asignados_auto: 0,
+      en_bandeja: 0,
+      no_proveedor_auto: 0,
+      abonos_ignorados: 0,
+      duplicados: 0,
+      errores: 0,
+      detalles: [],
+    };
   }
 
-  // Cargar cuentas bancarias activas, proveedores activos y huellas existentes
-  const [cuentas, proveedores, movsExistentes] = await Promise.all([
+  // Cargar cuentas bancarias activas, proveedores activos, huellas existentes, mapeo del banco y cuentas propias
+  const [cuentas, proveedores, movsExistentes, mapeoBancoRes, orgConfigRes] = await Promise.all([
     cargarTodosEnLotesB2((from, to) =>
       supabase
         .from("proveedor_cuentas_bancarias")
@@ -945,7 +971,35 @@ export async function importarMovimientosBancariosMotor(
         .order("id", { ascending: true })
         .range(from, to)
     ),
+    supabase
+      .from("cxp_mapeos_banco")
+      .select("mapeo")
+      .eq("organizacion_id", orgId)
+      .eq("banco", banco)
+      .maybeSingle(),
+    supabase
+      .from("organizaciones")
+      .select("configuracion")
+      .eq("id", orgId)
+      .maybeSingle(),
   ]);
+
+  const codigosBancoGuardados = Array.isArray(mapeoBancoRes?.data?.mapeo?.codigos_no_proveedor)
+    ? mapeoBancoRes.data.mapeo.codigos_no_proveedor
+    : null;
+  const codigosNoProveedor: string[] = Array.isArray(payload.codigos_no_proveedor)
+    ? payload.codigos_no_proveedor
+    : codigosBancoGuardados
+      ? codigosBancoGuardados
+      : banco === "BBVA"
+        ? CODIGOS_NO_PROVEEDOR_BBVA_DEFAULT
+        : [];
+
+  const cuentasPropias: string[] = Array.isArray(payload.cuentas_propias)
+    ? payload.cuentas_propias
+    : Array.isArray(orgConfigRes?.data?.configuracion?.cuentas_propias)
+      ? orgConfigRes.data.configuracion.cuentas_propias
+      : [];
 
   const huellasSet = new Set<string>(movsExistentes.map((m) => m.huella_dedup));
   const provsActivos = proveedores.filter((p) => p.activo !== false);
@@ -1004,6 +1058,7 @@ export async function importarMovimientosBancariosMotor(
   let importados = 0;
   let asignados_auto = 0;
   let en_bandeja = 0;
+  let no_proveedor_auto = 0;
   let abonos_ignorados = 0;
   let duplicados = 0;
   let errores = 0;
@@ -1016,7 +1071,7 @@ export async function importarMovimientosBancariosMotor(
     const cargoNum = parsearNumero(raw.cargo);
     const abonoNum = parsearNumero(raw.abono);
 
-    // Ignorar abonos (solo cargos/salidas > 0)
+    // Ignorar abonos (solo cargos/salidas > 0), incluso si vienen de una cuenta de proveedor
     if (!Number.isFinite(cargoNum) || cargoNum <= 0) {
       if (Number.isFinite(abonoNum) && abonoNum > 0) {
         abonos_ignorados++;
@@ -1038,27 +1093,48 @@ export async function importarMovimientosBancariosMotor(
     const importe = redondear2(cargoNum);
     const moneda: "MXN" | "USD" = String(raw.moneda || "MXN").trim().toUpperCase() === "USD" ? "USD" : "MXN";
     const concepto = raw.concepto ? String(raw.concepto).trim() : null;
-    const cuenta_destino = raw.cuenta_destino ? String(raw.cuenta_destino).trim() : null;
+    const cuentaDestinoRaw = raw.cuenta_destino ? String(raw.cuenta_destino).trim() : null;
+    const datosConcepto = extraerDatosConceptoBBVA(concepto);
+    // F1: Si cuenta_destino viene vacía, extraerla de N06 (BNET) o T17 (00 + CLABE 18 dígitos)
+    const cuenta_destino = cuentaDestinoRaw || datosConcepto.cuenta_extraida || null;
     const cuenta_retiro = raw.cuenta_retiro ? String(raw.cuenta_retiro).trim() : null;
     const referencia = raw.referencia ? String(raw.referencia).trim() : null;
 
     // D5: Si falta referencia, usar la ocurrencia del archivo (o calcularla dentro del lote)
     let ocurrencia = raw.ocurrencia;
     if (!referencia && (ocurrencia === undefined || ocurrencia === null)) {
-      const claveBase = `${banco.toLowerCase()}|${fecha}|${importe.toFixed(2)}|${soloDigitos(cuenta_retiro)}`;
+      const claveBase = `${banco.toLowerCase()}|${fecha}|${importe.toFixed(2)}|${soloDigitos(cuenta_retiro)}|${soloDigitos(cuenta_destino)}`;
       ocurrencia = (ocurrenciasSinRef.get(claveBase) || 0) + 1;
       ocurrenciasSinRef.set(claveBase, ocurrencia);
     }
 
-    const huella = huellaMovimientoBancario({ banco, fecha, importe, referencia, cuenta_retiro, ocurrencia });
+    const huella = huellaMovimientoBancario({
+      banco,
+      fecha,
+      importe,
+      referencia,
+      cuenta_retiro,
+      cuenta_destino,
+      ocurrencia,
+    });
     if (huellasSet.has(huella)) {
       duplicados++;
       detalles.push({ fila: numFila, estado: "duplicado" });
       continue;
     }
 
+    // F3: Detectar traspaso entre cuentas propias o código no-proveedor antes de enviar a bandeja
+    const esTraspasoPropio = esCuentaPropia(cuenta_destino, cuentasPropias);
+    const codigoNoProv = !esTraspasoPropio ? detectarCodigoNoProveedor(concepto, codigosNoProveedor) : null;
+    const motivoAutoDescarte = esTraspasoPropio
+      ? "Traspaso entre cuentas propias"
+      : codigoNoProv
+        ? `Código no proveedor (${codigoNoProv})`
+        : null;
+
     try {
-      // D6: Guardar PRIMERO el movimiento como pendiente (si falla, nunca queda un pago huérfano)
+      const estadoInicial = motivoAutoDescarte ? "no_proveedor" : "pendiente";
+      // D6: Guardar PRIMERO el movimiento (si falla, nunca queda un pago huérfano)
       const { data: movCreado, error: errMov } = await supabase
         .from("cxp_movimientos_bancarios")
         .insert([
@@ -1073,9 +1149,10 @@ export async function importarMovimientosBancariosMotor(
             cuenta_retiro,
             referencia,
             huella_dedup: huella,
-            estado: "pendiente",
+            estado: estadoInicial,
             proveedor_id: null,
             pago_proveedor_id: null,
+            motivo_descarte: motivoAutoDescarte,
           },
         ])
         .select("id")
@@ -1092,11 +1169,27 @@ export async function importarMovimientosBancariosMotor(
 
       huellasSet.add(huella);
 
-      const provAutoId = buscarProveedorAuto(cuenta_destino, concepto);
+      if (motivoAutoDescarte) {
+        importados++;
+        no_proveedor_auto++;
+        detalles.push({
+          fila: numFila,
+          estado: "no_proveedor",
+          movimiento_id: movCreado.id,
+          motivo: motivoAutoDescarte,
+        });
+        continue;
+      }
+
+      const textoBusqueda = datosConcepto.beneficiario_extraido
+        ? `${concepto || ""} ${datosConcepto.beneficiario_extraido}`
+        : concepto;
+      const provAutoId = buscarProveedorAuto(cuenta_destino, textoBusqueda);
       let pagoProvId: string | null = null;
       let provFinalId: string | null = null;
       let estadoMov: "asignado" | "pendiente" = "pendiente";
       let motivoPendiente: string | undefined = undefined;
+      let detalleAplicacion: string | undefined = undefined;
 
       // R3: Si el movimiento ya se guardó y falla la asignación automática, queda en bandeja como pendiente (no error ni duplicado)
       if (provAutoId) {
@@ -1112,6 +1205,9 @@ export async function importarMovimientosBancariosMotor(
           pagoProvId = resAsig.pago_proveedor_id;
           provFinalId = provAutoId;
           estadoMov = "asignado";
+          detalleAplicacion = resAsig.aplicado_por_fifo
+            ? "aplicado por FIFO"
+            : "sin facturas abiertas (saldo a favor)";
         } catch (errAsig: any) {
           estadoMov = "pendiente";
           pagoProvId = null;
@@ -1130,6 +1226,7 @@ export async function importarMovimientosBancariosMotor(
         movimiento_id: movCreado.id,
         proveedor_id: provFinalId,
         pago_proveedor_id: pagoProvId,
+        ...(detalleAplicacion ? { detalle_aplicacion: detalleAplicacion } : {}),
         ...(motivoPendiente ? { motivo: motivoPendiente } : {}),
       });
     } catch (err: any) {
@@ -1143,7 +1240,7 @@ export async function importarMovimientosBancariosMotor(
     }
   }
 
-  return { importados, asignados_auto, en_bandeja, abonos_ignorados, duplicados, errores, detalles };
+  return { importados, asignados_auto, en_bandeja, no_proveedor_auto, abonos_ignorados, duplicados, errores, detalles };
 }
 
 export async function listarMovimientosBancariosMotor(
@@ -1167,13 +1264,22 @@ export async function asignarMovimientoBancarioMotor(
   orgId: string,
   userId: string | null,
   movimientoId: string,
-  payload: { proveedor_id: string; guardar_cuenta?: boolean; alias_cuenta?: string | null },
+  payload: {
+    proveedor_id: string;
+    guardar_cuenta?: boolean;
+    alias_cuenta?: string | null;
+    es_anticipo?: boolean;
+    referencia_anticipo?: string | null;
+  },
   serviceClient?: any
 ) {
   const rpcClient = serviceClient || supabase;
   let pagoProvId: string;
   let totalAplicado = 0;
   let saldoAFavor = 0;
+  let aplicadoPorFifo = false;
+  const esAnticipo = Boolean(payload.es_anticipo);
+  const referenciaAnticipo = payload.referencia_anticipo ? String(payload.referencia_anticipo).trim() : null;
   let movRefParaCuenta: any = null;
 
   if (typeof rpcClient?.rpc === "function") {
@@ -1183,6 +1289,8 @@ export async function asignarMovimientoBancarioMotor(
       p_movimiento_id: movimientoId,
       p_proveedor_id: payload.proveedor_id,
       p_usuario_id: userId,
+      p_es_anticipo: esAnticipo,
+      p_referencia_anticipo: referenciaAnticipo,
     });
     if (errRpc) throw new Error(`Error RPC asignar_movimiento_bancario: ${errRpc.message}`);
     if (!resRpc || !resRpc.exito) {
@@ -1193,6 +1301,7 @@ export async function asignarMovimientoBancarioMotor(
     pagoProvId = resRpc.pago_proveedor_id;
     totalAplicado = Number(resRpc.total_aplicado || 0);
     saldoAFavor = Number(resRpc.saldo_a_favor || 0);
+    aplicadoPorFifo = Boolean(resRpc.aplicado_por_fifo);
 
     if (payload.guardar_cuenta) {
       const { data: movLeido } = await supabase
@@ -1238,13 +1347,16 @@ export async function asignarMovimientoBancarioMotor(
         forma_pago: "transferencia",
         referencia: refPago,
         notas: mov.concepto ? `${mov.banco}: ${mov.concepto}` : `Importado de ${mov.banco}`,
-        aplicar_automatico: true,
+        aplicar_automatico: !esAnticipo,
+        es_anticipo: esAnticipo,
+        referencia_anticipo: referenciaAnticipo,
       },
       serviceClient
     );
     pagoProvId = resPago.pago.id;
     totalAplicado = resPago.total_aplicado;
     saldoAFavor = resPago.saldo_a_favor;
+    aplicadoPorFifo = Boolean((resPago as any).aplicado_por_fifo);
 
     const { error: errUpd } = await supabase
       .from("cxp_movimientos_bancarios")
@@ -1275,6 +1387,13 @@ export async function asignarMovimientoBancarioMotor(
     exito: true,
     movimiento_id: movimientoId,
     pago_proveedor_id: pagoProvId,
+    es_anticipo: esAnticipo,
+    aplicado_por_fifo: aplicadoPorFifo,
+    detalle_aplicacion: esAnticipo
+      ? "anticipo (saldo a favor)"
+      : aplicadoPorFifo
+        ? "aplicado por FIFO"
+        : "sin facturas abiertas (saldo a favor)",
     total_aplicado: totalAplicado,
     saldo_a_favor: saldoAFavor,
     cuenta_guardada: cuentaGuardada,
@@ -1337,13 +1456,13 @@ export async function sugerirNotasRemisionParaXmlMotor(
       : null;
 
   if (!prov) {
-    return { cfdi_resumen: { uuid_fiscal: cfdi.uuid_fiscal, folio: cfdi.folio, total: cfdi.total, fecha: cfdi.fecha_emision.slice(0, 10), rfc_emisor: cfdi.emisor.rfc }, sugerencias: [] };
+    return { cfdi_resumen: { uuid_fiscal: cfdi.uuid_fiscal, folio: cfdi.folio, total: cfdi.total, fecha: cfdi.fecha_emision.slice(0, 10), rfc_emisor: cfdi.emisor.rfc }, sugerencias: [], sugerencias_respaldo: [] };
   }
 
   const notas = await cargarTodosEnLotesB2((from, to) =>
     supabase
       .from("v_facturas_proveedor_saldo")
-      .select("id, folio, fecha_emision, moneda, importe, pagado, saldo, tipo_documento, uuid_fiscal, estado")
+      .select("id, folio, fecha_emision, moneda, importe, pagado, saldo, tipo_documento, uuid_fiscal, estado, facturado_respaldos, por_facturar")
       .eq("organizacion_id", orgId)
       .eq("proveedor_id", prov.id)
       .neq("estado", "cancelada")
@@ -1353,18 +1472,46 @@ export async function sugerirNotasRemisionParaXmlMotor(
 
   const fechaXmlMs = new Date(`${cfdi.fecha_emision.slice(0, 10)}T12:00:00Z`).getTime();
   const sugerencias: any[] = [];
+  const sugerencias_respaldo: any[] = [];
 
   for (const n of notas) {
     if (n.uuid_fiscal) continue; // ya tiene CFDI
+    if (n.tipo_documento === "respaldo_nota") continue;
     if (n.moneda !== (cfdi.moneda === "USD" ? "USD" : "MXN")) continue;
 
     const impNota = redondear2(Number(n.importe || 0));
     const impXml = redondear2(Number(cfdi.total || 0));
+    const facturadoResp = redondear2(Number(n.facturado_respaldos || 0));
+    const porFacturar =
+      n.por_facturar !== undefined && n.por_facturar !== null
+        ? redondear2(Number(n.por_facturar))
+        : redondear2(Math.max(0, impNota - facturadoResp));
+
     const diffIgual = Math.abs(impXml - impNota);
     const diffConIva = Math.abs(impXml - redondear2(impNota * 1.16));
 
     const fechaNotaMs = new Date(`${String(n.fecha_emision).slice(0, 10)}T12:00:00Z`).getTime();
     const diasDif = Math.abs(Math.round((fechaXmlMs - fechaNotaMs) / 86400000));
+
+    // Bloque 3-A: Sugerir "Respaldo de la nota X" si es nota_remision abierta y XML <= por_facturar
+    if (n.tipo_documento === "nota_remision" && porFacturar > 0.01 && impXml <= porFacturar + 0.01) {
+      sugerencias_respaldo.push({
+        tipo_sugerencia: "respaldo_nota",
+        factura_id: n.id,
+        folio: n.folio,
+        fecha_emision: n.fecha_emision,
+        tipo_documento: "nota_remision",
+        importe_nota: impNota,
+        facturado_respaldos: facturadoResp,
+        por_facturar: porFacturar,
+        importe_xml: impXml,
+        pagado: redondear2(Number(n.pagado || 0)),
+        saldo_actual: redondear2(Number(n.saldo || 0)),
+        dias_diferencia: diasDif,
+        etiqueta: `Respaldo de la nota ${n.folio || n.id.slice(0, 8)}`,
+        motivo_coincidencia: `Nota abierta con $${porFacturar.toFixed(2)} por facturar`,
+      });
+    }
 
     if (diasDif > 45) continue;
 
@@ -1372,8 +1519,9 @@ export async function sugerirNotasRemisionParaXmlMotor(
     if (diffIgual <= 1) motivo = "Mismo importe y fecha cercana";
     else if (diffConIva <= Math.max(1, impNota * 0.01)) motivo = "Importe de la nota + IVA 16%";
 
-    if (motivo) {
+    if (motivo && facturadoResp <= 0.005) {
       sugerencias.push({
+        tipo_sugerencia: "convertir_nota",
         factura_id: n.id,
         folio: n.folio,
         fecha_emision: n.fecha_emision,
@@ -1400,6 +1548,7 @@ export async function sugerirNotasRemisionParaXmlMotor(
     },
     proveedor: { id: prov.id, nombre: prov.nombre, rfc: prov.rfc },
     sugerencias,
+    sugerencias_respaldo,
   };
 }
 
@@ -1606,7 +1755,7 @@ export async function obtenerComplementosPorPedirMotor(
     cargarTodosEnLotesB2((from, to) =>
       supabase
         .from("cxp_complementos_pago_doctos")
-        .select("id, factura_id, id_documento, imp_pagado, imp_saldo_insoluto, num_parcialidad")
+        .select("id, factura_id, id_documento, imp_pagado, imp_saldo_insoluto, imp_saldo_ant, num_parcialidad")
         .eq("organizacion_id", orgId)
         .order("id", { ascending: true })
         .range(from, to)
@@ -1646,6 +1795,7 @@ export async function obtenerComplementosPorPedirMotor(
   const items: any[] = [];
   for (const f of facturasRaw) {
     const extra = extraMap.get(f.id);
+    if ((extra?.tipo_documento || f.tipo_documento) === "respaldo_nota") continue;
     const uuidUpper = f.uuid_fiscal ? String(f.uuid_fiscal).toUpperCase() : null;
     const cfdi = cfdiPorFac.get(f.id) || (uuidUpper ? cfdiPorUuid.get(uuidUpper) : undefined);
     const doctos = doctosPorFac.get(f.id) || (uuidUpper ? doctosPorUuid.get(uuidUpper) || [] : []);
@@ -1661,9 +1811,16 @@ export async function obtenerComplementosPorPedirMotor(
       fechaHoy: hoy,
     });
 
-    if (fiscal.alerta_pagada_sin_rep || fiscal.alerta_diferencia_rep) {
+    const audParc = auditarParcialidadesRep(doctos);
+
+    if (fiscal.alerta_pagada_sin_rep || fiscal.alerta_diferencia_rep || audParc.tiene_alertas) {
       const prov = provMap.get(f.proveedor_id);
       const pagos = pagosPorFac.get(f.id) || [];
+      const motivos: string[] = [];
+      if (fiscal.alerta_pagada_sin_rep) motivos.push("Pagada PPD sin complemento (pasado día 5)");
+      if (fiscal.alerta_diferencia_rep) motivos.push("Diferencia entre pagado en sistema y REP — Pedir complemento correcto");
+      for (const ap of audParc.alertas) motivos.push(ap.mensaje);
+
       items.push({
         factura_id: f.id,
         proveedor_id: f.proveedor_id,
@@ -1677,9 +1834,9 @@ export async function obtenerComplementosPorPedirMotor(
         total_en_rep: fiscal.total_pagado_rep,
         diferencia: fiscal.diferencia_rep,
         fecha_limite: fiscal.fecha_limite_rep,
-        motivo: fiscal.alerta_pagada_sin_rep
-          ? "Pagada PPD sin complemento (pasado día 5)"
-          : "Diferencia entre pagado en sistema y REP — Pedir complemento correcto",
+        parcialidades_faltantes: audParc.parcialidades_faltantes,
+        alertas_parcialidad: audParc.alertas,
+        motivo: motivos.join(" · "),
         accion: "Pedir complemento al proveedor",
       });
     }

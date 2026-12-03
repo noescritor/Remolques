@@ -33,6 +33,7 @@ import { importarPagosEnLotes, TAMANO_LOTE_IMPORTACION_PAGOS } from '../../utils
 import {
   construirFilasEstadoCuentaExcel,
   construirFilasFacturasGeneralExcel,
+  construirFilasDevolucionesPendientesExcel,
 } from '../../utils/conciliacionExcel';
 import {
   ModalNotasCredito,
@@ -40,6 +41,12 @@ import {
   ModalComplementosPorPedir,
   ModalConvertirNotaRemision,
 } from './CxpConciliacionBloque2Modales';
+import {
+  ModalFacturasPorPedir,
+  ModalPosiblesDuplicadosNotas,
+  ModalNuevaDevolucion,
+  ModalSubirRespaldoNota,
+} from './CxpConciliacionBloque3Modales';
 
 interface CxpConciliacionContablePanelProps {
   proveedores: any[];
@@ -81,6 +88,9 @@ export function CxpConciliacionContablePanel({ proveedores }: CxpConciliacionCon
     tipo_cambio: '',
     forma_pago: 'transferencia',
     referencia: '',
+    recibido_por: '',
+    es_anticipo: false,
+    referencia_anticipo: '',
     notas: '',
   });
   const [guardandoPago, setGuardandoPago] = useState(false);
@@ -115,9 +125,14 @@ export function CxpConciliacionContablePanel({ proveedores }: CxpConciliacionCon
   const [motivoAnular, setMotivoAnular] = useState<string>('');
   const [anulandoPago, setAnulandoPago] = useState(false);
 
-  // Modales Bloque 2
+  // Modales Bloque 2 y Bloque 3
   const [modalNotasOpen, setModalNotasOpen] = useState(false);
   const [modalBancoOpen, setModalBancoOpen] = useState(false);
+  const [modalFacturasPorPedirOpen, setModalFacturasPorPedirOpen] = useState(false);
+  const [modalDuplicadosOpen, setModalDuplicadosOpen] = useState(false);
+  const [modalNuevaDevOpen, setModalNuevaDevOpen] = useState(false);
+  const [notaRespaldo, setNotaRespaldo] = useState<any>(null);
+  const [religandoReps, setReligandoReps] = useState(false);
   const [modalPedirRepOpen, setModalPedirRepOpen] = useState(false);
   const [notaConvertir, setNotaConvertir] = useState<any>(null);
 
@@ -243,6 +258,17 @@ export function CxpConciliacionContablePanel({ proveedores }: CxpConciliacionCon
       }
     }
 
+    if (pagoForm.forma_pago === 'efectivo') {
+      if (!pagoForm.referencia.trim()) {
+        toast.error('Para pagos en efectivo el folio del recibo es obligatorio');
+        return;
+      }
+      if (!pagoForm.recibido_por.trim()) {
+        toast.error('Para pagos en efectivo debes indicar quién recibió el dinero');
+        return;
+      }
+    }
+
     setGuardandoPago(true);
     try {
       const token = await getToken();
@@ -257,14 +283,17 @@ export function CxpConciliacionContablePanel({ proveedores }: CxpConciliacionCon
           tipo_cambio: pagoForm.tipo_cambio ? Number(pagoForm.tipo_cambio) : null,
           forma_pago: pagoForm.forma_pago,
           referencia: pagoForm.referencia || null,
+          recibido_por: pagoForm.recibido_por || null,
+          es_anticipo: pagoForm.es_anticipo,
+          referencia_anticipo: pagoForm.es_anticipo ? (pagoForm.referencia_anticipo || null) : null,
           notas: pagoForm.notas || null,
-          aplicar_automatico: true,
+          aplicar_automatico: !pagoForm.es_anticipo,
         }),
       });
       const json = await res.json().catch(() => ({}));
       if (!res.ok) throw new Error(json.error || `Error ${res.status}`);
 
-      toast.success('Pago al proveedor registrado', {
+      toast.success(pagoForm.es_anticipo ? 'Anticipo registrado (saldo a favor)' : 'Pago al proveedor registrado', {
         description:
           json.saldo_a_favor > 0
             ? `Aplicado: ${formatearMonedaDe(json.total_aplicado, pagoForm.moneda)} · Saldo a favor: ${formatearMonedaDe(json.saldo_a_favor, pagoForm.moneda)}`
@@ -279,6 +308,9 @@ export function CxpConciliacionContablePanel({ proveedores }: CxpConciliacionCon
         tipo_cambio: '',
         forma_pago: 'transferencia',
         referencia: '',
+        recibido_por: '',
+        es_anticipo: false,
+        referencia_anticipo: '',
         notas: '',
       });
       cargarConciliacion();
@@ -563,8 +595,89 @@ export function CxpConciliacionContablePanel({ proveedores }: CxpConciliacionCon
       notas_credito: detalleData.notas_credito || [],
     });
     XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(filas), 'Estado de cuenta');
+    const filasDev = construirFilasDevolucionesPendientesExcel(detalleData.devoluciones || []);
+    XLSX.utils.book_append_sheet(
+      wb,
+      XLSX.utils.json_to_sheet(filasDev.length > 0 ? filasDev : [{ Mensaje: 'Sin devoluciones pendientes' }]),
+      'Devoluciones pendientes'
+    );
     const slug = String(detalleData.proveedor?.nombre || 'Proveedor').replace(/[^a-zA-Z0-9]+/g, '_').slice(0, 30);
     XLSX.writeFile(wb, `Estado_Cuenta_${slug}_${desde}_a_${hasta}.xlsx`);
+  };
+
+  // ── Acciones Bloque 3 (F5 relink, anticipos, devoluciones, respaldos) ──
+  const handleReligarComplementos = async () => {
+    setReligandoReps(true);
+    try {
+      const token = await getToken();
+      const res = await fetch(`${BASE_URL}/cxp/complementos-pago/religar-huerfanos`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+        body: JSON.stringify({}),
+      });
+      const json = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(json.error || `Error ${res.status}`);
+      toast.success(`Complementos re-ligados: ${json.vinculados || 0} documento(s)`);
+      cargarConciliacion();
+      if (detalleProvId) cargarDetalleProveedor(detalleProvId, detallePage);
+    } catch (err: any) {
+      toast.error(err.message || 'Error al re-ligar complementos');
+    } finally {
+      setReligandoReps(false);
+    }
+  };
+
+  const handleDejarComoAnticipo = async (pagoId: string) => {
+    try {
+      const token = await getToken();
+      const res = await fetch(`${BASE_URL}/cxp/pagos-proveedor/${pagoId}/dejar-como-anticipo`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+        body: JSON.stringify({}),
+      });
+      const json = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(json.error || `Error ${res.status}`);
+      toast.success('Pago marcado como anticipo (100% saldo a favor)');
+      cargarConciliacion();
+      if (detalleProvId) cargarDetalleProveedor(detalleProvId, detallePage);
+    } catch (err: any) {
+      toast.error(err.message || 'Error al cambiar a anticipo');
+    }
+  };
+
+  const handleDesvincularRespaldo = async (facturaId: string) => {
+    try {
+      const token = await getToken();
+      const res = await fetch(`${BASE_URL}/cxp/facturas/${facturaId}/desvincular-respaldo`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+      });
+      const json = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(json.error || `Error ${res.status}`);
+      toast.success('Respaldo desvinculado de la nota');
+      cargarConciliacion();
+      if (detalleProvId) cargarDetalleProveedor(detalleProvId, detallePage);
+    } catch (err: any) {
+      toast.error(err.message || 'No se pudo desvincular');
+    }
+  };
+
+  const handleResolverDevolucion = async (devId: string, accion: 'repuesta' | 'descontar') => {
+    try {
+      const token = await getToken();
+      const res = await fetch(`${BASE_URL}/cxp/devoluciones/${devId}/${accion}`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+        body: JSON.stringify({}),
+      });
+      const json = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(json.error || `Error ${res.status}`);
+      toast.success(accion === 'repuesta' ? 'Devolución marcada como repuesta' : 'Devolución descontada mediante nota interna');
+      cargarConciliacion();
+      if (detalleProvId) cargarDetalleProveedor(detalleProvId, detallePage);
+    } catch (err: any) {
+      toast.error(err.message || 'Error al actualizar devolución');
+    }
   };
 
   // ── Exportar Conciliación a Excel ──
@@ -687,6 +800,20 @@ export function CxpConciliacionContablePanel({ proveedores }: CxpConciliacionCon
               <Button size="sm" variant="outline" onClick={() => setModalPedirRepOpen(true)}>
                 <AlertTriangle className="h-4 w-4 mr-1.5" /> Complementos por pedir
               </Button>
+              <Button size="sm" variant="outline" onClick={() => setModalFacturasPorPedirOpen(true)}>
+                <ReceiptText className="h-4 w-4 mr-1.5" /> Facturas por pedir
+              </Button>
+              <Button size="sm" variant="outline" onClick={() => setModalDuplicadosOpen(true)}>
+                <AlertCircle className="h-4 w-4 mr-1.5" /> Posibles duplicados
+              </Button>
+              <Button size="sm" variant="outline" onClick={handleReligarComplementos} disabled={religandoReps}>
+                <RefreshCw className={`h-4 w-4 mr-1.5 ${religandoReps ? 'animate-spin' : ''}`} /> Volver a ligar complementos
+              </Button>
+              {Number(data?.resumen_fiscal?.devoluciones_pendientes || 0) > 0 && (
+                <Badge variant="outline" className="bg-amber-500/15 text-amber-600 dark:text-amber-400 border-amber-500/30">
+                  Devoluciones pendientes: {data.resumen_fiscal.devoluciones_pendientes}
+                </Badge>
+              )}
               <Button size="sm" variant="outline" onClick={handleExportarExcel} disabled={!data}>
                 <Download className="h-4 w-4 mr-1.5" /> Exportar Excel
               </Button>
@@ -1039,13 +1166,53 @@ export function CxpConciliacionContablePanel({ proveedores }: CxpConciliacionCon
             </div>
             <div className="grid grid-cols-2 gap-3">
               <div className="space-y-1">
-                <Label>Referencia bancaria</Label>
-                <Input placeholder="Clave de rastreo / folio" value={pagoForm.referencia} onChange={(e) => setPagoForm({ ...pagoForm, referencia: e.target.value })} />
+                <Label>{pagoForm.forma_pago === 'efectivo' ? 'Folio del recibo *' : 'Referencia bancaria'}</Label>
+                <Input
+                  placeholder={pagoForm.forma_pago === 'efectivo' ? 'Ej. REC-2026-001' : 'Clave de rastreo / folio'}
+                  value={pagoForm.referencia}
+                  onChange={(e) => setPagoForm({ ...pagoForm, referencia: e.target.value })}
+                />
               </div>
+              {pagoForm.forma_pago === 'efectivo' && (
+                <div className="space-y-1">
+                  <Label>Quién recibió *</Label>
+                  <Input
+                    placeholder="Nombre de quien recibió el efectivo"
+                    value={pagoForm.recibido_por}
+                    onChange={(e) => setPagoForm({ ...pagoForm, recibido_por: e.target.value })}
+                  />
+                </div>
+              )}
               {pagoForm.moneda === 'USD' && (
                 <div className="space-y-1">
                   <Label>Tipo de cambio *</Label>
                   <Input type="number" step="0.0001" placeholder="Ej. 20.15" value={pagoForm.tipo_cambio} onChange={(e) => setPagoForm({ ...pagoForm, tipo_cambio: e.target.value })} />
+                </div>
+              )}
+            </div>
+            {pagoForm.forma_pago === 'efectivo' && (
+              <div className="rounded-md border border-amber-500/30 bg-amber-500/10 p-2.5 text-xs text-amber-700 dark:text-amber-300">
+                Sube el recibo al grupo de pagos
+              </div>
+            )}
+            <div className="rounded-md border border-border bg-muted/30 p-3 space-y-2">
+              <label className="flex items-center gap-2 text-xs font-medium text-foreground cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={pagoForm.es_anticipo}
+                  onChange={(e) => setPagoForm({ ...pagoForm, es_anticipo: e.target.checked })}
+                  className="rounded border-border"
+                />
+                Anticipo (no aplicar a facturas)
+              </label>
+              {pagoForm.es_anticipo && (
+                <div className="space-y-1">
+                  <Label className="text-xs">Cotización / referencia del anticipo (opcional)</Label>
+                  <Input
+                    placeholder="Ej. Cotización COT-1042"
+                    value={pagoForm.referencia_anticipo}
+                    onChange={(e) => setPagoForm({ ...pagoForm, referencia_anticipo: e.target.value })}
+                  />
                 </div>
               )}
             </div>
@@ -1229,6 +1396,9 @@ export function CxpConciliacionContablePanel({ proveedores }: CxpConciliacionCon
                 <TabsTrigger value="facturas">Facturas ({detalleData.total_facturas})</TabsTrigger>
                 <TabsTrigger value="pagos">Pagos ({detalleData.pagos?.length || 0})</TabsTrigger>
                 <TabsTrigger value="reps">Complementos REP ({detalleData.complementos?.length || 0})</TabsTrigger>
+                <TabsTrigger value="devoluciones">
+                  Devoluciones ({(detalleData.devoluciones || []).length})
+                </TabsTrigger>
                 <TabsTrigger value="estado_cuenta">Estado de cuenta / Cuentas</TabsTrigger>
               </TabsList>
 
@@ -1271,9 +1441,46 @@ export function CxpConciliacionContablePanel({ proveedores }: CxpConciliacionCon
                                         <FileUp className="h-3 w-3 mr-1" /> Convertir con XML
                                       </Button>
                                     )}
+                                    {f.tipo_documento === 'nota_remision' && (
+                                      <Button size="sm" variant="outline" className="h-6 px-2 text-[11px]" onClick={() => setNotaRespaldo(f)}>
+                                        <Plus className="h-3 w-3 mr-1" /> Respaldo XML
+                                      </Button>
+                                    )}
                                   </>
                                 )}
                               </div>
+                              {f.tipo_documento === 'nota_remision' && (
+                                <div className="text-[11px] text-muted-foreground space-y-1 pt-1">
+                                  <div>
+                                    Facturado: <strong className="text-foreground">{formatearMonedaDe(f.facturado_respaldos || 0, f.moneda)}</strong> ·
+                                    Pagado sin factura: <strong className="text-amber-600 dark:text-amber-400">{formatearMonedaDe(f.pagado_sin_factura || 0, f.moneda)}</strong> ·
+                                    Por facturar: <strong className="text-foreground">{formatearMonedaDe(f.por_facturar || 0, f.moneda)}</strong>
+                                  </div>
+                                  {(f.respaldos || []).length > 0 && (
+                                    <div className="pl-2 border-l-2 border-border space-y-1">
+                                      {(f.respaldos || []).map((r: any) => (
+                                        <div key={r.id} className="flex items-center justify-between gap-2">
+                                          <span className="font-mono">
+                                            Respaldo {r.folio || 'Sin folio'} ({String(r.fecha_emision).slice(0, 10)}): {formatearMonedaDe(r.importe, r.moneda)}
+                                          </span>
+                                          <Button size="sm" variant="ghost" className="h-5 px-1.5 text-[10px]" onClick={() => handleDesvincularRespaldo(r.id)}>
+                                            Desvincular
+                                          </Button>
+                                        </div>
+                                      ))}
+                                    </div>
+                                  )}
+                                </div>
+                              )}
+                              {f.auditoria_parcialidades?.tiene_alertas && (
+                                <div className="text-[11px] text-amber-600 dark:text-amber-400 space-y-0.5">
+                                  {(f.auditoria_parcialidades.alertas || []).map((al: any, idx: number) => (
+                                    <div key={idx} className="flex items-center gap-1">
+                                      <AlertTriangle className="h-3 w-3" /> {al.mensaje}
+                                    </div>
+                                  ))}
+                                </div>
+                              )}
                               {f.alerta_pagada_sin_rep && (
                                 <div className="text-[11px] text-destructive flex items-center gap-1">
                                   <AlertTriangle className="h-3 w-3" /> Pedir complemento al proveedor (plazo vencido {f.fecha_limite_rep})
@@ -1335,6 +1542,11 @@ export function CxpConciliacionContablePanel({ proveedores }: CxpConciliacionCon
                                 <Button size="sm" variant="outline" className="h-7 px-2 text-xs" onClick={() => abrirReaplicar(p)}>
                                   <SlidersHorizontal className="h-3 w-3 mr-1" /> Reaplicar
                                 </Button>
+                                {(p.aplicaciones || []).length > 0 && (
+                                  <Button size="sm" variant="outline" className="h-7 px-2 text-xs" onClick={() => handleDejarComoAnticipo(p.id)}>
+                                    Dejar como anticipo
+                                  </Button>
+                                )}
                                 <Button size="sm" variant="outline" className="h-7 px-2 text-xs text-destructive" onClick={() => setPagoAnular(p)}>
                                   <Trash2 className="h-3 w-3 mr-1" /> Anular
                                 </Button>
@@ -1376,6 +1588,60 @@ export function CxpConciliacionContablePanel({ proveedores }: CxpConciliacionCon
                       </CardContent>
                     </Card>
                   ))
+                )}
+              </TabsContent>
+
+              <TabsContent value="devoluciones" className="space-y-3">
+                <div className="flex items-center justify-between">
+                  <p className="text-xs text-muted-foreground">
+                    Devoluciones de material sin nota de crédito CFDI. Marca como Repuesta cuando repongan el material o Descontada para descontarla del saldo.
+                  </p>
+                  <Button size="sm" onClick={() => setModalNuevaDevOpen(true)}>
+                    <Plus className="h-3.5 w-3.5 mr-1" /> Nueva devolución
+                  </Button>
+                </div>
+                {(detalleData.devoluciones || []).length === 0 ? (
+                  <p className="text-sm text-muted-foreground py-6 text-center">No hay devoluciones registradas para este proveedor.</p>
+                ) : (
+                  <div className="overflow-x-auto border border-border rounded-md">
+                    <table className="w-full text-xs">
+                      <thead>
+                        <tr className="bg-muted/40 border-b border-border text-muted-foreground">
+                          <th className="p-2 text-left">Fecha</th>
+                          <th className="p-2 text-left">Descripción</th>
+                          <th className="p-2 text-right">Cant.</th>
+                          <th className="p-2 text-right">Importe</th>
+                          <th className="p-2 text-left">Estado</th>
+                          <th className="p-2 text-right">Acciones</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-border/50">
+                        {(detalleData.devoluciones || []).map((dev: any) => (
+                          <tr key={dev.id}>
+                            <td className="p-2 font-mono">{String(dev.fecha).slice(0, 10)}</td>
+                            <td className="p-2">{dev.descripcion}</td>
+                            <td className="p-2 text-right font-mono">{dev.cantidad}</td>
+                            <td className="p-2 text-right font-mono font-semibold">{formatearMonedaDe(dev.importe, 'MXN')}</td>
+                            <td className="p-2">
+                              <Badge variant="outline">{dev.estado}</Badge>
+                            </td>
+                            <td className="p-2 text-right">
+                              {dev.estado === 'pendiente' && (
+                                <div className="flex justify-end gap-1">
+                                  <Button size="sm" variant="outline" className="h-7 px-2 text-xs" onClick={() => handleResolverDevolucion(dev.id, 'repuesta')}>
+                                    Repuesta
+                                  </Button>
+                                  <Button size="sm" variant="default" className="h-7 px-2 text-xs" onClick={() => handleResolverDevolucion(dev.id, 'descontar')}>
+                                    Descontada
+                                  </Button>
+                                </div>
+                              )}
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
                 )}
               </TabsContent>
 
@@ -1530,6 +1796,42 @@ export function CxpConciliacionContablePanel({ proveedores }: CxpConciliacionCon
         factura={notaConvertir}
         onClose={() => setNotaConvertir(null)}
         onConvertida={() => {
+          cargarConciliacion();
+          if (detalleProvId) cargarDetalleProveedor(detalleProvId, detallePage);
+        }}
+      />
+
+      {/* Modales Bloque 3 */}
+      <ModalFacturasPorPedir
+        open={modalFacturasPorPedirOpen}
+        onOpenChange={setModalFacturasPorPedirOpen}
+      />
+      <ModalPosiblesDuplicadosNotas
+        open={modalDuplicadosOpen}
+        onOpenChange={setModalDuplicadosOpen}
+        onVinculado={() => {
+          cargarConciliacion();
+          if (detalleProvId) cargarDetalleProveedor(detalleProvId, detallePage);
+        }}
+      />
+      {detalleProvId && (
+        <ModalNuevaDevolucion
+          open={modalNuevaDevOpen}
+          onOpenChange={setModalNuevaDevOpen}
+          proveedorId={detalleProvId}
+          proveedorNombre={detalleData?.proveedor?.nombre || 'Proveedor'}
+          facturas={detalleData?.facturas_todas || detalleData?.facturas || []}
+          onCreada={() => {
+            cargarConciliacion();
+            if (detalleProvId) cargarDetalleProveedor(detalleProvId, detallePage);
+          }}
+        />
+      )}
+      <ModalSubirRespaldoNota
+        open={Boolean(notaRespaldo)}
+        onOpenChange={(v) => { if (!v) setNotaRespaldo(null); }}
+        nota={notaRespaldo}
+        onGuardado={() => {
           cargarConciliacion();
           if (detalleProvId) cargarDetalleProveedor(detalleProvId, detallePage);
         }}
