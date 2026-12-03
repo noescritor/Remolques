@@ -3,6 +3,18 @@
 Bitácora obligatoria para cualquier cambio hecho con Antigravity o Claude Code.
 Formato: entradas nuevas **arriba**.
 
+## 2026-12-03 - Unidad SAT seleccionable en partidas de facturas de proveedor (CxP)
+**Herramienta:** Antigravity  
+**Tipo:** feat (catálogo compartido `src/app/utils/unidadesSat.ts` con 13 claves verificadas de `c_ClaveUnidad` SAT CFDI 4.0 + helpers `nombreUnidadSat`/`etiquetaUnidadSat`/`esClaveUnidadSatValida`; validación y normalización a mayúsculas de `clave_unidad` en `guardarFacturaConPartidasMotor` devolviendo 400 en claves inválidas y `null` en impuestos/retenciones/descuentos; selector de Unidad entre Cant. y P. Unit. en `CxpFacturasTab.tsx` con default `H87`, opción `Otra…`, preservación de claves XML desconocidas como `Otra: XXX` y envío permanente de `clave_unidad`/`clave_sat` al editar; despliegue de unidad junto a cantidad en el detalle expandido; `COPY src/app/utils/unidadesSat.ts` en `Dockerfile.backend`; 5 pruebas Deno en `unidad_partidas_cxp.test.ts`)  
+**Rama:** `unidad-partidas-cxp-2026-12-03`  
+**Referencia auditoría:** `COORDINACION/REPORTES/UNIDAD_PARTIDAS_CXP_REPORTE_ANTY.md`  
+**Archivos tocados:**  
+- `src/app/utils/unidadesSat.ts`, `src/app/components/Finanzas/CxpFacturasTab.tsx`
+- `supabase/functions/make-server-feea4382/motor/cuentas_por_pagar.ts`, `supabase/functions/make-server-feea4382/motor/unidad_partidas_cxp.test.ts`
+- `Dockerfile.backend`, `COORDINACION/REPORTES/UNIDAD_PARTIDAS_CXP_REPORTE_ANTY.md`, `CHANGELOG_ANTIGRAVITY.md`
+**Acciones manuales pendientes:**  
+- Sin migración SQL. Al aprobar merge a `main`: Rebuild de `remolques-api` y Rebuild de `remolques-web` en EasyPanel.
+
 ## 2026-12-02 - Conciliación de proveedores CxP (Bloque 3 · Ronda 2: R1-R5)
 **Herramienta:** Antigravity  
 **Tipo:** fix (R1/R2: `guardar_factura_con_partidas` en `20261202_03_conciliacion_cxp_bloque3.sql` bloquea edición de `respaldo_nota` con otro proveedor/moneda o importe > por facturar y bloquea bajar `nota_remision` por debajo de sus respaldos vigentes, ambos mapeados a HTTP 409 en `cuentas_por_pagar.ts`; R3: `obtenerResumenCxp` y `obtenerReporteFacturacion` cortan la paginación con `rawRows.length < BATCH` sin filtrar; R4: `importarMovimientosBancariosMotor` lee `ajustes.data.cuentas_propias` y propaga errores de BD; R5: `cancelarFactura` rechaza con 409 cancelar `nota_remision` con respaldos vigentes y propaga errores; 4 pruebas Deno nuevas + verificación R1/R2 en Postgres 17 local)  

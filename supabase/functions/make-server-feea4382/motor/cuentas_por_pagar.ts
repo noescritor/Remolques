@@ -24,6 +24,11 @@ import {
   cfdiAPartidasFactura,
   CFDIParseado,
 } from "./cfdi_parser.ts";
+import {
+  esClaveUnidadSatValida,
+  normalizarClaveUnidadSat,
+  tipoPartidaLlevaUnidad,
+} from "../../../../src/app/utils/unidadesSat.ts";
 
 export interface PartidaFacturaPayload {
   tipo: 'concepto' | 'impuesto_trasladado' | 'retencion' | 'descuento' | 'otro_cargo';
@@ -31,9 +36,9 @@ export interface PartidaFacturaPayload {
   cantidad: number;
   precio_unitario: number;
   importe: number;
-  tasa_o_cuota?: number;
-  clave_sat?: string;
-  clave_unidad?: string;
+  tasa_o_cuota?: number | null;
+  clave_sat?: string | null;
+  clave_unidad?: string | null;
 }
 
 export interface NuevaFacturaPayload {
@@ -2002,11 +2007,12 @@ export async function guardarFacturaConPartidasMotor(
     ? payload.fecha_vencimiento
     : calcularVencimiento(payload.fecha_emision, diasCredito);
 
-  // Validar partidas si se incluyeron
-  const partidas = payload.partidas || [];
-  if (partidas.length > 0) {
+  // Validar y normalizar partidas si se incluyeron
+  const partidasRaw = payload.partidas || [];
+  const partidas: PartidaFacturaPayload[] = [];
+  if (partidasRaw.length > 0) {
     let sumaPartidas = 0;
-    for (const p of partidas) {
+    for (const p of partidasRaw) {
       if (!p.descripcion || !p.descripcion.trim()) {
         const err: any = new Error("Cada partida debe contener una descripción válida");
         err.status = 400;
@@ -2022,6 +2028,31 @@ export async function guardarFacturaConPartidasMotor(
         err.status = 400;
         throw err;
       }
+
+      let claveUnidadNorm: string | null = null;
+      if (tipoPartidaLlevaUnidad(p.tipo)) {
+        const rawUnidad = p.clave_unidad;
+        if (rawUnidad !== undefined && rawUnidad !== null && String(rawUnidad).trim() !== "") {
+          if (!esClaveUnidadSatValida(String(rawUnidad))) {
+            const err: any = new Error("La unidad debe ser una clave SAT válida (ej. H87, KGM, MTR)");
+            err.status = 400;
+            throw err;
+          }
+          claveUnidadNorm = normalizarClaveUnidadSat(String(rawUnidad));
+        }
+      }
+
+      const claveSatNorm =
+        p.clave_sat !== undefined && p.clave_sat !== null && String(p.clave_sat).trim() !== ""
+          ? String(p.clave_sat).trim()
+          : null;
+
+      partidas.push({
+        ...p,
+        clave_unidad: claveUnidadNorm,
+        clave_sat: claveSatNorm,
+      });
+
       const imp = Number(p.importe) || 0;
       if (p.tipo === "concepto" || p.tipo === "impuesto_trasladado" || p.tipo === "otro_cargo") {
         sumaPartidas += imp;
