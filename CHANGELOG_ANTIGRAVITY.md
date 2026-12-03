@@ -3,6 +3,19 @@
 Bitácora obligatoria para cualquier cambio hecho con Antigravity o Claude Code.
 Formato: entradas nuevas **arriba**.
 
+## 2026-12-03 - Pago en Efectivo en Cuentas por Pagar: campo obligatorio `recibido_por` y folio de recibo
+**Herramienta:** Antigravity  
+**Tipo:** fix (utilidad pura `src/app/utils/cxpPagoPayload.ts` para validar folio de recibo y `recibido_por` cuando `metodo_pago === 'Efectivo'` y omitir `recibido_por` en otros métodos; modal de pago en `CxpFacturasTab.tsx` actualizado con campo obligatorio "Recibió (nombre) *", etiqueta "Folio del recibo *", limpieza de estado al abrir/cerrar/cambiar método, envío de `recibido_por` en modo por partidas y abono libre, y visualización de "Recibió" en el historial de pagos de la factura; 4 pruebas Deno en `cxpPagoPayload.test.ts` y `pago_efectivo_recibido_por.test.ts`)  
+**Rama:** `pago-efectivo-recibido-por-2026-12-03`  
+**Referencia auditoría:** `COORDINACION/REPORTES/PAGO_EFECTIVO_RECIBIDO_POR_REPORTE_ANTY.md`  
+**Archivos tocados:**  
+- `src/app/utils/cxpPagoPayload.ts`, `src/app/utils/cxpPagoPayload.test.ts`
+- `src/app/components/Finanzas/CxpFacturasTab.tsx`
+- `supabase/functions/make-server-feea4382/motor/pago_efectivo_recibido_por.test.ts`
+- `COORDINACION/REPORTES/PAGO_EFECTIVO_RECIBIDO_POR_REPORTE_ANTY.md`, `CHANGELOG_ANTIGRAVITY.md`
+**Acciones manuales pendientes:**  
+- Sin migración SQL ni cambios en el API. Al aprobar merge a `main`: solo Rebuild de `remolques-web` en EasyPanel.
+
 ## 2026-12-03 - Unidad SAT seleccionable en partidas de facturas de proveedor (CxP)
 **Herramienta:** Antigravity  
 **Tipo:** feat (catálogo compartido `src/app/utils/unidadesSat.ts` con 13 claves verificadas de `c_ClaveUnidad` SAT CFDI 4.0 + helpers `nombreUnidadSat`/`etiquetaUnidadSat`/`esClaveUnidadSatValida`; validación y normalización a mayúsculas de `clave_unidad` en `guardarFacturaConPartidasMotor` devolviendo 400 en claves inválidas y `null` en impuestos/retenciones/descuentos; selector de Unidad entre Cant. y P. Unit. en `CxpFacturasTab.tsx` con default `H87`, opción `Otra…`, preservación de claves XML desconocidas como `Otra: XXX` y envío permanente de `clave_unidad`/`clave_sat` al editar; despliegue de unidad junto a cantidad en el detalle expandido; `COPY src/app/utils/unidadesSat.ts` en `Dockerfile.backend`; 5 pruebas Deno en `unidad_partidas_cxp.test.ts`)  

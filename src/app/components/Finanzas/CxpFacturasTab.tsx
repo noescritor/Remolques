@@ -30,6 +30,7 @@ import {
 } from 'lucide-react';
 import { Checkbox } from '../ui/checkbox';
 import { formatearMonedaDe, Moneda, fechaLocalISO } from '../../utils/cuentasPorPagar';
+import { esMetodoEfectivo, validarYConstruirPayloadPagoFactura } from '../../utils/cxpPagoPayload';
 import {
   UNIDADES_SAT,
   UNIDAD_SAT_DEFAULT,
@@ -227,15 +228,21 @@ export function CxpFacturasTab({
   // Diálogo Registrar Pago
   const [modalPagoOpen, setModalPagoOpen] = useState(false);
   const [facturaPago, setFacturaPago] = useState<any | null>(null);
-  const [formPago, setFormPago] = useState({
+  const crearFormPagoVacio = () => ({
     fecha_pago: fechaLocalISO(),
     monto: '',
     tipo_cambio: '',
     metodo_pago: 'Transferencia',
     referencia: '',
+    recibido_por: '',
     complemento_pago: '',
     notas: '',
   });
+  const [formPago, setFormPago] = useState(crearFormPagoVacio);
+  const cerrarModalPago = () => {
+    setModalPagoOpen(false);
+    setFormPago(crearFormPagoVacio());
+  };
   const [guardandoPago, setGuardandoPago] = useState(false);
 
   // Modo de pago: completo (toda la factura / abono libre) o por partida
@@ -551,6 +558,7 @@ export function CxpFacturasTab({
       tipo_cambio: f.moneda === 'USD' && tipoCambioActual ? String(tipoCambioActual) : '',
       metodo_pago: 'Transferencia',
       referencia: '',
+      recibido_por: '',
       complemento_pago: '',
       notas: '',
     });
@@ -684,28 +692,35 @@ export function CxpFacturasTab({
         }
       }
 
+      const validacion = validarYConstruirPayloadPagoFactura({
+        fecha_pago: formPago.fecha_pago,
+        monto: totalCalculado,
+        tipo_cambio: facturaPago.moneda === 'USD' ? parseFloat(formPago.tipo_cambio) : null,
+        metodo_pago: formPago.metodo_pago,
+        referencia: formPago.referencia,
+        recibido_por: formPago.recibido_por,
+        complemento_pago: formPago.complemento_pago,
+        notas: formPago.notas,
+        asignaciones: seleccionadas.map((p) => ({
+          partida_id: p.partida_id,
+          monto: Math.round((parseFloat(p.montoAbono) || 0) * 100) / 100,
+        })),
+      });
+      if (!validacion.ok) {
+        toast.error(validacion.error);
+        return;
+      }
+
       try {
         setGuardandoPago(true);
-        await onRegistrarPago(facturaPago.id, {
-          fecha_pago: formPago.fecha_pago,
-          monto: totalCalculado,
-          tipo_cambio: facturaPago.moneda === 'USD' ? parseFloat(formPago.tipo_cambio) : null,
-          metodo_pago: formPago.metodo_pago,
-          referencia: formPago.referencia,
-          complemento_pago: formPago.complemento_pago,
-          notas: formPago.notas,
-          asignaciones: seleccionadas.map((p) => ({
-            partida_id: p.partida_id,
-            monto: Math.round((parseFloat(p.montoAbono) || 0) * 100) / 100,
-          })),
-        });
+        await onRegistrarPago(facturaPago.id, validacion.payload);
         toast.success('Pago registrado con éxito');
         setPartidasCargadas((prev) => {
           const c = { ...prev };
           delete c[facturaPago.id];
           return c;
         });
-        setModalPagoOpen(false);
+        cerrarModalPago();
         if (onRecargarFacturas) onRecargarFacturas();
       } catch (err: any) {
         toast.error('Error al registrar pago', { description: err.message });
@@ -731,24 +746,31 @@ export function CxpFacturasTab({
         }
       }
 
+      const validacion = validarYConstruirPayloadPagoFactura({
+        fecha_pago: formPago.fecha_pago,
+        monto: montoNum,
+        tipo_cambio: facturaPago.moneda === 'USD' ? parseFloat(formPago.tipo_cambio) : null,
+        metodo_pago: formPago.metodo_pago,
+        referencia: formPago.referencia,
+        recibido_por: formPago.recibido_por,
+        complemento_pago: formPago.complemento_pago,
+        notas: formPago.notas,
+      });
+      if (!validacion.ok) {
+        toast.error(validacion.error);
+        return;
+      }
+
       try {
         setGuardandoPago(true);
-        await onRegistrarPago(facturaPago.id, {
-          fecha_pago: formPago.fecha_pago,
-          monto: montoNum,
-          tipo_cambio: facturaPago.moneda === 'USD' ? parseFloat(formPago.tipo_cambio) : null,
-          metodo_pago: formPago.metodo_pago,
-          referencia: formPago.referencia,
-          complemento_pago: formPago.complemento_pago,
-          notas: formPago.notas,
-        });
+        await onRegistrarPago(facturaPago.id, validacion.payload);
         toast.success('Pago registrado con éxito');
         setPartidasCargadas((prev) => {
           const c = { ...prev };
           delete c[facturaPago.id];
           return c;
         });
-        setModalPagoOpen(false);
+        cerrarModalPago();
         if (onRecargarFacturas) onRecargarFacturas();
       } catch (err: any) {
         toast.error('Error al registrar pago', { description: err.message });
@@ -1296,6 +1318,11 @@ export function CxpFacturasTab({
                                           <td className="py-1.5 px-3 font-sans">{p.metodo_pago}</td>
                                           <td className="py-1.5 px-3">
                                             <div>{p.referencia || '--'}</div>
+                                            {p.recibido_por && (
+                                              <div className="text-[10px] font-sans text-muted-foreground">
+                                                Recibió: <span className="text-foreground font-medium">{p.recibido_por}</span>
+                                              </div>
+                                            )}
                                             {p.asignaciones && p.asignaciones.length > 0 && (
                                               <div className="mt-1 flex flex-wrap gap-1">
                                                 {p.asignaciones.map((asig: any, aIdx: number) => (
@@ -1794,7 +1821,13 @@ export function CxpFacturasTab({
       </Dialog>
 
       {/* DIÁLOGO: REGISTRAR PAGO */}
-      <Dialog open={modalPagoOpen} onOpenChange={setModalPagoOpen}>
+      <Dialog
+        open={modalPagoOpen}
+        onOpenChange={(open) => {
+          if (!open) cerrarModalPago();
+          else setModalPagoOpen(true);
+        }}
+      >
         <DialogContent className={modoPago === 'partidas' && partidasParaPago.length > 0 ? "sm:max-w-xl max-h-[90vh] overflow-y-auto" : "sm:max-w-md"}>
           <DialogHeader>
             <DialogTitle className="text-base font-semibold">
@@ -1961,7 +1994,13 @@ export function CxpFacturasTab({
               <Label className="text-xs">Método de Pago *</Label>
               <Select
                 value={formPago.metodo_pago}
-                onValueChange={(val) => setFormPago({ ...formPago, metodo_pago: val })}
+                onValueChange={(val) =>
+                  setFormPago({
+                    ...formPago,
+                    metodo_pago: val,
+                    recibido_por: esMetodoEfectivo(val) ? formPago.recibido_por : '',
+                  })
+                }
               >
                 <SelectTrigger className="text-xs h-9 bg-background">
                   <SelectValue />
@@ -1976,12 +2015,29 @@ export function CxpFacturasTab({
               </Select>
             </div>
 
-            <div className="grid grid-cols-2 gap-2">
+            {esMetodoEfectivo(formPago.metodo_pago) && (
               <div className="space-y-1">
-                <Label className="text-xs">Referencia / Rastreo</Label>
+                <Label className="text-xs">Recibió (nombre) *</Label>
                 <Input
                   type="text"
-                  placeholder="Ej. SPEI 88219"
+                  required
+                  placeholder="Nombre de quien recibió el efectivo"
+                  value={formPago.recibido_por}
+                  onChange={(e) => setFormPago({ ...formPago, recibido_por: e.target.value })}
+                  className="text-xs h-9"
+                />
+              </div>
+            )}
+
+            <div className="grid grid-cols-2 gap-2">
+              <div className="space-y-1">
+                <Label className="text-xs">
+                  {esMetodoEfectivo(formPago.metodo_pago) ? 'Folio del recibo *' : 'Referencia / Rastreo'}
+                </Label>
+                <Input
+                  type="text"
+                  required={esMetodoEfectivo(formPago.metodo_pago)}
+                  placeholder={esMetodoEfectivo(formPago.metodo_pago) ? 'Ej. REC-2026-001' : 'Ej. SPEI 88219'}
                   value={formPago.referencia}
                   onChange={(e) => setFormPago({ ...formPago, referencia: e.target.value })}
                   className="text-xs h-9"
@@ -2016,7 +2072,7 @@ export function CxpFacturasTab({
                 type="button"
                 variant="outline"
                 size="sm"
-                onClick={() => setModalPagoOpen(false)}
+                onClick={cerrarModalPago}
                 className="text-xs"
               >
                 Cancelar
