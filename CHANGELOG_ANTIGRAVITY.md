@@ -3,6 +3,47 @@
 Bitácora obligatoria para cualquier cambio hecho con Antigravity o Claude Code.
 Formato: entradas nuevas **arriba**.
 
+## 2026-12-02 - Conciliación de proveedores CxP (Bloque 2 · Ronda 3: R1, R2 y R3)
+**Herramienta:** Antigravity  
+**Tipo:** fix (R1: `guardarFacturaConPartidasMotor` en `motor/cuentas_por_pagar.ts` traduce `notas_asignadas_activas` a HTTP 409 con mensaje exacto y actualiza los mensajes de moneda/proveedor/importe para mencionar pagos o notas de crédito; R2: `cancelarFactura` propaga error y no cancela si falla la consulta a `cxp_notas_credito_aplicaciones`; R3: `importarMovimientosBancariosMotor` cuenta en `en_bandeja` con `estado: "pendiente"`, `movimiento_id` y `motivo` cuando falla la asignación automática tras guardar el movimiento; pruebas Deno `B2-R3-R1/R2/R3`)  
+**Rama:** `conciliacion-cxp-bloque2-2026-12-02`  
+**Referencia auditoría:** `COORDINACION/REVISIONES/CONCILIACION_CXP_BLOQUE2_REVISION_CLAUDE.md`, `COORDINACION/REPORTES/CONCILIACION_CXP_BLOQUE2_REPORTE_ANTY.md`  
+**Archivos tocados:**  
+- `supabase/functions/make-server-feea4382/motor/cuentas_por_pagar.ts`, `supabase/functions/make-server-feea4382/motor/conciliacion_cxp_bloque2.ts`, `supabase/functions/make-server-feea4382/motor/conciliacion_cxp_bloque2.test.ts`
+- `COORDINACION/REPORTES/CONCILIACION_CXP_BLOQUE2_REPORTE_ANTY.md`, `CHANGELOG_ANTIGRAVITY.md`
+**Acciones manuales pendientes:**  
+- Sin cambios SQL respecto a Ronda 2; desplegar migraciones `20261202_01` y `20261202_02`, Rebuild API y Rebuild Web al aprobar merge.
+
+## 2026-12-02 - Conciliación de proveedores CxP (Bloque 2 · Ronda 2: D1-D8)
+**Herramienta:** Antigravity  
+**Tipo:** fix (D1/D2: `guardar_factura_con_partidas` actualizada en `20261202_02_conciliacion_cxp_bloque2.sql` para validar importe/moneda/proveedor contra `pagado + notas`, tratar notas activas igual que pagos activos en partidas y limpiar `cxp_notas_credito_partidas` de notas anuladas antes de borrar partidas; D3: `registrar_nota_credito`/`aplicar_nota_credito` heredan y exigen proveedor único de las facturas si venía `NULL`; D4: `cancelarFactura` bloquea si hay notas de crédito activas aplicadas; D5: huella con ocurrencia cuando falta referencia + referencia de respaldo con id de movimiento; D6: guardar primero el movimiento bancario y asignar vía RPC `asignar_movimiento_bancario` con `FOR UPDATE`; D7: `listarMovimientosBancariosMotor` en lotes sin corte en 500; D8: removidos `.catch(() => [])` en cargas de `cxp_notas_credito` en `conciliacion_cxp.ts`; 11 pruebas Deno y verificación completa en Postgres 17 local)  
+**Rama:** `conciliacion-cxp-bloque2-2026-12-02`  
+**Referencia auditoría:** `COORDINACION/REVISIONES/CONCILIACION_CXP_BLOQUE2_REVISION_CLAUDE.md`, `COORDINACION/REPORTES/CONCILIACION_CXP_BLOQUE2_REPORTE_ANTY.md`  
+**Archivos tocados:**  
+- `supabase/migrations/20261202_02_conciliacion_cxp_bloque2.sql`
+- `supabase/functions/make-server-feea4382/motor/conciliacion_cxp_bloque2.ts`, `supabase/functions/make-server-feea4382/motor/conciliacion_cxp_bloque2.test.ts`, `supabase/functions/make-server-feea4382/motor/conciliacion_cxp.ts`, `supabase/functions/make-server-feea4382/motor/cuentas_por_pagar.ts`
+- `src/app/components/Finanzas/CxpConciliacionBloque2Modales.tsx`
+- `COORDINACION/REPORTES/CONCILIACION_CXP_BLOQUE2_REPORTE_ANTY.md`, `CHANGELOG_ANTIGRAVITY.md`
+**Acciones manuales pendientes:**  
+- 1) Ejecutar `20261202_01_conciliacion_cxp.sql` y `20261202_02_conciliacion_cxp_bloque2.sql` en Supabase (verificada 2x idempotente en Postgres 17 local).
+- 2) Rebuild de `remolques-api` en EasyPanel.
+- 3) Rebuild de `remolques-web` en EasyPanel.
+
+## 2026-12-02 - Conciliación de proveedores CxP (Bloque 2: notas de crédito tipo E/manuales, estado de cuenta bancario BBVA/HSBC, notas de remisión -> CFDI, complementos por pedir y Excel estado de cuenta)
+**Herramienta:** Antigravity  
+**Tipo:** feat (migración aditiva `20261202_02_conciliacion_cxp_bloque2.sql` con tablas `cxp_notas_credito`, `cxp_notas_credito_aplicaciones`, `cxp_notas_credito_partidas`, `proveedor_cuentas_bancarias`, `cxp_mapeos_banco`, `cxp_movimientos_bancarios`, columna `facturas_proveedor.tipo_documento`, RLS en las 6 tablas nuevas, actualización de `v_facturas_proveedor_saldo`, `v_factura_partidas_saldo`, `registrar_pago_factura`, `anular_pago_factura`, `registrar_pago_proveedor` y nuevas RPCs `registrar_nota_credito`, `aplicar_nota_credito`, `cancelar_nota_credito`, `convertir_nota_remision_a_factura`; motor `motor/conciliacion_cxp_bloque2.ts` + 17 rutas Hono en `index.ts`; actualización de `saldoFactura`/`saldoAFecha` en `cuentasPorPagar.ts`, `cuentas_por_pagar.ts` y `conciliacion_cxp.ts`; helpers `conciliacionExcel.ts`, modales `CxpConciliacionBloque2Modales.tsx`, integración en `CxpConciliacionContablePanel.tsx` y selector Nota de remisión en `CxpFacturasTab.tsx`; 6 pruebas Deno en `conciliacion_cxp_bloque2.test.ts` y pruebas reales en Postgres 17 local)  
+**Rama:** `conciliacion-cxp-bloque2-2026-12-02`  
+**Referencia auditoría:** `COORDINACION/REPORTES/CONCILIACION_CXP_BLOQUE2_REPORTE_ANTY.md`  
+**Archivos tocados:**  
+- `supabase/migrations/20261202_02_conciliacion_cxp_bloque2.sql`
+- `supabase/functions/make-server-feea4382/motor/conciliacion_cxp_bloque2.ts`, `supabase/functions/make-server-feea4382/motor/conciliacion_cxp_bloque2.test.ts`, `supabase/functions/make-server-feea4382/motor/conciliacion_cxp.ts`, `supabase/functions/make-server-feea4382/motor/cuentas_por_pagar.ts`, `supabase/functions/make-server-feea4382/index.ts`
+- `src/app/utils/cuentasPorPagar.ts`, `src/app/utils/conciliacionExcel.ts`, `src/app/components/Finanzas/CxpConciliacionBloque2Modales.tsx`, `src/app/components/Finanzas/CxpConciliacionContablePanel.tsx`, `src/app/components/Finanzas/CxpFacturasTab.tsx`
+- `COORDINACION/REPORTES/CONCILIACION_CXP_BLOQUE2_REPORTE_ANTY.md`, `CHANGELOG_ANTIGRAVITY.md`
+**Acciones manuales pendientes:**  
+- 1) Ejecutar `20261202_01_conciliacion_cxp.sql` y `20261202_02_conciliacion_cxp_bloque2.sql` en Supabase (verificada 2x idempotente en Postgres 17 local).
+- 2) Rebuild de `remolques-api` en EasyPanel.
+- 3) Rebuild de `remolques-web` en EasyPanel.
+
 ## 2026-12-02 - Conciliación de proveedores CxP (Ronda 2: RPCs atómicas D1/D2, RFC obligatorio D3, saldo inicial D4, lotes D5 y menores)
 **Herramienta:** Antigravity  
 **Tipo:** fix (D1: RPCs SQL `registrar_pago_proveedor`, `reaplicar_pago_proveedor` y `anular_pago_proveedor` en `20261202_01_conciliacion_cxp.sql` reusando `registrar_pago_factura`/`anular_pago_factura` con `FOR UPDATE`, `tipo_cambio` obligatorio en USD y `pagos_factura_partidas` en una sola transacción; D2: RPC `guardar_complemento_pago_rep` todo-o-nada por archivo y `try/catch` por archivo en `importarComplementosPagoMotor`; D3: campo RFC de la Empresa en `AjustesForm.tsx` + rechazo obligatorio sin RFC; D4: cálculo y despliegue en pantalla/Excel de `saldo_inicial` por proveedor, totales y acumulado mensual; D5: importación de pagos en lotes de 50 con barra de avance vía `conciliacionLotes.ts`; Menores: ocultamiento/aviso de pagado y saldo con filtro fiscal activo, `LEFT JOIN LATERAL` en `diagnostico.sql` para no duplicar facturas y resolución de proveedor activo cuando comparten RFC; 12 pruebas Deno y pruebas reales de migración 2x + concurrencia/partidas/rollback en Postgres 17 local)  

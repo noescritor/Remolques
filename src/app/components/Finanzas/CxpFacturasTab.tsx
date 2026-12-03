@@ -201,6 +201,7 @@ export function CxpFacturasTab({
     sucursal: '',
     folio: '',
     nota: '',
+    tipo_documento: 'factura' as 'factura' | 'nota_remision',
     fecha_emision: fechaLocalISO(),
     dias_credito: 30,
     fecha_vencimiento: '',
@@ -358,6 +359,7 @@ export function CxpFacturasTab({
       sucursal: '',
       folio: '',
       nota: '',
+      tipo_documento: 'factura',
       fecha_emision: emision,
       dias_credito: 30,
       fecha_vencimiento: vencimiento,
@@ -377,6 +379,7 @@ export function CxpFacturasTab({
       sucursal: f.sucursal || '',
       folio: f.folio || '',
       nota: f.nota || '',
+      tipo_documento: f.tipo_documento === 'nota_remision' ? 'nota_remision' : 'factura',
       fecha_emision: f.fecha_emision || '',
       dias_credito: f.dias_credito ?? 30,
       fecha_vencimiento: f.fecha_vencimiento || '',
@@ -1328,6 +1331,22 @@ export function CxpFacturasTab({
                         {p.nombre} {p.razon_social ? `(${p.razon_social})` : ''}{p.activo === false ? ' [Inactivo]' : ''}
                       </SelectItem>
                     ))}
+                  </SelectContent>
+                </Select>
+              </div>
+
+              <div className="space-y-1">
+                <Label className="text-xs">Tipo de documento</Label>
+                <Select
+                  value={formFactura.tipo_documento}
+                  onValueChange={(v: 'factura' | 'nota_remision') => setFormFactura({ ...formFactura, tipo_documento: v })}
+                >
+                  <SelectTrigger className="text-xs h-9 bg-background">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="factura">Factura sin XML</SelectItem>
+                    <SelectItem value="nota_remision">Nota de remisión</SelectItem>
                   </SelectContent>
                 </Select>
               </div>

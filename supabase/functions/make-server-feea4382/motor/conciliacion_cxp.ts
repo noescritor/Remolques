@@ -169,7 +169,13 @@ export function parsearComplementoPagoXML(
 
   const tipo = (getAttr(compAttrs, "TipoDeComprobante") || "").toUpperCase();
   if (tipo !== "P") {
-    return vacio(`Este comprobante es tipo '${tipo || "desconocido"}'. Solo se admiten Complementos de Pago (TipoDeComprobante="P")`);
+    const etiqueta =
+      tipo === "I"
+        ? "Factura (tipo I). Súbela en el importador de facturas."
+        : tipo === "E"
+          ? "Nota de crédito / egreso (tipo E). Súbela en el importador de notas de crédito."
+          : `tipo '${tipo || "desconocido"}'. Solo se admiten Complementos de Pago (TipoDeComprobante="P").`;
+    return vacio(`Este comprobante es ${etiqueta}`);
   }
 
   const tfdMatch = xmlStr.match(/<(?:\w+:)?TimbreFiscalDigital\b([^>]*)/i);
@@ -296,7 +302,8 @@ export type EstadoFiscalFactura =
   | "ppd_cerrada"
   | "ppd_parcial"
   | "ppd_sin_complemento"
-  | "sin_xml";
+  | "sin_xml"
+  | "nota_sin_cfdi";
 
 export interface EvaluacionFiscalFactura {
   metodo_pago: "PUE" | "PPD" | null;
@@ -313,6 +320,7 @@ export interface EvaluacionFiscalFactura {
 export function calcularEstadoFiscalFactura(params: {
   tieneXml: boolean;
   metodoPago: string | null | undefined;
+  tipoDocumento?: "factura" | "nota_remision" | string | null;
   importeFactura: number;
   pagadoSistema: number;
   fechaUltimoPago: string | null | undefined;
@@ -327,6 +335,7 @@ export function calcularEstadoFiscalFactura(params: {
   const metodoRaw = (params.metodoPago || "").trim().toUpperCase();
   const metodo: "PUE" | "PPD" | null =
     metodoRaw === "PUE" ? "PUE" : metodoRaw === "PPD" ? "PPD" : null;
+  const esNotaRemisionSinXml = !params.tieneXml && params.tipoDocumento === "nota_remision";
 
   const doctos = Array.isArray(params.doctosRep) ? params.doctosRep : [];
   const total_pagado_rep = redondear2(doctos.reduce((acc, d) => acc + Number(d.imp_pagado || 0), 0));
@@ -344,7 +353,9 @@ export function calcularEstadoFiscalFactura(params: {
   }
 
   let estado_fiscal: EstadoFiscalFactura;
-  if (!metodo) {
+  if (esNotaRemisionSinXml) {
+    estado_fiscal = "nota_sin_cfdi";
+  } else if (!metodo) {
     estado_fiscal = "sin_xml";
   } else if (metodo === "PUE") {
     estado_fiscal = "pue";
@@ -367,6 +378,7 @@ export function calcularEstadoFiscalFactura(params: {
     params.fechaUltimoPago ? fechaLimiteRepDia5(params.fechaUltimoPago) || null : null;
 
   const alerta_pagada_sin_rep =
+    !esNotaRemisionSinXml &&
     estado_fiscal === "ppd_sin_complemento" &&
     estaPagadaEnSistema &&
     Boolean(fecha_limite_rep) &&
@@ -374,6 +386,7 @@ export function calcularEstadoFiscalFactura(params: {
 
   const diferencia_rep = redondear2(pagado - total_pagado_rep);
   const alerta_diferencia_rep =
+    !esNotaRemisionSinXml &&
     metodo === "PPD" &&
     doctos.length > 0 &&
     Math.abs(diferencia_rep) > 0.05;
@@ -1686,7 +1699,7 @@ export async function obtenerConciliacionGeneralMotor(
   const page = Math.max(1, Number(filtros.page) || 1);
   const pageSize = Math.min(Math.max(1, Number(filtros.page_size) || 50), 200);
 
-  // 1. Cargar proveedores, facturas (en el rango y anteriores), CFDIs, pagos al proveedor (en el rango y anteriores), pagos directos y doctos REP en lotes de 1000
+  // 1. Cargar proveedores, facturas (en el rango y anteriores), CFDIs, pagos al proveedor (en el rango y anteriores), pagos directos, notas de crédito (rango y anteriores) y doctos REP en lotes de 1000
   const [
     proveedores,
     facturasRaw,
@@ -1697,6 +1710,8 @@ export async function obtenerConciliacionGeneralMotor(
     facturasPreviasRaw,
     pagosProvPreviosRaw,
     pagosFacPreviosRaw,
+    notasCreditoRaw,
+    notasCreditoPreviasRaw,
   ] = await Promise.all([
     cargarTodosEnLotes((from, to) =>
       supabase
@@ -1709,7 +1724,7 @@ export async function obtenerConciliacionGeneralMotor(
     cargarTodosEnLotes((from, to) => {
       let q = supabase
         .from("v_facturas_proveedor_saldo")
-        .select("id, proveedor_id, folio, fecha_emision, fecha_vencimiento, moneda, importe, pagado, saldo, fecha_ultimo_pago, estado, uuid_fiscal")
+        .select("id, proveedor_id, folio, fecha_emision, fecha_vencimiento, moneda, importe, pagado, notas_credito, saldo, fecha_ultimo_pago, estado, uuid_fiscal, tipo_documento")
         .eq("organizacion_id", orgId)
         .neq("estado", "cancelada")
         .gte("fecha_emision", desde)
@@ -1793,6 +1808,31 @@ export async function obtenerConciliacionGeneralMotor(
         .order("id", { ascending: true })
         .range(from, to)
     ),
+    // Bloque 2-A: Notas de crédito vigentes en el rango
+    cargarTodosEnLotes((from, to) => {
+      let q = supabase
+        .from("cxp_notas_credito")
+        .select("id, proveedor_id, fecha, importe, moneda, tipo, anulada")
+        .eq("organizacion_id", orgId)
+        .eq("anulada", false)
+        .gte("fecha", desde)
+        .lte("fecha", hasta);
+      if (filtros.proveedor_id) q = q.eq("proveedor_id", filtros.proveedor_id);
+      if (monedaFiltro !== "todas") q = q.eq("moneda", monedaFiltro);
+      return q.order("fecha", { ascending: true }).order("id", { ascending: true }).range(from, to);
+    }),
+    // Bloque 2-A: Notas de crédito anteriores al rango (< desde) para saldo inicial
+    cargarTodosEnLotes((from, to) => {
+      let q = supabase
+        .from("cxp_notas_credito")
+        .select("id, proveedor_id, importe, moneda, anulada")
+        .eq("organizacion_id", orgId)
+        .eq("anulada", false)
+        .lt("fecha", desde);
+      if (filtros.proveedor_id) q = q.eq("proveedor_id", filtros.proveedor_id);
+      if (monedaFiltro !== "todas") q = q.eq("moneda", monedaFiltro);
+      return q.order("id", { ascending: true }).range(from, to);
+    }),
   ]);
 
   // También leer metodo_pago_manual de facturas_proveedor para las facturas en el rango
@@ -1854,6 +1894,7 @@ export async function obtenerConciliacionGeneralMotor(
     ppd_parcial: 0,
     ppd_sin_complemento: 0,
     sin_xml: 0,
+    nota_sin_cfdi: 0,
     alertas_pagada_sin_rep: 0,
     alertas_diferencia_rep: 0,
     reps_sin_factura,
@@ -1871,8 +1912,9 @@ export async function obtenerConciliacionGeneralMotor(
     const fiscal = calcularEstadoFiscalFactura({
       tieneXml,
       metodoPago,
+      tipoDocumento: f.tipo_documento || "factura",
       importeFactura: Number(f.importe || 0),
-      pagadoSistema: Number(f.pagado || 0),
+      pagadoSistema: Number(f.pagado || 0), // SOLO pagos reales, nunca notas de crédito
       fechaUltimoPago: f.fecha_ultimo_pago,
       doctosRep: doctos,
       fechaHoy: hoy,
@@ -1883,10 +1925,15 @@ export async function obtenerConciliacionGeneralMotor(
     if (fiscal.alerta_pagada_sin_rep) resumen_fiscal.alertas_pagada_sin_rep++;
     if (fiscal.alerta_diferencia_rep) resumen_fiscal.alertas_diferencia_rep++;
 
+    const prov = provMap.get(f.proveedor_id);
     return {
       ...f,
+      proveedor_nombre: prov?.nombre || "Proveedor",
+      rfc: prov?.rfc || "",
+      tipo_documento: f.tipo_documento || "factura",
       importe: redondear2(Number(f.importe || 0)),
       pagado: redondear2(Number(f.pagado || 0)),
+      notas_credito: redondear2(Number(f.notas_credito || 0)),
       saldo: redondear2(Number(f.saldo || 0)),
       tiene_xml: tieneXml,
       ...fiscal,
@@ -1944,6 +1991,7 @@ export async function obtenerConciliacionGeneralMotor(
         saldo_inicial: 0,
         total_facturado: 0,
         total_pagado: 0,
+        total_notas_credito: 0,
         saldo: 0,
         saldo_a_favor: 0,
         pue: 0,
@@ -1951,6 +1999,7 @@ export async function obtenerConciliacionGeneralMotor(
         ppd_parcial: 0,
         ppd_sin_complemento: 0,
         sin_xml: 0,
+        nota_sin_cfdi: 0,
         alertas_pagada_sin_rep: 0,
         alertas_diferencia_rep: 0,
       };
@@ -1960,19 +2009,19 @@ export async function obtenerConciliacionGeneralMotor(
   };
 
   // Acumuladores por mes + moneda
-  const porMesMoneda = new Map<string, { mes: string; moneda: string; facturado: number; pagado: number }>();
+  const porMesMoneda = new Map<string, { mes: string; moneda: string; facturado: number; pagado: number; notas_credito: number }>();
   const asegurarMes = (fecha: string, moneda: string) => {
     const mes = String(fecha || "").slice(0, 7);
     const key = `${mes}|${moneda}`;
     let b = porMesMoneda.get(key);
     if (!b) {
-      b = { mes, moneda, facturado: 0, pagado: 0 };
+      b = { mes, moneda, facturado: 0, pagado: 0, notas_credito: 0 };
       porMesMoneda.set(key, b);
     }
     return b;
   };
 
-  // D4: Calcular saldo inicial al inicio del rango (< desde) por proveedor y moneda
+  // D4 + Bloque 2-A: Calcular saldo inicial al inicio del rango (< desde) por proveedor y moneda
   for (const fp of facturasPreviasRaw) {
     const mon = fp.moneda === "USD" ? "USD" : "MXN";
     const b = asegurarBucket(fp.proveedor_id, mon);
@@ -1992,6 +2041,12 @@ export async function obtenerConciliacionGeneralMotor(
       const b = asegurarBucket(provId, mon);
       b.saldo_inicial = redondear2(b.saldo_inicial - Number(pf.monto || 0));
     }
+  }
+  for (const ncp of notasCreditoPreviasRaw) {
+    if (!ncp.proveedor_id) continue;
+    const mon = ncp.moneda === "USD" ? "USD" : "MXN";
+    const b = asegurarBucket(ncp.proveedor_id, mon);
+    b.saldo_inicial = redondear2(b.saldo_inicial - Number(ncp.importe || 0));
   }
 
   for (const f of facturasFiltradas) {
@@ -2029,14 +2084,27 @@ export async function obtenerConciliacionGeneralMotor(
     bm.pagado = redondear2(bm.pagado + pd.monto);
   }
 
-  // Finalizar saldo = saldo_inicial + facturado - pagado y filtrar por búsqueda de proveedor
+  // Sumar notas de crédito vigentes en el rango
+  for (const nc of notasCreditoRaw) {
+    if (!nc.proveedor_id) continue;
+    const monto = redondear2(Number(nc.importe || 0));
+    const mon = nc.moneda === "USD" ? "USD" : "MXN";
+    const b = asegurarBucket(nc.proveedor_id, mon);
+    b.total_notas_credito = redondear2(b.total_notas_credito + monto);
+
+    const bm = asegurarMes(nc.fecha, mon);
+    bm.notas_credito = redondear2(bm.notas_credito + monto);
+  }
+
+  // Finalizar saldo = saldo_inicial + facturado - pagado - notas_credito y filtrar por búsqueda de proveedor
   let listaProveedores = Array.from(porProvMoneda.values())
     .map((b) => ({
       ...b,
       saldo_inicial: redondear2(b.saldo_inicial),
-      saldo: redondear2(b.saldo_inicial + b.total_facturado - b.total_pagado),
+      total_notas_credito: redondear2(b.total_notas_credito),
+      saldo: redondear2(b.saldo_inicial + b.total_facturado - b.total_pagado - b.total_notas_credito),
     }))
-    .filter((b) => b.num_facturas > 0 || b.total_pagado > 0 || Math.abs(b.saldo_inicial) > 0.005);
+    .filter((b) => b.num_facturas > 0 || b.total_pagado > 0 || b.total_notas_credito > 0 || Math.abs(b.saldo_inicial) > 0.005);
 
   if (estadoFiscalFiltro !== "todos") {
     listaProveedores = listaProveedores.filter((b) => b.num_facturas > 0);
@@ -2062,11 +2130,12 @@ export async function obtenerConciliacionGeneralMotor(
     saldo_inicial: number;
     total_facturado: number;
     total_pagado: number;
+    total_notas_credito: number;
     saldo: number;
     saldo_a_favor: number;
   }> = {
-    MXN: { num_facturas: 0, saldo_inicial: 0, total_facturado: 0, total_pagado: 0, saldo: 0, saldo_a_favor: 0 },
-    USD: { num_facturas: 0, saldo_inicial: 0, total_facturado: 0, total_pagado: 0, saldo: 0, saldo_a_favor: 0 },
+    MXN: { num_facturas: 0, saldo_inicial: 0, total_facturado: 0, total_pagado: 0, total_notas_credito: 0, saldo: 0, saldo_a_favor: 0 },
+    USD: { num_facturas: 0, saldo_inicial: 0, total_facturado: 0, total_pagado: 0, total_notas_credito: 0, saldo: 0, saldo_a_favor: 0 },
   };
 
   for (const p of listaProveedores) {
@@ -2075,6 +2144,7 @@ export async function obtenerConciliacionGeneralMotor(
     totales_generales[m].saldo_inicial = redondear2(totales_generales[m].saldo_inicial + p.saldo_inicial);
     totales_generales[m].total_facturado = redondear2(totales_generales[m].total_facturado + p.total_facturado);
     totales_generales[m].total_pagado = redondear2(totales_generales[m].total_pagado + p.total_pagado);
+    totales_generales[m].total_notas_credito = redondear2(totales_generales[m].total_notas_credito + p.total_notas_credito);
     totales_generales[m].saldo = redondear2(totales_generales[m].saldo + p.saldo);
     totales_generales[m].saldo_a_favor = redondear2(totales_generales[m].saldo_a_favor + p.saldo_a_favor);
   }
@@ -2086,6 +2156,7 @@ export async function obtenerConciliacionGeneralMotor(
     saldo_inicial: number;
     facturado: number;
     pagado: number;
+    notas_credito: number;
     saldo_mes: number;
     saldo_acumulado: number;
   }> = [];
@@ -2097,7 +2168,7 @@ export async function obtenerConciliacionGeneralMotor(
     let acum = totales_generales[moneda].saldo_inicial;
     for (const fm of filasMon) {
       const saldoInicialMes = acum;
-      const saldoMes = redondear2(fm.facturado - fm.pagado);
+      const saldoMes = redondear2(fm.facturado - fm.pagado - fm.notas_credito);
       acum = redondear2(acum + saldoMes);
       por_mes.push({
         mes: fm.mes,
@@ -2105,6 +2176,7 @@ export async function obtenerConciliacionGeneralMotor(
         saldo_inicial: saldoInicialMes,
         facturado: fm.facturado,
         pagado: fm.pagado,
+        notas_credito: fm.notas_credito,
         saldo_mes: saldoMes,
         saldo_acumulado: acum,
       });
@@ -2123,6 +2195,21 @@ export async function obtenerConciliacionGeneralMotor(
     totales_generales,
     por_mes,
     proveedores: proveedoresPaginados,
+    facturas_rango: facturasFiltradas.map((f) => ({
+      id: f.id,
+      proveedor_id: f.proveedor_id,
+      proveedor_nombre: f.proveedor_nombre,
+      rfc: f.rfc,
+      moneda: f.moneda,
+      folio: f.folio,
+      fecha_emision: f.fecha_emision,
+      importe: f.importe,
+      pagado: f.pagado,
+      notas_credito: f.notas_credito,
+      saldo: f.saldo,
+      tipo_documento: f.tipo_documento,
+      estado_fiscal: f.estado_fiscal,
+    })),
     total_proveedores: totalProveedores,
     page,
     page_size: pageSize,
@@ -2168,11 +2255,13 @@ export async function obtenerDetalleConciliacionProveedorMotor(
     doctosRepRaw,
     facturasPreviasRaw,
     pagosProvPreviosRaw,
+    notasCreditoRaw,
+    notasCreditoPreviasRaw,
   ] = await Promise.all([
     cargarTodosEnLotes((from, to) => {
       let q = supabase
         .from("v_facturas_proveedor_saldo")
-        .select("id, proveedor_id, folio, fecha_emision, fecha_vencimiento, moneda, importe, pagado, saldo, fecha_ultimo_pago, estado, uuid_fiscal")
+        .select("id, proveedor_id, folio, fecha_emision, fecha_vencimiento, moneda, importe, pagado, notas_credito, saldo, fecha_ultimo_pago, estado, uuid_fiscal, tipo_documento")
         .eq("organizacion_id", orgId)
         .eq("proveedor_id", proveedorId)
         .neq("estado", "cancelada")
@@ -2184,7 +2273,7 @@ export async function obtenerDetalleConciliacionProveedorMotor(
     cargarTodosEnLotes((from, to) =>
       supabase
         .from("facturas_proveedor")
-        .select("id, metodo_pago_manual")
+        .select("id, metodo_pago_manual, tipo_documento")
         .eq("organizacion_id", orgId)
         .eq("proveedor_id", proveedorId)
         .neq("estado", "cancelada")
@@ -2265,6 +2354,30 @@ export async function obtenerDetalleConciliacionProveedorMotor(
       if (monedaFiltro !== "todas") q = q.eq("moneda", monedaFiltro);
       return q.order("id", { ascending: true }).range(from, to);
     }),
+    // Bloque 2-A: Notas de crédito del proveedor en el rango
+    cargarTodosEnLotes((from, to) => {
+      let q = supabase
+        .from("cxp_notas_credito")
+        .select("*")
+        .eq("organizacion_id", orgId)
+        .eq("proveedor_id", proveedorId)
+        .gte("fecha", desde)
+        .lte("fecha", hasta);
+      if (monedaFiltro !== "todas") q = q.eq("moneda", monedaFiltro);
+      return q.order("fecha", { ascending: false }).range(from, to);
+    }),
+    // Bloque 2-A: Notas de crédito anteriores (< desde)
+    cargarTodosEnLotes((from, to) => {
+      let q = supabase
+        .from("cxp_notas_credito")
+        .select("id, importe, moneda, anulada")
+        .eq("organizacion_id", orgId)
+        .eq("proveedor_id", proveedorId)
+        .eq("anulada", false)
+        .lt("fecha", desde);
+      if (monedaFiltro !== "todas") q = q.eq("moneda", monedaFiltro);
+      return q.order("id", { ascending: true }).range(from, to);
+    }),
   ]);
 
   const metodoManualMap = new Map<string, string | null>();
@@ -2302,9 +2415,11 @@ export async function obtenerDetalleConciliacionProveedorMotor(
     const u = f.uuid_fiscal ? String(f.uuid_fiscal).toUpperCase() : null;
     const cfdi = cfdiPorFac.get(f.id) || (u ? cfdiPorUuid.get(u) : undefined);
     const doctos = doctosPorFac.get(f.id) || (u ? doctosPorUuid.get(u) || [] : []);
+    const tipoDoc = f.tipo_documento || "factura";
     const fiscal = calcularEstadoFiscalFactura({
       tieneXml: Boolean(cfdi),
       metodoPago: cfdi?.metodo_pago || metodoManualMap.get(f.id) || null,
+      tipoDocumento: tipoDoc,
       importeFactura: Number(f.importe || 0),
       pagadoSistema: Number(f.pagado || 0),
       fechaUltimoPago: f.fecha_ultimo_pago,
@@ -2313,8 +2428,10 @@ export async function obtenerDetalleConciliacionProveedorMotor(
     });
     return {
       ...f,
+      tipo_documento: tipoDoc,
       importe: redondear2(Number(f.importe || 0)),
       pagado: redondear2(Number(f.pagado || 0)),
+      notas_credito: redondear2(Number(f.notas_credito || 0)),
       saldo: redondear2(Number(f.saldo || 0)),
       tiene_xml: Boolean(cfdi),
       metodo_pago_manual: metodoManualMap.get(f.id) || null,
@@ -2398,10 +2515,10 @@ export async function obtenerDetalleConciliacionProveedorMotor(
     };
   });
 
-  // D4: Resumen por moneda con saldo inicial (< desde), facturado, pagado y saldo final
-  const resumen: Record<"MXN" | "USD", { saldo_inicial: number; total_facturado: number; total_pagado: number; saldo_final: number }> = {
-    MXN: { saldo_inicial: 0, total_facturado: 0, total_pagado: 0, saldo_final: 0 },
-    USD: { saldo_inicial: 0, total_facturado: 0, total_pagado: 0, saldo_final: 0 },
+  // D4 + Bloque 2-A: Resumen por moneda con saldo inicial (< desde), facturado, pagado, notas de crédito y saldo final
+  const resumen: Record<"MXN" | "USD", { saldo_inicial: number; total_facturado: number; total_pagado: number; total_notas_credito: number; saldo_final: number }> = {
+    MXN: { saldo_inicial: 0, total_facturado: 0, total_pagado: 0, total_notas_credito: 0, saldo_final: 0 },
+    USD: { saldo_inicial: 0, total_facturado: 0, total_pagado: 0, total_notas_credito: 0, saldo_final: 0 },
   };
   for (const fp of facturasPreviasRaw) {
     const m = fp.moneda === "USD" ? "USD" : "MXN";
@@ -2420,6 +2537,10 @@ export async function obtenerDetalleConciliacionProveedorMotor(
       }
     }
   }
+  for (const ncp of notasCreditoPreviasRaw) {
+    const m = ncp.moneda === "USD" ? "USD" : "MXN";
+    resumen[m].saldo_inicial = redondear2(resumen[m].saldo_inicial - Number(ncp.importe || 0));
+  }
   for (const f of facturasAll) {
     const m = f.moneda === "USD" ? "USD" : "MXN";
     resumen[m].total_facturado = redondear2(resumen[m].total_facturado + f.importe);
@@ -2433,8 +2554,15 @@ export async function obtenerDetalleConciliacionProveedorMotor(
     const m = pd.moneda === "USD" ? "USD" : "MXN";
     resumen[m].total_pagado = redondear2(resumen[m].total_pagado + pd.monto);
   }
+  for (const nc of notasCreditoRaw) {
+    if (nc.anulada) continue;
+    const m = nc.moneda === "USD" ? "USD" : "MXN";
+    resumen[m].total_notas_credito = redondear2(resumen[m].total_notas_credito + Number(nc.importe || 0));
+  }
   for (const m of ["MXN", "USD"] as const) {
-    resumen[m].saldo_final = redondear2(resumen[m].saldo_inicial + resumen[m].total_facturado - resumen[m].total_pagado);
+    resumen[m].saldo_final = redondear2(
+      resumen[m].saldo_inicial + resumen[m].total_facturado - resumen[m].total_pagado - resumen[m].total_notas_credito
+    );
   }
 
   return {
@@ -2442,6 +2570,7 @@ export async function obtenerDetalleConciliacionProveedorMotor(
     rango: { desde, hasta },
     resumen,
     facturas: facturasPaginadas,
+    facturas_todas: facturasAll,
     total_facturas: totalFacturas,
     page,
     page_size: pageSize,
@@ -2449,6 +2578,7 @@ export async function obtenerDetalleConciliacionProveedorMotor(
     pagos: [...pagosProveedor, ...pagosDirectos].sort((a, b) =>
       String(b.fecha_pago).localeCompare(String(a.fecha_pago))
     ),
+    notas_credito: notasCreditoRaw,
     complementos,
   };
 }

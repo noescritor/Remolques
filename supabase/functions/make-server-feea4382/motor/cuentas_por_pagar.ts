@@ -805,6 +805,7 @@ export async function crearFactura(
   }
 
   // 3. Insertar
+  const tipoDocumento = (payload as any).tipo_documento === "nota_remision" ? "nota_remision" : "factura";
   const insertPayload = {
     organizacion_id: orgId,
     proveedor_id: payload.proveedor_id,
@@ -812,6 +813,7 @@ export async function crearFactura(
     sucursal: sucursalTrim,
     folio: folioTrim,
     nota: payload.nota ? payload.nota.trim() : null,
+    tipo_documento: tipoDocumento,
     fecha_emision: payload.fecha_emision,
     dias_credito: diasCredito,
     fecha_vencimiento: fechaVencimiento,
@@ -1043,6 +1045,25 @@ export async function cancelarFactura(
       const err: any = new Error("No se puede cancelar una factura que ya fue recibida en almacén. Anula la recepción primero.");
       err.status = 409;
       throw err;
+    }
+
+    // D4 + R2: Bloquear cancelación si la factura tiene notas de crédito activas aplicadas (y propagar error si falla la consulta)
+    const ncRes = await supabase
+      .from("cxp_notas_credito_aplicaciones")
+      .select("id, anulada, nota:cxp_notas_credito(anulada)")
+      .eq("organizacion_id", orgId)
+      .eq("factura_id", facturaId)
+      .eq("anulada", false);
+    if (ncRes?.error) {
+      throw new Error(`Error al verificar notas de crédito aplicadas: ${ncRes.error.message || "Error de base de datos"}`);
+    }
+    if (Array.isArray(ncRes?.data)) {
+      const tieneNotasActivas = ncRes.data.some((na: any) => na?.anulada !== true && na?.nota?.anulada !== true);
+      if (tieneNotasActivas) {
+        const err: any = new Error("Cancela o reasigna las notas de crédito antes de cancelar la factura");
+        err.status = 409;
+        throw err;
+      }
     }
   }
 
@@ -1754,7 +1775,35 @@ export async function obtenerConciliacionProveedor(
     }));
   }
 
-  // Calcular saldo Leolca a esa fecha
+  // 3b. Notas de crédito aplicadas a esas facturas con fecha <= fechaCorte
+  const notasValidas: Array<{ factura_id: string; fecha: string; monto: number; anulada: boolean }> = [];
+  if (facturasIds.length > 0) {
+    try {
+      const { data: notasAp } = await supabase
+        .from("cxp_notas_credito_aplicaciones")
+        .select("factura_id, monto, anulada, nota:cxp_notas_credito(fecha, anulada)")
+        .eq("organizacion_id", orgId)
+        .in("factura_id", facturasIds)
+        .eq("anulada", false);
+
+      for (const na of notasAp || []) {
+        if (na?.nota?.anulada === true) continue;
+        const fechaNota = String(na?.nota?.fecha || "").slice(0, 10);
+        if (fechaNota && fechaNota <= fechaCorte) {
+          notasValidas.push({
+            factura_id: na.factura_id,
+            fecha: fechaNota,
+            monto: Number(na.monto || 0),
+            anulada: false,
+          });
+        }
+      }
+    } catch {
+      // Tabla opcional en mocks antiguos
+    }
+  }
+
+  // Calcular saldo Leolca a esa fecha (descontando pagos y notas de crédito)
   const facturasRef: FacturaRef[] = (facturas || []).map((f: any) => ({
     id: f.id,
     folio: f.folio,
@@ -1766,7 +1815,7 @@ export async function obtenerConciliacionProveedor(
     estado: f.estado,
   }));
 
-  const saldoLeolca = saldoAFecha(facturasRef, pagosValidos, fechaCorte);
+  const saldoLeolca = saldoAFecha(facturasRef, pagosValidos, fechaCorte, notasValidas);
 
   // 4. Último estado de cuenta registrado del proveedor <= fechaCorte (por moneda)
   const { data: ecUSD } = await supabase
@@ -1808,12 +1857,17 @@ export async function obtenerConciliacionProveedor(
   for (const p of pagosValidos) {
     pagosMap[p.factura_id] = (pagosMap[p.factura_id] || 0) + p.monto;
   }
+  const notasMap: Record<string, number> = {};
+  for (const n of notasValidas) {
+    notasMap[n.factura_id] = (notasMap[n.factura_id] || 0) + n.monto;
+  }
 
   const facturasAbiertas = (facturas || [])
     .map((f: any) => {
       const imp = Number(f.importe);
       const pag = pagosMap[f.id] || 0;
-      const sal = Math.max(0, Math.round((imp - pag) * 100) / 100);
+      const nc = notasMap[f.id] || 0;
+      const sal = Math.max(0, Math.round((imp - pag - nc) * 100) / 100);
       const dias = diasAtraso(f.fecha_vencimiento, fechaCorte);
       return {
         id: f.id,
@@ -1824,6 +1878,7 @@ export async function obtenerConciliacionProveedor(
         moneda: f.moneda,
         importe: imp,
         pagado: pag,
+        notas_credito: nc,
         saldo: sal,
         dias_atraso: dias,
         concepto: f.concepto,
@@ -2027,17 +2082,22 @@ export async function guardarFacturaConPartidasMotor(
       throw err;
     }
     if (msg.includes("no_se_puede_cambiar_moneda_con_pagos")) {
-      const err: any = new Error("No se puede cambiar la moneda de una factura que ya tiene pagos registrados");
+      const err: any = new Error("No se puede cambiar la moneda de una factura que ya tiene pagos o notas de crédito registrados");
       err.status = 409;
       throw err;
     }
     if (msg.includes("no_se_puede_cambiar_proveedor_con_pagos")) {
-      const err: any = new Error("No se puede cambiar el proveedor de una factura que ya tiene pagos registrados");
+      const err: any = new Error("No se puede cambiar el proveedor de una factura que ya tiene pagos o notas de crédito registrados");
       err.status = 409;
       throw err;
     }
     if (msg.includes("nuevo_total_menor_que_pagado")) {
-      const err: any = new Error("El nuevo importe de la factura no puede ser menor a lo ya pagado");
+      const err: any = new Error("El nuevo importe de la factura no puede ser menor a lo ya pagado o acreditado con notas");
+      err.status = 409;
+      throw err;
+    }
+    if (msg.includes("notas_asignadas_activas")) {
+      const err: any = new Error("Cancela las notas de crédito aplicadas antes de modificar las partidas");
       err.status = 409;
       throw err;
     }
