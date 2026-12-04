@@ -3,6 +3,27 @@
 Bitácora obligatoria para cualquier cambio hecho con Antigravity o Claude Code.
 Formato: entradas nuevas **arriba**.
 
+## 2026-12-04 - Integración del reporte de CxP: se restaura select de proveedores
+**Herramienta:** Claude Code
+**Tipo:** fix (al integrar `reporte-proveedores-pdf-2026-12-03`)
+**Archivos tocados:**
+- `supabase/functions/make-server-feea4382/motor/conciliacion_cxp.ts`: `importarComplementosPagoMotor` vuelve a `select("id, activo")` en lugar de `select("*")`. `proveedores.activo` sí existe (migración `20261127_03`); el aviso de columna inexistente venía de la base de revisión incompleta de Claude, ya corregida.
+- `COORDINACION/REPORTES/REPORTE_PROVEEDORES_PDF_REPORTE_ANTY.md`: se corrige la nota.
+**Revisión:** `COORDINACION/REVISIONES/REPORTE_PROVEEDORES_PDF_REVISION_CLAUDE.md` (fuera del repo).
+
+## 2026-12-04 - Reporte de CxP por proveedor con periodos rápidos y PDF
+**Herramienta:** Antigravity  
+**Tipo:** feat (periodos rápidos `1d/3d/1s/15d/1m/3m/6m/1a/todo/rango` con función pura `rangoDePeriodo` y persistencia en URL `?periodo=`; ampliación de `obtenerConciliacionGeneralMotor` y `obtenerDetalleConciliacionProveedorMotor` en `motor/conciliacion_cxp.ts` con conteos de facturas compradas/pagadas/con abono/sin pagar/canceladas, pagos, notas de crédito, pedidos con partidas y facturas ligadas, movimientos cronológicos hasta `debe_al_corte` y modo `exportar=1` sin tope de 50; generación de PDF general horizontal y PDF del proveedor vertical con `@react-pdf/renderer` en `CxpReportePDF.tsx`; pruebas unitarias con simulador estricto, pruebas de rutas reales con `app.request(...)` y `revisar_columnas.py` con salida vacía)  
+**Rama:** `reporte-proveedores-pdf-2026-12-03`  
+**Referencia auditoría:** `COORDINACION/REPORTES/REPORTE_PROVEEDORES_PDF_REPORTE_ANTY.md`  
+**Archivos tocados:**  
+- `supabase/functions/make-server-feea4382/motor/conciliacion_cxp.ts`, `index.ts`
+- `supabase/functions/make-server-feea4382/motor/reporte_proveedores.test.ts`, `reporte_proveedores_rutas.test.ts`
+- `src/app/utils/periodosCxp.ts`, `src/app/components/Finanzas/CxpReportePDF.tsx`, `src/app/components/Finanzas/CxpConciliacionContablePanel.tsx`
+- `COORDINACION/REPORTES/REPORTE_PROVEEDORES_PDF_REPORTE_ANTY.md`, `CHANGELOG_ANTIGRAVITY.md`
+**Acciones manuales pendientes:**  
+- Sin migración SQL. Al aprobar merge a `main`: Rebuild de `remolques-api` primero y luego Rebuild de `remolques-web` en EasyPanel.
+
 ## 2026-12-03 - Carga de equipos, ronda 3 (clientes duplicados)
 **Herramienta:** Antigravity  
 **Tipo:** fix (soporte en `scripts/generar_carga_equipos.cjs` para columnas `Cliente en sistema` y `Cliente nuevo (nombre corregido)` con validación anti-conflicto, reemplazo de nombres corregidos en etiquetas y proyectos y corrección `Dolly Amaillo` → `Dolly Amarillo`; aborto en `2_carga.sql` con `RAISE EXCEPTION` si un `Cliente en sistema` que no crea el lote no existe en BD; nuevo script de solo lectura `0_clientes_parecidos.sql` sin extensiones que detecta los 11 casos de la revisión por prefijo, ≥2 palabras comunes o 1 letra; nueva hoja `Clientes` en `PROYECTOS_PROPUESTOS_2026-12-03.xlsx`; precarga de las decisiones de Luis en `PROPUESTA_CARGA_2026-11-26.xlsx` reduciendo clientes a crear de 39 a 27 y proyectos de 62 a 60)  

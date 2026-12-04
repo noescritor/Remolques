@@ -4870,16 +4870,20 @@ app.get("/cxp/conciliacion", async (c) => {
   try {
     const supabase = (c as any).get("supabase") as any;
     const orgId = (c as any).get("organizacionId") as string;
+    const serviceClient = getServiceClient();
     const q = c.req.query();
     const resultado = await obtenerConciliacionGeneralMotor(supabase, orgId, {
       desde: q.desde || undefined,
       hasta: q.hasta || undefined,
+      periodo: q.periodo || undefined,
       proveedor_id: q.proveedor_id || undefined,
       moneda: (q.moneda as any) || "todas",
       estado_fiscal: q.estado_fiscal || "todos",
       busqueda: q.busqueda || undefined,
       page: q.page ? Number(q.page) : 1,
       page_size: q.page_size ? Number(q.page_size) : 50,
+      exportar: q.exportar === "1" || q.exportar === "true",
+      serviceClient,
     });
     return c.json(resultado);
   } catch (err: any) {
@@ -4892,15 +4896,19 @@ app.get("/cxp/conciliacion/proveedores/:id", async (c) => {
   try {
     const supabase = (c as any).get("supabase") as any;
     const orgId = (c as any).get("organizacionId") as string;
+    const serviceClient = getServiceClient();
     const id = c.req.param("id");
     const q = c.req.query();
     const resultado = await obtenerDetalleConciliacionProveedorMotor(supabase, orgId, id, {
       desde: q.desde || undefined,
       hasta: q.hasta || undefined,
+      periodo: q.periodo || undefined,
       moneda: (q.moneda as any) || "todas",
       estado_fiscal: q.estado_fiscal || "todos",
       page: q.page ? Number(q.page) : 1,
       page_size: q.page_size ? Number(q.page_size) : 50,
+      exportar: q.exportar === "1" || q.exportar === "true",
+      serviceClient,
     });
     return c.json(resultado);
   } catch (err: any) {

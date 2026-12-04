@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useCallback, useRef } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import * as XLSX from 'xlsx';
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '../ui/card';
 import { Button } from '../ui/button';
@@ -16,6 +17,7 @@ import {
   Download,
   Eye,
   FileSpreadsheet,
+  FileText,
   FileUp,
   Loader2,
   Plus,
@@ -29,6 +31,20 @@ import { toast } from 'sonner';
 import { BASE_URL } from '../../utils/api';
 import { supabase } from '../../utils/supabase/client';
 import { formatearMonedaDe, fechaLocalISO } from '../../utils/cuentasPorPagar';
+import {
+  PERIODOS_RAPIDOS_CXP,
+  PeriodoRapidoCxp,
+  esPeriodoRapidoValido,
+  etiquetaPeriodoConFechas,
+  fechaHoyMexicoISO,
+  formatearFechaCortaCxp,
+  rangoDePeriodo,
+} from '../../utils/periodosCxp';
+import {
+  descargarPdfGeneralCxp,
+  descargarPdfProveedorCxp,
+  EmpresaPdfInfo,
+} from './CxpReportePDF';
 import { importarPagosEnLotes, TAMANO_LOTE_IMPORTACION_PAGOS } from '../../utils/conciliacionLotes';
 import {
   construirFilasEstadoCuentaExcel,
@@ -62,11 +78,15 @@ const ETIQUETA_ESTADO_FISCAL: Record<string, { texto: string; clase: string }> =
 };
 
 export function CxpConciliacionContablePanel({ proveedores }: CxpConciliacionContablePanelProps) {
-  const hoy = fechaLocalISO();
-  const inicioAnio = `${hoy.slice(0, 4)}-01-01`;
+  const [searchParams, setSearchParams] = useSearchParams();
+  const hoy = fechaHoyMexicoISO();
+  const periodoUrl = searchParams.get('periodo');
+  const periodoInicial: PeriodoRapidoCxp = esPeriodoRapidoValido(periodoUrl) ? periodoUrl : '1m';
+  const rangoInicial = rangoDePeriodo(periodoInicial, hoy);
 
-  const [desde, setDesde] = useState<string>(inicioAnio);
-  const [hasta, setHasta] = useState<string>(hoy);
+  const [periodo, setPeriodo] = useState<PeriodoRapidoCxp>(periodoInicial);
+  const [desde, setDesde] = useState<string>(rangoInicial.desde);
+  const [hasta, setHasta] = useState<string>(rangoInicial.hasta);
   const [moneda, setMoneda] = useState<string>('todas');
   const [estadoFiscal, setEstadoFiscal] = useState<string>('todos');
   const [busqueda, setBusqueda] = useState<string>('');
@@ -77,6 +97,8 @@ export function CxpConciliacionContablePanel({ proveedores }: CxpConciliacionCon
   const [data, setData] = useState<any>(null);
   const [cargando, setCargando] = useState<boolean>(false);
   const [errorCarga, setErrorCarga] = useState<string | null>(null);
+  const [generandoPdfGeneral, setGenerandoPdfGeneral] = useState<boolean>(false);
+  const [generandoPdfProv, setGenerandoPdfProv] = useState<boolean>(false);
 
   // Modal: Nuevo pago al proveedor (sin factura obligatoria)
   const [modalPagoOpen, setModalPagoOpen] = useState(false);
@@ -156,19 +178,65 @@ export function CxpConciliacionContablePanel({ proveedores }: CxpConciliacionCon
     return session?.access_token || '';
   };
 
+  const seleccionarPeriodo = (nuevaClave: PeriodoRapidoCxp) => {
+    setPeriodo(nuevaClave);
+    setPage(1);
+    const next = new URLSearchParams(searchParams);
+    next.set('periodo', nuevaClave);
+    setSearchParams(next, { replace: true });
+    if (nuevaClave !== 'rango' && nuevaClave !== 'todo') {
+      const r = rangoDePeriodo(nuevaClave, hoy);
+      setDesde(r.desde);
+      setHasta(r.hasta);
+    } else if (nuevaClave === 'todo') {
+      setHasta(hoy);
+    }
+  };
+
+  const getEmpresaYUsuarioPdf = async (token: string): Promise<{ empresa: EmpresaPdfInfo; usuario: string }> => {
+    let empresa: EmpresaPdfInfo = { nombre: 'Empresa', rfc: null };
+    let usuario = 'Usuario';
+    try {
+      const { data: userData } = await supabase.auth.getUser();
+      usuario =
+        userData?.user?.user_metadata?.nombre ||
+        userData?.user?.user_metadata?.full_name ||
+        userData?.user?.email ||
+        'Usuario';
+    } catch {
+      // mantener fallback 'Usuario'
+    }
+    const resAj = await fetch(`${BASE_URL}/ajustes`, {
+      headers: { Authorization: `Bearer ${token}` },
+    });
+    if (resAj.ok) {
+      const ajJson = await resAj.json().catch(() => null);
+      const d = ajJson?.data || ajJson || {};
+      empresa = {
+        nombre: d.nombre_empresa || d.razon_social || d.empresa || 'Empresa',
+        rfc: d.rfc || d.rfc_empresa || null,
+      };
+    }
+    return { empresa, usuario };
+  };
+
   const cargarConciliacion = useCallback(async () => {
     setCargando(true);
     setErrorCarga(null);
     try {
       const token = await getToken();
       const params = new URLSearchParams({
-        desde,
-        hasta,
         moneda,
         estado_fiscal: estadoFiscal,
         page: String(page),
         page_size: String(pageSize),
       });
+      if (periodo !== 'rango') {
+        params.set('periodo', periodo);
+      } else {
+        params.set('desde', desde);
+        params.set('hasta', hasta);
+      }
       if (busquedaDebounced.trim()) params.set('busqueda', busquedaDebounced.trim());
 
       const res = await fetch(`${BASE_URL}/cxp/conciliacion?${params.toString()}`, {
@@ -180,12 +248,16 @@ export function CxpConciliacionContablePanel({ proveedores }: CxpConciliacionCon
       }
       const json = await res.json();
       setData(json);
+      if (periodo === 'todo' && json?.rango?.desde) {
+        setDesde(json.rango.desde);
+        setHasta(json.rango.hasta || hoy);
+      }
     } catch (err: any) {
       setErrorCarga(err?.message || 'No se pudo cargar la conciliación');
     } finally {
       setCargando(false);
     }
-  }, [desde, hasta, moneda, estadoFiscal, busquedaDebounced, page]);
+  }, [periodo, desde, hasta, moneda, estadoFiscal, busquedaDebounced, page, hoy]);
 
   useEffect(() => {
     cargarConciliacion();
@@ -197,13 +269,17 @@ export function CxpConciliacionContablePanel({ proveedores }: CxpConciliacionCon
     try {
       const token = await getToken();
       const params = new URLSearchParams({
-        desde,
-        hasta,
         moneda,
         estado_fiscal: estadoFiscal,
         page: String(pagina),
         page_size: '50',
       });
+      if (periodo !== 'rango') {
+        params.set('periodo', periodo);
+      } else {
+        params.set('desde', desde);
+        params.set('hasta', hasta);
+      }
       const res = await fetch(`${BASE_URL}/cxp/conciliacion/proveedores/${provId}?${params.toString()}`, {
         headers: { Authorization: `Bearer ${token}` },
       });
@@ -214,9 +290,10 @@ export function CxpConciliacionContablePanel({ proveedores }: CxpConciliacionCon
       const jsonDetalle = await res.json();
       setDetalleData(jsonDetalle);
 
+      const corteReal = jsonDetalle?.rango?.hasta || hasta;
       // Cargar comparación contra estados_cuenta_proveedor y cuentas bancarias del proveedor
       const [resConc, resCtas] = await Promise.all([
-        fetch(`${BASE_URL}/cxp/proveedores/${provId}/conciliacion?corte=${hasta}`, {
+        fetch(`${BASE_URL}/cxp/proveedores/${provId}/conciliacion?corte=${corteReal}`, {
           headers: { Authorization: `Bearer ${token}` },
         }),
         fetch(`${BASE_URL}/cxp/proveedores/${provId}/cuentas-bancarias`, {
@@ -230,7 +307,126 @@ export function CxpConciliacionContablePanel({ proveedores }: CxpConciliacionCon
     } finally {
       setCargandoDetalle(false);
     }
-  }, [desde, hasta, moneda, estadoFiscal]);
+  }, [periodo, desde, hasta, moneda, estadoFiscal]);
+
+  const handleDescargarPdfGeneral = async () => {
+    if (generandoPdfGeneral) return;
+    setGenerandoPdfGeneral(true);
+    try {
+      const token = await getToken();
+      const params = new URLSearchParams({
+        moneda,
+        estado_fiscal: estadoFiscal,
+        exportar: '1',
+      });
+      if (periodo !== 'rango') {
+        params.set('periodo', periodo);
+      } else {
+        params.set('desde', desde);
+        params.set('hasta', hasta);
+      }
+      if (busquedaDebounced.trim()) params.set('busqueda', busquedaDebounced.trim());
+
+      const [resDatos, meta] = await Promise.all([
+        fetch(`${BASE_URL}/cxp/conciliacion?${params.toString()}`, {
+          headers: { Authorization: `Bearer ${token}` },
+        }),
+        getEmpresaYUsuarioPdf(token),
+      ]);
+      if (!resDatos.ok) {
+        const err = await resDatos.json().catch(() => ({}));
+        throw new Error(err.error || `No se pudo obtener el reporte completo (HTTP ${resDatos.status})`);
+      }
+      const jsonExport = await resDatos.json();
+      const desdeReal = jsonExport?.rango?.desde || desde;
+      const hastaReal = jsonExport?.rango?.hasta || hasta;
+      const ahoraTxt = new Date().toLocaleString('es-MX', {
+        timeZone: 'America/Mexico_City',
+        dateStyle: 'medium',
+        timeStyle: 'short',
+      });
+      const archivo = await descargarPdfGeneralCxp({
+        data: jsonExport,
+        empresa: meta.empresa,
+        filtros: {
+          periodo,
+          desde: desdeReal,
+          hasta: hastaReal,
+          moneda,
+          estado_fiscal: estadoFiscal,
+          busqueda: busquedaDebounced,
+        },
+        generadoPor: meta.usuario,
+        generadoEn: ahoraTxt,
+      });
+      toast.success(`PDF generado: ${archivo}`);
+    } catch (err: any) {
+      toast.error('No se pudo generar el PDF general', {
+        description: err?.message || 'Error inesperado al construir el documento.',
+      });
+    } finally {
+      setGenerandoPdfGeneral(false);
+    }
+  };
+
+  const handleDescargarPdfProveedor = async () => {
+    if (!detalleProvId || generandoPdfProv) return;
+    setGenerandoPdfProv(true);
+    try {
+      const token = await getToken();
+      const params = new URLSearchParams({
+        moneda,
+        estado_fiscal: estadoFiscal,
+        exportar: '1',
+      });
+      if (periodo !== 'rango') {
+        params.set('periodo', periodo);
+      } else {
+        params.set('desde', desde);
+        params.set('hasta', hasta);
+      }
+
+      const [resDet, meta] = await Promise.all([
+        fetch(`${BASE_URL}/cxp/conciliacion/proveedores/${detalleProvId}?${params.toString()}`, {
+          headers: { Authorization: `Bearer ${token}` },
+        }),
+        getEmpresaYUsuarioPdf(token),
+      ]);
+      if (!resDet.ok) {
+        const err = await resDet.json().catch(() => ({}));
+        throw new Error(err.error || `No se pudo obtener el detalle completo (HTTP ${resDet.status})`);
+      }
+      const jsonDet = await resDet.json();
+      const desdeReal = jsonDet?.rango?.desde || desde;
+      const hastaReal = jsonDet?.rango?.hasta || hasta;
+      const ahoraTxt = new Date().toLocaleString('es-MX', {
+        timeZone: 'America/Mexico_City',
+        dateStyle: 'medium',
+        timeStyle: 'short',
+      });
+      const archivo = await descargarPdfProveedorCxp({
+        detalle: jsonDet,
+        empresa: meta.empresa,
+        filtros: {
+          periodo,
+          desde: desdeReal,
+          hasta: hastaReal,
+          moneda,
+          estado_fiscal: estadoFiscal,
+          proveedor_nombre: jsonDet?.proveedor?.nombre,
+        },
+        generadoPor: meta.usuario,
+        generadoEn: ahoraTxt,
+      });
+      toast.success(`PDF generado: ${archivo}`);
+    } catch (err: any) {
+      toast.error('No se pudo generar el PDF del proveedor', {
+        description: err?.message || 'Error inesperado al construir el documento.',
+      });
+    } finally {
+      setGenerandoPdfProv(false);
+    }
+  };
 
   useEffect(() => {
     if (detalleProvId) {
@@ -818,17 +1014,71 @@ export function CxpConciliacionContablePanel({ proveedores }: CxpConciliacionCon
               <Button size="sm" variant="outline" onClick={handleExportarExcel} disabled={!data}>
                 <Download className="h-4 w-4 mr-1.5" /> Exportar Excel
               </Button>
+              <Button size="sm" onClick={handleDescargarPdfGeneral} disabled={!data || generandoPdfGeneral}>
+                {generandoPdfGeneral ? (
+                  <><Loader2 className="h-4 w-4 mr-1.5 animate-spin" /> Generando…</>
+                ) : (
+                  <><FileText className="h-4 w-4 mr-1.5" /> PDF general</>
+                )}
+              </Button>
             </div>
+          </div>
+
+          {/* Barra de periodos rápidos */}
+          <div className="pt-3 space-y-2">
+            <div className="flex flex-wrap items-center gap-1.5" role="group" aria-label="Periodos rápidos">
+              {PERIODOS_RAPIDOS_CXP.map((op) => {
+                const activo = periodo === op.clave;
+                return (
+                  <Button
+                    key={op.clave}
+                    type="button"
+                    size="sm"
+                    variant={activo ? 'default' : 'outline'}
+                    aria-pressed={activo}
+                    onClick={() => seleccionarPeriodo(op.clave)}
+                    className="h-8 text-xs"
+                  >
+                    {activo ? `✓ ${op.etiqueta}` : op.etiqueta}
+                  </Button>
+                );
+              })}
+            </div>
+            <p className="text-xs text-muted-foreground">
+              Periodo activo: <strong className="text-foreground">{etiquetaPeriodoConFechas(periodo, data?.rango?.desde || desde, data?.rango?.hasta || hasta)}</strong>
+            </p>
           </div>
         </CardHeader>
         <CardContent className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-6 gap-3">
           <div className="space-y-1">
             <Label className="text-xs">Desde</Label>
-            <Input type="date" value={desde} onChange={(e) => { setDesde(e.target.value); setPage(1); }} />
+            <Input
+              type="date"
+              value={desde}
+              onChange={(e) => {
+                setDesde(e.target.value);
+                setPeriodo('rango');
+                const next = new URLSearchParams(searchParams);
+                next.set('periodo', 'rango');
+                setSearchParams(next, { replace: true });
+                setPage(1);
+              }}
+            />
           </div>
           <div className="space-y-1">
             <Label className="text-xs">Hasta</Label>
-            <Input type="date" value={hasta} onChange={(e) => { setHasta(e.target.value); setPage(1); }} />
+            <Input
+              type="date"
+              value={hasta}
+              onChange={(e) => {
+                setHasta(e.target.value);
+                setPeriodo('rango');
+                const next = new URLSearchParams(searchParams);
+                next.set('periodo', 'rango');
+                setSearchParams(next, { replace: true });
+                setPage(1);
+              }}
+            />
           </div>
           <div className="space-y-1">
             <Label className="text-xs">Moneda</Label>
@@ -952,22 +1202,23 @@ export function CxpConciliacionContablePanel({ proveedores }: CxpConciliacionCon
                 <thead>
                   <tr className="border-b border-border bg-muted/40 text-xs text-muted-foreground">
                     <th className="py-2.5 px-3 text-left">Proveedor</th>
-                    <th className="py-2.5 px-3 text-center">Moneda</th>
-                    <th className="py-2.5 px-3 text-right">Facturas</th>
-                    <th className="py-2.5 px-3 text-right">Saldo inicial</th>
-                    <th className="py-2.5 px-3 text-right">Facturado</th>
-                    <th className="py-2.5 px-3 text-right">Pagado</th>
-                    <th className="py-2.5 px-3 text-right">Notas de crédito</th>
-                    <th className="py-2.5 px-3 text-right">Saldo final</th>
-                    <th className="py-2.5 px-3 text-right">Saldo a favor</th>
-                    <th className="py-2.5 px-3 text-left">PPD (Cerr / Parc / Sin REP)</th>
+                    <th className="py-2.5 px-2 text-center">Moneda</th>
+                    <th className="py-2.5 px-2 text-right">Facturas compradas</th>
+                    <th className="py-2.5 px-2 text-center">Pag. / Abono / S.Pag</th>
+                    <th className="py-2.5 px-2 text-right">Pagos periodo</th>
+                    <th className="py-2.5 px-2 text-right">Notas crédito</th>
+                    <th className="py-2.5 px-2 text-center">Pedidos</th>
+                    <th className="py-2.5 px-2 text-right">Saldo inicial</th>
+                    <th className="py-2.5 px-2 text-right">Debe al corte</th>
+                    <th className="py-2.5 px-2 text-right">Saldo a favor</th>
+                    <th className="py-2.5 px-2 text-left">PPD (C/P/S)</th>
                     <th className="py-2.5 px-3 text-right">Acciones</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-border/60">
                   {(data?.proveedores || []).length === 0 ? (
                     <tr>
-                      <td colSpan={11} className="py-8 text-center text-muted-foreground">
+                      <td colSpan={12} className="py-8 text-center text-muted-foreground">
                         Sin movimientos en el rango seleccionado.
                       </td>
                     </tr>
@@ -978,27 +1229,69 @@ export function CxpConciliacionContablePanel({ proveedores }: CxpConciliacionCon
                           <div className="font-medium text-foreground">{p.proveedor_nombre}</div>
                           {p.rfc && <div className="text-xs text-muted-foreground font-mono">{p.rfc}</div>}
                         </td>
-                        <td className="py-2.5 px-3 text-center">
+                        <td className="py-2.5 px-2 text-center">
                           <Badge variant="outline">{p.moneda}</Badge>
                         </td>
-                        <td className="py-2.5 px-3 text-right font-mono">{p.num_facturas}</td>
-                        <td className="py-2.5 px-3 text-right font-mono text-muted-foreground">
+                        <td className="py-2.5 px-2 text-right font-mono">
+                          <div className="font-semibold text-foreground">{p.num_facturas}</div>
+                          <div className="text-xs text-muted-foreground">{formatearMonedaDe(p.total_facturado, p.moneda)}</div>
+                        </td>
+                        <td className="py-2.5 px-2 text-center text-xs font-mono">
+                          <div>
+                            <span className="text-emerald-600 dark:text-emerald-400" title="Pagadas">{p.facturas_pagadas ?? 0}</span>
+                            {' / '}
+                            <span className="text-amber-600 dark:text-amber-400" title="Con abono">{p.facturas_con_abono ?? 0}</span>
+                            {' / '}
+                            <span className="text-destructive" title="Sin pagar">{p.facturas_sin_pagar ?? 0}</span>
+                          </div>
+                          {(p.facturas_canceladas ?? 0) > 0 && (
+                            <div className="text-[11px] text-muted-foreground">
+                              Canc: {p.facturas_canceladas}
+                            </div>
+                          )}
+                        </td>
+                        <td className="py-2.5 px-2 text-right font-mono text-emerald-600 dark:text-emerald-400">
+                          {filtroFiscalActivo ? '—' : (
+                            <>
+                              <div>{p.num_pagos ?? 0}</div>
+                              <div className="text-xs">{formatearMonedaDe(p.total_pagado, p.moneda)}</div>
+                            </>
+                          )}
+                        </td>
+                        <td className="py-2.5 px-2 text-right font-mono text-purple-600 dark:text-purple-400">
+                          {filtroFiscalActivo ? '—' : (p.num_notas_credito ?? 0) > 0 || (p.total_notas_credito ?? 0) > 0 ? (
+                            <>
+                              <div>{p.num_notas_credito ?? 0}</div>
+                              <div className="text-xs">{formatearMonedaDe(p.total_notas_credito ?? 0, p.moneda)}</div>
+                            </>
+                          ) : '—'}
+                        </td>
+                        <td className="py-2.5 px-2 text-center text-xs font-mono">
+                          {(p.num_pedidos ?? 0) > 0 ? (
+                            <>
+                              <div className="font-semibold text-foreground">{p.num_pedidos}</div>
+                              <div className="text-[11px] text-muted-foreground">
+                                {[
+                                  p.pedidos_pendientes ? `${p.pedidos_pendientes}P` : '',
+                                  p.pedidos_recibidos ? `${p.pedidos_recibidos}R` : '',
+                                  p.pedidos_cancelados ? `${p.pedidos_cancelados}C` : '',
+                                ].filter(Boolean).join('/')}
+                              </div>
+                            </>
+                          ) : (
+                            <span className="text-muted-foreground">0</span>
+                          )}
+                        </td>
+                        <td className="py-2.5 px-2 text-right font-mono text-muted-foreground">
                           {filtroFiscalActivo ? '—' : formatearMonedaDe(p.saldo_inicial ?? 0, p.moneda)}
                         </td>
-                        <td className="py-2.5 px-3 text-right font-mono">{formatearMonedaDe(p.total_facturado, p.moneda)}</td>
-                        <td className="py-2.5 px-3 text-right font-mono text-emerald-600 dark:text-emerald-400">
-                          {filtroFiscalActivo ? '—' : formatearMonedaDe(p.total_pagado, p.moneda)}
+                        <td className="py-2.5 px-2 text-right font-mono font-semibold text-foreground">
+                          {filtroFiscalActivo ? '—' : formatearMonedaDe(p.debe_al_corte ?? p.saldo, p.moneda)}
                         </td>
-                        <td className="py-2.5 px-3 text-right font-mono text-purple-600 dark:text-purple-400">
-                          {filtroFiscalActivo ? '—' : (p.total_notas_credito ?? 0) > 0 ? formatearMonedaDe(p.total_notas_credito, p.moneda) : '—'}
-                        </td>
-                        <td className="py-2.5 px-3 text-right font-mono font-semibold text-foreground">
-                          {filtroFiscalActivo ? '—' : formatearMonedaDe(p.saldo, p.moneda)}
-                        </td>
-                        <td className="py-2.5 px-3 text-right font-mono text-blue-600 dark:text-blue-400">
+                        <td className="py-2.5 px-2 text-right font-mono text-blue-600 dark:text-blue-400">
                           {filtroFiscalActivo ? '—' : p.saldo_a_favor > 0 ? formatearMonedaDe(p.saldo_a_favor, p.moneda) : '—'}
                         </td>
-                        <td className="py-2.5 px-3 text-xs font-mono">
+                        <td className="py-2.5 px-2 text-xs font-mono">
                           <span className="text-emerald-600 dark:text-emerald-400">{p.ppd_cerrada}</span>
                           {' / '}
                           <span className="text-amber-600 dark:text-amber-400">{p.ppd_parcial}</span>
@@ -1022,29 +1315,71 @@ export function CxpConciliacionContablePanel({ proveedores }: CxpConciliacionCon
                   )}
                 </tbody>
                 <tfoot className="bg-muted/50 border-t-2 border-border font-semibold text-xs">
-                  {(totMXN.num_facturas > 0 || totMXN.total_pagado > 0 || (totMXN.total_notas_credito || 0) > 0 || Math.abs(totMXN.saldo_inicial || 0) > 0.005) && (
+                  {(totMXN.num_facturas > 0 || totMXN.total_pagado > 0 || (totMXN.total_notas_credito || 0) > 0 || (totMXN.num_pedidos || 0) > 0 || Math.abs(totMXN.saldo_inicial || 0) > 0.005) && (
                     <tr>
                       <td className="py-2.5 px-3" colSpan={2}>TOTAL GENERAL MXN</td>
-                      <td className="py-2.5 px-3 text-right font-mono">{totMXN.num_facturas}</td>
-                      <td className="py-2.5 px-3 text-right font-mono">{filtroFiscalActivo ? '—' : formatearMonedaDe(totMXN.saldo_inicial ?? 0, 'MXN')}</td>
-                      <td className="py-2.5 px-3 text-right font-mono">{formatearMonedaDe(totMXN.total_facturado, 'MXN')}</td>
-                      <td className="py-2.5 px-3 text-right font-mono">{filtroFiscalActivo ? '—' : formatearMonedaDe(totMXN.total_pagado, 'MXN')}</td>
-                      <td className="py-2.5 px-3 text-right font-mono">{filtroFiscalActivo ? '—' : formatearMonedaDe(totMXN.total_notas_credito ?? 0, 'MXN')}</td>
-                      <td className="py-2.5 px-3 text-right font-mono">{filtroFiscalActivo ? '—' : formatearMonedaDe(totMXN.saldo, 'MXN')}</td>
-                      <td className="py-2.5 px-3 text-right font-mono">{filtroFiscalActivo ? '—' : formatearMonedaDe(totMXN.saldo_a_favor, 'MXN')}</td>
+                      <td className="py-2.5 px-2 text-right font-mono">
+                        <div>{totMXN.num_facturas}</div>
+                        <div>{formatearMonedaDe(totMXN.total_facturado, 'MXN')}</div>
+                      </td>
+                      <td className="py-2.5 px-2 text-center font-mono">
+                        {totMXN.facturas_pagadas ?? 0} / {totMXN.facturas_con_abono ?? 0} / {totMXN.facturas_sin_pagar ?? 0}
+                        {(totMXN.facturas_canceladas ?? 0) > 0 ? ` (C:${totMXN.facturas_canceladas})` : ''}
+                      </td>
+                      <td className="py-2.5 px-2 text-right font-mono">
+                        {filtroFiscalActivo ? '—' : (
+                          <>
+                            <div>{totMXN.num_pagos ?? 0}</div>
+                            <div>{formatearMonedaDe(totMXN.total_pagado, 'MXN')}</div>
+                          </>
+                        )}
+                      </td>
+                      <td className="py-2.5 px-2 text-right font-mono">
+                        {filtroFiscalActivo ? '—' : (
+                          <>
+                            <div>{totMXN.num_notas_credito ?? 0}</div>
+                            <div>{formatearMonedaDe(totMXN.total_notas_credito ?? 0, 'MXN')}</div>
+                          </>
+                        )}
+                      </td>
+                      <td className="py-2.5 px-2 text-center font-mono">{totMXN.num_pedidos ?? 0}</td>
+                      <td className="py-2.5 px-2 text-right font-mono">{filtroFiscalActivo ? '—' : formatearMonedaDe(totMXN.saldo_inicial ?? 0, 'MXN')}</td>
+                      <td className="py-2.5 px-2 text-right font-mono">{filtroFiscalActivo ? '—' : formatearMonedaDe(totMXN.debe_al_corte ?? totMXN.saldo, 'MXN')}</td>
+                      <td className="py-2.5 px-2 text-right font-mono">{filtroFiscalActivo ? '—' : formatearMonedaDe(totMXN.saldo_a_favor, 'MXN')}</td>
                       <td colSpan={2} />
                     </tr>
                   )}
-                  {(totUSD.num_facturas > 0 || totUSD.total_pagado > 0 || (totUSD.total_notas_credito || 0) > 0 || Math.abs(totUSD.saldo_inicial || 0) > 0.005) && (
+                  {(totUSD.num_facturas > 0 || totUSD.total_pagado > 0 || (totUSD.total_notas_credito || 0) > 0 || (totUSD.num_pedidos || 0) > 0 || Math.abs(totUSD.saldo_inicial || 0) > 0.005) && (
                     <tr>
                       <td className="py-2.5 px-3" colSpan={2}>TOTAL GENERAL USD</td>
-                      <td className="py-2.5 px-3 text-right font-mono">{totUSD.num_facturas}</td>
-                      <td className="py-2.5 px-3 text-right font-mono">{filtroFiscalActivo ? '—' : formatearMonedaDe(totUSD.saldo_inicial ?? 0, 'USD')}</td>
-                      <td className="py-2.5 px-3 text-right font-mono">{formatearMonedaDe(totUSD.total_facturado, 'USD')}</td>
-                      <td className="py-2.5 px-3 text-right font-mono">{filtroFiscalActivo ? '—' : formatearMonedaDe(totUSD.total_pagado, 'USD')}</td>
-                      <td className="py-2.5 px-3 text-right font-mono">{filtroFiscalActivo ? '—' : formatearMonedaDe(totUSD.total_notas_credito ?? 0, 'USD')}</td>
-                      <td className="py-2.5 px-3 text-right font-mono">{filtroFiscalActivo ? '—' : formatearMonedaDe(totUSD.saldo, 'USD')}</td>
-                      <td className="py-2.5 px-3 text-right font-mono">{filtroFiscalActivo ? '—' : formatearMonedaDe(totUSD.saldo_a_favor, 'USD')}</td>
+                      <td className="py-2.5 px-2 text-right font-mono">
+                        <div>{totUSD.num_facturas}</div>
+                        <div>{formatearMonedaDe(totUSD.total_facturado, 'USD')}</div>
+                      </td>
+                      <td className="py-2.5 px-2 text-center font-mono">
+                        {totUSD.facturas_pagadas ?? 0} / {totUSD.facturas_con_abono ?? 0} / {totUSD.facturas_sin_pagar ?? 0}
+                        {(totUSD.facturas_canceladas ?? 0) > 0 ? ` (C:${totUSD.facturas_canceladas})` : ''}
+                      </td>
+                      <td className="py-2.5 px-2 text-right font-mono">
+                        {filtroFiscalActivo ? '—' : (
+                          <>
+                            <div>{totUSD.num_pagos ?? 0}</div>
+                            <div>{formatearMonedaDe(totUSD.total_pagado, 'USD')}</div>
+                          </>
+                        )}
+                      </td>
+                      <td className="py-2.5 px-2 text-right font-mono">
+                        {filtroFiscalActivo ? '—' : (
+                          <>
+                            <div>{totUSD.num_notas_credito ?? 0}</div>
+                            <div>{formatearMonedaDe(totUSD.total_notas_credito ?? 0, 'USD')}</div>
+                          </>
+                        )}
+                      </td>
+                      <td className="py-2.5 px-2 text-center font-mono">{totUSD.num_pedidos ?? 0}</td>
+                      <td className="py-2.5 px-2 text-right font-mono">{filtroFiscalActivo ? '—' : formatearMonedaDe(totUSD.saldo_inicial ?? 0, 'USD')}</td>
+                      <td className="py-2.5 px-2 text-right font-mono">{filtroFiscalActivo ? '—' : formatearMonedaDe(totUSD.debe_al_corte ?? totUSD.saldo, 'USD')}</td>
+                      <td className="py-2.5 px-2 text-right font-mono">{filtroFiscalActivo ? '—' : formatearMonedaDe(totUSD.saldo_a_favor, 'USD')}</td>
                       <td colSpan={2} />
                     </tr>
                   )}
@@ -1369,13 +1704,23 @@ export function CxpConciliacionContablePanel({ proveedores }: CxpConciliacionCon
                 <DialogTitle>{detalleData?.proveedor?.nombre || 'Detalle del proveedor'}</DialogTitle>
                 <DialogDescription>
                   {detalleData?.proveedor?.rfc ? `RFC: ${detalleData.proveedor.rfc} · ` : ''}
-                  Rango: {desde} a {hasta}
+                  {`Crédito: ${detalleData?.proveedor?.dias_credito ?? 0} días · `}
+                  {etiquetaPeriodoConFechas(periodo, detalleData?.rango?.desde || desde, detalleData?.rango?.hasta || hasta)}
                 </DialogDescription>
               </div>
               {detalleData && (
-                <Button size="sm" variant="outline" onClick={handleExportarEstadoCuentaProveedor}>
-                  <Download className="h-3.5 w-3.5 mr-1.5" /> Exportar Estado de cuenta
-                </Button>
+                <div className="flex flex-wrap gap-2">
+                  <Button size="sm" variant="outline" onClick={handleExportarEstadoCuentaProveedor}>
+                    <Download className="h-3.5 w-3.5 mr-1.5" /> Exportar Excel
+                  </Button>
+                  <Button size="sm" onClick={handleDescargarPdfProveedor} disabled={generandoPdfProv}>
+                    {generandoPdfProv ? (
+                      <><Loader2 className="h-3.5 w-3.5 mr-1.5 animate-spin" /> Generando…</>
+                    ) : (
+                      <><FileText className="h-3.5 w-3.5 mr-1.5" /> PDF del proveedor</>
+                    )}
+                  </Button>
+                </div>
               )}
             </div>
           </DialogHeader>
@@ -1392,15 +1737,63 @@ export function CxpConciliacionContablePanel({ proveedores }: CxpConciliacionCon
               <Loader2 className="h-4 w-4 animate-spin" /> Cargando detalle…
             </div>
           ) : detalleData && (
+            <div className="space-y-4">
+              {/* Cifras resumen del proveedor por moneda */}
+              {(['MXN', 'USD'] as const).map((mon) => {
+                const rc = detalleData?.resumen_conteo?.[mon];
+                if (!rc) return null;
+                const tieneMov =
+                  rc.num_facturas > 0 ||
+                  rc.num_pagos > 0 ||
+                  rc.num_notas_credito > 0 ||
+                  rc.num_pedidos > 0 ||
+                  Math.abs(rc.saldo_inicial || 0) > 0.005 ||
+                  Math.abs(rc.debe_al_corte || 0) > 0.005;
+                if (!tieneMov && mon === 'USD') return null;
+                return (
+                  <div key={`det-res-${mon}`} className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2 text-xs">
+                    <div className="rounded-md border border-border bg-muted/20 p-2">
+                      <div className="text-muted-foreground">Compradas ({mon})</div>
+                      <div className="font-mono font-semibold text-foreground">{rc.num_facturas} · {formatearMonedaDe(rc.total_facturado || 0, mon)}</div>
+                    </div>
+                    <div className="rounded-md border border-border bg-muted/20 p-2">
+                      <div className="text-muted-foreground">Pag / Abono / S.Pag</div>
+                      <div className="font-mono font-semibold text-foreground">
+                        {rc.facturas_pagadas} / {rc.facturas_con_abono} / {rc.facturas_sin_pagar}
+                        {rc.facturas_canceladas > 0 ? ` (C:${rc.facturas_canceladas})` : ''}
+                      </div>
+                    </div>
+                    <div className="rounded-md border border-border bg-muted/20 p-2">
+                      <div className="text-muted-foreground">Pagos ({rc.num_pagos})</div>
+                      <div className="font-mono font-semibold text-emerald-600 dark:text-emerald-400">{formatearMonedaDe(rc.total_pagado || 0, mon)}</div>
+                    </div>
+                    <div className="rounded-md border border-border bg-muted/20 p-2">
+                      <div className="text-muted-foreground">Notas ({rc.num_notas_credito})</div>
+                      <div className="font-mono font-semibold text-purple-600 dark:text-purple-400">{formatearMonedaDe(rc.total_notas_credito || 0, mon)}</div>
+                    </div>
+                    <div className="rounded-md border border-border bg-muted/20 p-2">
+                      <div className="text-muted-foreground">Saldo inicial</div>
+                      <div className="font-mono font-semibold text-muted-foreground">{formatearMonedaDe(rc.saldo_inicial || 0, mon)}</div>
+                    </div>
+                    <div className="rounded-md border border-border bg-muted/30 p-2">
+                      <div className="text-muted-foreground">Debe al corte</div>
+                      <div className="font-mono font-bold text-foreground">{formatearMonedaDe(rc.debe_al_corte || 0, mon)}</div>
+                    </div>
+                  </div>
+                );
+              })}
+
             <Tabs defaultValue="facturas" className="space-y-4">
-              <TabsList>
+              <TabsList className="flex flex-wrap h-auto gap-1">
                 <TabsTrigger value="facturas">Facturas ({detalleData.total_facturas})</TabsTrigger>
                 <TabsTrigger value="pagos">Pagos ({detalleData.pagos?.length || 0})</TabsTrigger>
-                <TabsTrigger value="reps">Complementos REP ({detalleData.complementos?.length || 0})</TabsTrigger>
+                <TabsTrigger value="pedidos">Pedidos ({detalleData.pedidos?.length || 0})</TabsTrigger>
                 <TabsTrigger value="devoluciones">
-                  Devoluciones ({(detalleData.devoluciones || []).length})
+                  Notas ({(detalleData.notas_credito || []).length}) / Dev. ({(detalleData.devoluciones || []).length})
                 </TabsTrigger>
-                <TabsTrigger value="estado_cuenta">Estado de cuenta / Cuentas</TabsTrigger>
+                <TabsTrigger value="movimientos">Movimientos</TabsTrigger>
+                <TabsTrigger value="reps">REP ({detalleData.complementos?.length || 0})</TabsTrigger>
+                <TabsTrigger value="estado_cuenta">Estado de cuenta</TabsTrigger>
               </TabsList>
 
               <TabsContent value="facturas" className="space-y-3">
@@ -1408,11 +1801,12 @@ export function CxpConciliacionContablePanel({ proveedores }: CxpConciliacionCon
                   <table className="w-full text-xs">
                     <thead>
                       <tr className="bg-muted/40 border-b border-border text-muted-foreground">
-                        <th className="p-2 text-left">Folio</th>
-                        <th className="p-2 text-left">Emisión</th>
+                        <th className="p-2 text-left">Folio / UUID</th>
+                        <th className="p-2 text-left">Emisión / Vence</th>
                         <th className="p-2 text-right">Importe</th>
                         <th className="p-2 text-right">Pagado</th>
                         <th className="p-2 text-right">Saldo</th>
+                        <th className="p-2 text-left">Estado pago</th>
                         <th className="p-2 text-left">Estado fiscal / Alertas</th>
                       </tr>
                     </thead>
@@ -1421,11 +1815,39 @@ export function CxpConciliacionContablePanel({ proveedores }: CxpConciliacionCon
                         const badge = ETIQUETA_ESTADO_FISCAL[f.estado_fiscal] || ETIQUETA_ESTADO_FISCAL.sin_xml;
                         return (
                           <tr key={f.id}>
-                            <td className="p-2 font-mono font-medium">{f.folio}</td>
-                            <td className="p-2 font-mono">{String(f.fecha_emision).slice(0, 10)}</td>
+                            <td className="p-2">
+                              <div className="font-mono font-medium text-foreground">{f.folio}</div>
+                              {f.uuid_fiscal && (
+                                <div className="text-[10px] font-mono text-muted-foreground truncate max-w-[160px]" title={f.uuid_fiscal}>
+                                  {f.uuid_fiscal}
+                                </div>
+                              )}
+                            </td>
+                            <td className="p-2 font-mono">
+                              <div>{formatearFechaCortaCxp(f.fecha_emision)}</div>
+                              <div className="text-[10px] text-muted-foreground">
+                                Vence: {formatearFechaCortaCxp(f.fecha_vencimiento)}
+                              </div>
+                            </td>
                             <td className="p-2 text-right font-mono">{formatearMonedaDe(f.importe, f.moneda)}</td>
                             <td className="p-2 text-right font-mono">{formatearMonedaDe(f.pagado, f.moneda)}</td>
                             <td className="p-2 text-right font-mono font-semibold">{formatearMonedaDe(f.saldo, f.moneda)}</td>
+                            <td className="p-2">
+                              <Badge
+                                variant="outline"
+                                className={
+                                  f.estado_pago === 'pagada'
+                                    ? 'bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 border-emerald-500/30'
+                                    : f.estado_pago === 'vencida'
+                                      ? 'bg-destructive/15 text-destructive border-destructive/30'
+                                      : f.estado_pago === 'con_abono'
+                                        ? 'bg-amber-500/15 text-amber-600 dark:text-amber-400 border-amber-500/30'
+                                        : 'bg-muted text-muted-foreground border-border'
+                                }
+                              >
+                                {f.estado_pago_texto || (f.saldo <= 0.01 ? 'Pagada' : 'Sin pagar')}
+                              </Badge>
+                            </td>
                             <td className="p-2 space-y-1">
                               <div className="flex flex-wrap items-center gap-1.5">
                                 <Badge variant="outline" className={badge.clase}>{badge.texto}</Badge>
@@ -1522,6 +1944,7 @@ export function CxpConciliacionContablePanel({ proveedores }: CxpConciliacionCon
                           <td className="p-2">
                             <div>{p.forma_pago}</div>
                             {p.referencia && <div className="text-muted-foreground font-mono">{p.referencia}</div>}
+                            {p.recibido_por && <div className="text-[11px] text-muted-foreground">Recibió: <strong className="text-foreground">{p.recibido_por}</strong></div>}
                           </td>
                           <td className="p-2">
                             {(p.aplicaciones || []).length === 0 ? (
@@ -1561,6 +1984,110 @@ export function CxpConciliacionContablePanel({ proveedores }: CxpConciliacionCon
                 </div>
               </TabsContent>
 
+              <TabsContent value="pedidos" className="space-y-3">
+                {(detalleData.pedidos || []).length === 0 ? (
+                  <p className="text-sm text-muted-foreground py-6 text-center">
+                    No hay pedidos (órdenes de compra) registrados en este periodo.
+                  </p>
+                ) : (
+                  <div className="overflow-x-auto border border-border rounded-md">
+                    <table className="w-full text-xs">
+                      <thead>
+                        <tr className="bg-muted/40 border-b border-border text-muted-foreground">
+                          <th className="p-2 text-left">Folio</th>
+                          <th className="p-2 text-left">Fecha</th>
+                          <th className="p-2 text-left">Estado</th>
+                          <th className="p-2 text-left">Partidas</th>
+                          <th className="p-2 text-left">Facturas ligadas</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-border/50">
+                        {(detalleData.pedidos || []).map((ped: any) => (
+                          <tr key={ped.id}>
+                            <td className="p-2 font-mono font-medium text-foreground">{ped.folio}</td>
+                            <td className="p-2 font-mono">{formatearFechaCortaCxp(ped.fecha)}</td>
+                            <td className="p-2"><Badge variant="outline">{ped.estado}</Badge></td>
+                            <td className="p-2 space-y-0.5">
+                              {(ped.partidas || []).length === 0 ? (
+                                <span className="text-muted-foreground">Sin partidas</span>
+                              ) : (
+                                (ped.partidas || []).map((it: any) => (
+                                  <div key={it.id} className="text-muted-foreground">
+                                    <span className="font-mono text-foreground">{it.cantidad} {it.unidad}</span> {it.material_nombre}
+                                  </div>
+                                ))
+                              )}
+                            </td>
+                            <td className="p-2">
+                              {(ped.facturas_ligadas || []).length === 0 ? (
+                                <span className="text-muted-foreground">Sin factura ligada</span>
+                              ) : (
+                                (ped.facturas_ligadas || []).map((fl: any) => (
+                                  <div key={fl.id} className="font-mono text-foreground">
+                                    {fl.folio} ({formatearMonedaDe(fl.importe, fl.moneda)})
+                                  </div>
+                                ))
+                              )}
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                )}
+              </TabsContent>
+
+              <TabsContent value="movimientos" className="space-y-4">
+                {(['MXN', 'USD'] as const).map((mon) => {
+                  const movs: any[] = detalleData?.movimientos?.[mon] || [];
+                  if (movs.length === 0 && mon === 'USD') return null;
+                  const saldoCorte = detalleData?.resumen?.[mon]?.saldo_final ?? 0;
+                  return (
+                    <div key={`tab-mov-${mon}`} className="space-y-2">
+                      <div className="text-xs font-semibold text-foreground">Movimientos ({mon})</div>
+                      <div className="overflow-x-auto border border-border rounded-md">
+                        <table className="w-full text-xs">
+                          <thead>
+                            <tr className="bg-muted/40 border-b border-border text-muted-foreground">
+                              <th className="p-2 text-left">Fecha</th>
+                              <th className="p-2 text-left">Referencia</th>
+                              <th className="p-2 text-left">Concepto</th>
+                              <th className="p-2 text-right">Cargo (+)</th>
+                              <th className="p-2 text-right">Abono (−)</th>
+                              <th className="p-2 text-right">Saldo acumulado</th>
+                            </tr>
+                          </thead>
+                          <tbody className="divide-y divide-border/50">
+                            {movs.length === 0 ? (
+                              <tr>
+                                <td colSpan={6} className="p-4 text-center text-muted-foreground">Sin movimientos en {mon}.</td>
+                              </tr>
+                            ) : (
+                              movs.map((mv, idx) => (
+                                <tr key={`${mon}-${idx}`} className={mv.tipo === 'saldo_inicial' ? 'bg-muted/30 font-medium' : ''}>
+                                  <td className="p-2 font-mono">{formatearFechaCortaCxp(mv.fecha)}</td>
+                                  <td className="p-2 font-mono">{mv.referencia}</td>
+                                  <td className="p-2 text-foreground">{mv.concepto}</td>
+                                  <td className="p-2 text-right font-mono">{mv.cargo > 0 ? formatearMonedaDe(mv.cargo, mon) : '—'}</td>
+                                  <td className="p-2 text-right font-mono text-emerald-600 dark:text-emerald-400">{mv.abono > 0 ? formatearMonedaDe(mv.abono, mon) : '—'}</td>
+                                  <td className="p-2 text-right font-mono font-semibold text-foreground">{formatearMonedaDe(mv.saldo_acumulado, mon)}</td>
+                                </tr>
+                              ))
+                            )}
+                          </tbody>
+                          <tfoot className="bg-muted/50 border-t-2 border-border font-semibold">
+                            <tr>
+                              <td colSpan={5} className="p-2 text-left">DEBE AL CORTE ({mon})</td>
+                              <td className="p-2 text-right font-mono">{formatearMonedaDe(saldoCorte, mon)}</td>
+                            </tr>
+                          </tfoot>
+                        </table>
+                      </div>
+                    </div>
+                  );
+                })}
+              </TabsContent>
+
               <TabsContent value="reps" className="space-y-3">
                 {(detalleData.complementos || []).length === 0 ? (
                   <p className="text-sm text-muted-foreground py-6 text-center">No hay complementos de pago cargados para este proveedor.</p>
@@ -1592,8 +2119,42 @@ export function CxpConciliacionContablePanel({ proveedores }: CxpConciliacionCon
                 )}
               </TabsContent>
 
-              <TabsContent value="devoluciones" className="space-y-3">
-                <div className="flex items-center justify-between">
+              <TabsContent value="devoluciones" className="space-y-4">
+                <div className="space-y-2">
+                  <div className="text-xs font-semibold text-foreground">
+                    Notas de crédito del periodo ({(detalleData.notas_credito || []).length})
+                  </div>
+                  {(detalleData.notas_credito || []).length === 0 ? (
+                    <p className="text-xs text-muted-foreground py-2">No hay notas de crédito en este periodo.</p>
+                  ) : (
+                    <div className="overflow-x-auto border border-border rounded-md">
+                      <table className="w-full text-xs">
+                        <thead>
+                          <tr className="bg-muted/40 border-b border-border text-muted-foreground">
+                            <th className="p-2 text-left">Fecha</th>
+                            <th className="p-2 text-left">Folio / Tipo</th>
+                            <th className="p-2 text-left">Motivo / UUID</th>
+                            <th className="p-2 text-right">Importe</th>
+                          </tr>
+                        </thead>
+                        <tbody className="divide-y divide-border/50">
+                          {(detalleData.notas_credito || []).map((nc: any) => (
+                            <tr key={nc.id} className={nc.anulada ? 'opacity-50 line-through' : ''}>
+                              <td className="p-2 font-mono">{formatearFechaCortaCxp(nc.fecha)}</td>
+                              <td className="p-2 font-mono">{nc.folio || nc.tipo || 'NC'}</td>
+                              <td className="p-2 text-muted-foreground">{nc.motivo || nc.uuid_fiscal || '—'}</td>
+                              <td className="p-2 text-right font-mono font-semibold text-purple-600 dark:text-purple-400">
+                                {formatearMonedaDe(nc.importe || 0, nc.moneda || 'MXN')}
+                              </td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+                  )}
+                </div>
+
+                <div className="flex items-center justify-between pt-2 border-t border-border">
                   <p className="text-xs text-muted-foreground">
                     Devoluciones de material sin nota de crédito CFDI. Marca como Repuesta cuando repongan el material o Descontada para descontarla del saldo.
                   </p>
@@ -1704,6 +2265,7 @@ export function CxpConciliacionContablePanel({ proveedores }: CxpConciliacionCon
                 </div>
               </TabsContent>
             </Tabs>
+            </div>
           )}
         </DialogContent>
       </Dialog>

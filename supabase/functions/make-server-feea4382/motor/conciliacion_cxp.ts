@@ -16,6 +16,137 @@ export function fechaHoyMexicoISO(ahora: Date = new Date()): string {
   return `${y}-${m}-${d}`;
 }
 
+export type PeriodoRapidoCxp =
+  | "1d"
+  | "3d"
+  | "1s"
+  | "15d"
+  | "1m"
+  | "3m"
+  | "6m"
+  | "1a"
+  | "todo"
+  | "rango";
+
+const CLAVES_PERIODO_VALIDAS = new Set<string>([
+  "1d",
+  "3d",
+  "1s",
+  "15d",
+  "1m",
+  "3m",
+  "6m",
+  "1a",
+  "todo",
+  "rango",
+]);
+
+function sumarDiasISO(fechaISO: string, deltaDias: number): string {
+  const [y, m, d] = fechaISO.split("-").map(Number);
+  const dt = new Date(Date.UTC(y, m - 1, d + deltaDias));
+  const yy = dt.getUTCFullYear();
+  const mm = String(dt.getUTCMonth() + 1).padStart(2, "0");
+  const dd = String(dt.getUTCDate()).padStart(2, "0");
+  return `${yy}-${mm}-${dd}`;
+}
+
+function restarMesesMasUnDiaISO(fechaISO: string, meses: number): string {
+  const [y, m, d] = fechaISO.split("-").map(Number);
+  const totalMeses = y * 12 + (m - 1) - meses;
+  const targetY = Math.floor(totalMeses / 12);
+  const targetM = ((totalMeses % 12) + 12) % 12; // 0..11
+  const ultimoDiaMes = new Date(Date.UTC(targetY, targetM + 1, 0)).getUTCDate();
+  const diaClamped = Math.min(d, ultimoDiaMes);
+  const base = `${targetY}-${String(targetM + 1).padStart(2, "0")}-${String(diaClamped).padStart(2, "0")}`;
+  return sumarDiasISO(base, 1);
+}
+
+/**
+ * Calcula el rango [desde, hasta] (YYYY-MM-DD) para un periodo rápido en America/Mexico_City,
+ * contando hacia atrás desde `hoy` e incluyendo `hoy`.
+ */
+export function rangoDePeriodo(
+  clave: PeriodoRapidoCxp | string,
+  hoyInput?: string,
+  fechaMasAntigua?: string | null
+): { desde: string; hasta: string; clave: PeriodoRapidoCxp } {
+  const hoy = normalizarFechaInput(hoyInput) || fechaHoyMexicoISO();
+  const c = (CLAVES_PERIODO_VALIDAS.has(String(clave || "").toLowerCase())
+    ? String(clave).toLowerCase()
+    : "1m") as PeriodoRapidoCxp;
+
+  switch (c) {
+    case "1d":
+      return { desde: hoy, hasta: hoy, clave: c };
+    case "3d":
+      return { desde: sumarDiasISO(hoy, -2), hasta: hoy, clave: c };
+    case "1s":
+      return { desde: sumarDiasISO(hoy, -6), hasta: hoy, clave: c };
+    case "15d":
+      return { desde: sumarDiasISO(hoy, -14), hasta: hoy, clave: c };
+    case "1m":
+      return { desde: restarMesesMasUnDiaISO(hoy, 1), hasta: hoy, clave: c };
+    case "3m":
+      return { desde: restarMesesMasUnDiaISO(hoy, 3), hasta: hoy, clave: c };
+    case "6m":
+      return { desde: restarMesesMasUnDiaISO(hoy, 6), hasta: hoy, clave: c };
+    case "1a":
+      return { desde: restarMesesMasUnDiaISO(hoy, 12), hasta: hoy, clave: c };
+    case "todo": {
+      const antigua = normalizarFechaInput(fechaMasAntigua);
+      const desdeTodo = antigua && antigua <= hoy ? antigua : hoy;
+      return { desde: desdeTodo, hasta: hoy, clave: c };
+    }
+    case "rango":
+    default:
+      return { desde: `${hoy.slice(0, 4)}-01-01`, hasta: hoy, clave: "rango" };
+  }
+}
+
+async function obtenerFechaMasAntiguaOrg(
+  supabase: any,
+  orgId: string
+): Promise<string | null> {
+  const [facRes, pagoProvRes, pagoFacRes] = await Promise.all([
+    supabase
+      .from("facturas_proveedor")
+      .select("fecha_emision")
+      .eq("organizacion_id", orgId)
+      .neq("estado", "cancelada")
+      .order("fecha_emision", { ascending: true })
+      .limit(1),
+    supabase
+      .from("cxp_pagos_proveedor")
+      .select("fecha_pago")
+      .eq("organizacion_id", orgId)
+      .eq("anulado", false)
+      .order("fecha_pago", { ascending: true })
+      .limit(1),
+    supabase
+      .from("pagos_factura")
+      .select("fecha_pago")
+      .eq("organizacion_id", orgId)
+      .eq("anulado", false)
+      .order("fecha_pago", { ascending: true })
+      .limit(1),
+  ]);
+
+  if (facRes.error) throw new Error(`Error consultando fecha mínima de facturas: ${facRes.error.message}`);
+  if (pagoProvRes.error) throw new Error(`Error consultando fecha mínima de pagos: ${pagoProvRes.error.message}`);
+  if (pagoFacRes.error) throw new Error(`Error consultando fecha mínima de pagos directos: ${pagoFacRes.error.message}`);
+
+  const candidatas = [
+    facRes.data?.[0]?.fecha_emision,
+    pagoProvRes.data?.[0]?.fecha_pago,
+    pagoFacRes.data?.[0]?.fecha_pago,
+  ]
+    .map((v) => normalizarFechaInput(v))
+    .filter((v): v is string => Boolean(v))
+    .sort();
+
+  return candidatas[0] || null;
+}
+
 export function fechaLimiteRepDia5(fechaPagoISO: string): string {
   const m = String(fechaPagoISO || "").match(/^(\d{4})-(\d{2})-(\d{2})/);
   if (!m) return "";
@@ -1486,7 +1617,7 @@ export async function importarComplementosPagoMotor(
         continue;
       }
 
-      // Resolver proveedor por RFC emisor: si comparten RFC, toma el activo o el primero
+      // Resolver proveedor por RFC emisor: si comparten RFC, prioriza el activo o el primero
       const { data: provsMatch } = await supabase
         .from("proveedores")
         .select("id, activo")
@@ -1727,13 +1858,16 @@ export async function importarComplementosPagoMotor(
 export interface FiltrosConciliacionGeneral {
   desde?: string;
   hasta?: string;
+  periodo?: PeriodoRapidoCxp | string;
   proveedor_id?: string;
   moneda?: "MXN" | "USD" | "todas";
   estado_fiscal?: string;
   busqueda?: string;
   page?: number;
   page_size?: number;
+  exportar?: boolean;
   fecha_hoy?: string;
+  serviceClient?: any;
 }
 
 export async function obtenerConciliacionGeneralMotor(
@@ -1743,18 +1877,40 @@ export async function obtenerConciliacionGeneralMotor(
 ) {
   const hoy = filtros.fecha_hoy || fechaHoyMexicoISO();
   const anioActual = hoy.slice(0, 4);
-  const desde = normalizarFechaInput(filtros.desde) || `${anioActual}-01-01`;
-  const hasta = normalizarFechaInput(filtros.hasta) || hoy;
+  const periodoRaw = filtros.periodo ? String(filtros.periodo).trim().toLowerCase() : "";
+  const esPeriodoRapido =
+    Boolean(periodoRaw) && periodoRaw !== "rango" && CLAVES_PERIODO_VALIDAS.has(periodoRaw);
+
+  let desde: string;
+  let hasta: string;
+  let periodoAplicado: PeriodoRapidoCxp = esPeriodoRapido
+    ? (periodoRaw as PeriodoRapidoCxp)
+    : "rango";
+
+  if (esPeriodoRapido) {
+    const fechaMin =
+      periodoAplicado === "todo" ? await obtenerFechaMasAntiguaOrg(supabase, orgId) : null;
+    const r = rangoDePeriodo(periodoAplicado, hoy, fechaMin);
+    desde = r.desde;
+    hasta = r.hasta;
+  } else {
+    desde = normalizarFechaInput(filtros.desde) || `${anioActual}-01-01`;
+    hasta = normalizarFechaInput(filtros.hasta) || hoy;
+  }
+
   const monedaFiltro = filtros.moneda === "MXN" || filtros.moneda === "USD" ? filtros.moneda : "todas";
   const estadoFiscalFiltro = (filtros.estado_fiscal || "todos").trim().toLowerCase();
   const busquedaNorm = normalizarTextoClave(filtros.busqueda);
-  const page = Math.max(1, Number(filtros.page) || 1);
-  const pageSize = Math.min(Math.max(1, Number(filtros.page_size) || 50), 200);
+  const exportar = Boolean(filtros.exportar);
+  const page = exportar ? 1 : Math.max(1, Number(filtros.page) || 1);
+  const pageSize = exportar ? 100000 : Math.min(Math.max(1, Number(filtros.page_size) || 50), 200);
+  const clientCompras = filtros.serviceClient || supabase;
 
-  // 1. Cargar proveedores, facturas (en el rango y anteriores), CFDIs, pagos al proveedor (en el rango y anteriores), pagos directos, notas de crédito (rango y anteriores), doctos REP y devoluciones pendientes en lotes de 1000
+  // 1. Cargar proveedores, facturas (en el rango, canceladas y anteriores), CFDIs, pagos al proveedor (en el rango y anteriores), pagos directos, notas de crédito (rango y anteriores), doctos REP, devoluciones pendientes y pedidos (compras_proveedor) en lotes de 1000
   const [
     proveedores,
     facturasRawAll,
+    facturasCanceladasRaw,
     cfdisRaw,
     pagosProvRaw,
     pagosFacRaw,
@@ -1765,11 +1921,12 @@ export async function obtenerConciliacionGeneralMotor(
     notasCreditoRaw,
     notasCreditoPreviasRaw,
     devolucionesPendientesRaw,
+    pedidosRaw,
   ] = await Promise.all([
     cargarTodosEnLotes((from, to) =>
       supabase
         .from("proveedores")
-        .select("id, nombre, razon_social, rfc")
+        .select("id, nombre, razon_social, rfc, dias_credito")
         .eq("organizacion_id", orgId)
         .order("id", { ascending: true })
         .range(from, to)
@@ -1785,6 +1942,19 @@ export async function obtenerConciliacionGeneralMotor(
       if (filtros.proveedor_id) q = q.eq("proveedor_id", filtros.proveedor_id);
       if (monedaFiltro !== "todas") q = q.eq("moneda", monedaFiltro);
       return q.order("fecha_emision", { ascending: true }).order("id", { ascending: true }).range(from, to);
+    }),
+    // Facturas canceladas emitidas en el periodo (no cuentan como compradas; salen aparte)
+    cargarTodosEnLotes((from, to) => {
+      let q = supabase
+        .from("facturas_proveedor")
+        .select("id, proveedor_id, moneda, estado, tipo_documento")
+        .eq("organizacion_id", orgId)
+        .eq("estado", "cancelada")
+        .gte("fecha_emision", desde)
+        .lte("fecha_emision", hasta);
+      if (filtros.proveedor_id) q = q.eq("proveedor_id", filtros.proveedor_id);
+      if (monedaFiltro !== "todas") q = q.eq("moneda", monedaFiltro);
+      return q.order("id", { ascending: true }).range(from, to);
     }),
     cargarTodosEnLotes((from, to) =>
       supabase
@@ -1895,6 +2065,17 @@ export async function obtenerConciliacionGeneralMotor(
         .eq("estado", "pendiente");
       if (filtros.proveedor_id) q = q.eq("proveedor_id", filtros.proveedor_id);
       return q.order("id", { ascending: true }).range(from, to);
+    }),
+    // Pedidos (órdenes de compra) del periodo por fecha de la orden
+    cargarTodosEnLotes((from, to) => {
+      let q = clientCompras
+        .from("compras_proveedor")
+        .select("id, folio, proveedor_id, estado, fecha")
+        .eq("organizacion_id", orgId)
+        .gte("fecha", `${desde}T00:00:00-06:00`)
+        .lte("fecha", `${hasta}T23:59:59-06:00`);
+      if (filtros.proveedor_id) q = q.eq("proveedor_id", filtros.proveedor_id);
+      return q.order("fecha", { ascending: true }).order("id", { ascending: true }).range(from, to);
     }),
   ]);
 
@@ -2065,13 +2246,25 @@ export async function obtenerConciliacionGeneralMotor(
         proveedor_nombre: p?.nombre || "Proveedor",
         razon_social: p?.razon_social || null,
         rfc: p?.rfc || null,
+        dias_credito: p?.dias_credito ?? 0,
         moneda,
         num_facturas: 0,
+        facturas_pagadas: 0,
+        facturas_con_abono: 0,
+        facturas_sin_pagar: 0,
+        facturas_canceladas: 0,
+        num_pagos: 0,
+        num_notas_credito: 0,
+        num_pedidos: 0,
+        pedidos_pendientes: 0,
+        pedidos_recibidos: 0,
+        pedidos_cancelados: 0,
         saldo_inicial: 0,
         total_facturado: 0,
         total_pagado: 0,
         total_notas_credito: 0,
         saldo: 0,
+        debe_al_corte: 0,
         saldo_a_favor: 0,
         anticipos_count: 0,
         devoluciones_pendientes: devPendPorProv.get(provId)?.count || 0,
@@ -2135,12 +2328,27 @@ export async function obtenerConciliacionGeneralMotor(
     const b = asegurarBucket(f.proveedor_id, f.moneda);
     b.num_facturas++;
     b.total_facturado = redondear2(b.total_facturado + f.importe);
+    if (f.saldo <= 0.01) {
+      b.facturas_pagadas++;
+    } else if (redondear2(f.pagado + f.notas_credito) > 0.01) {
+      b.facturas_con_abono++;
+    } else {
+      b.facturas_sin_pagar++;
+    }
     b[f.estado_fiscal]++;
     if (f.alerta_pagada_sin_rep) b.alertas_pagada_sin_rep++;
     if (f.alerta_diferencia_rep) b.alertas_diferencia_rep++;
 
     const bm = asegurarMes(f.fecha_emision, f.moneda);
     bm.facturado = redondear2(bm.facturado + f.importe);
+  }
+
+  // Contar facturas canceladas del periodo aparte (nunca cuentan como compradas)
+  for (const fc of facturasCanceladasRaw) {
+    if (!fc.proveedor_id || fc.tipo_documento === "respaldo_nota") continue;
+    const mon = fc.moneda === "USD" ? "USD" : "MXN";
+    const b = asegurarBucket(fc.proveedor_id, mon);
+    b.facturas_canceladas++;
   }
 
   // Sumar pagos de cxp_pagos_proveedor (y su saldo a favor)
@@ -2150,6 +2358,7 @@ export async function obtenerConciliacionGeneralMotor(
     const saldoFavor = redondear2(Math.max(0, monto - aplicado));
 
     const b = asegurarBucket(pp.proveedor_id, pp.moneda);
+    b.num_pagos++;
     b.total_pagado = redondear2(b.total_pagado + monto);
     b.saldo_a_favor = redondear2(b.saldo_a_favor + saldoFavor);
     if (pp.es_anticipo) b.anticipos_count = (b.anticipos_count || 0) + 1;
@@ -2161,6 +2370,7 @@ export async function obtenerConciliacionGeneralMotor(
   // Sumar pagos directos antiguos (pagos_factura con pago_proveedor_id IS NULL)
   for (const pd of pagosDirectosSinMaestro) {
     const b = asegurarBucket(pd.proveedor_id, pd.moneda);
+    b.num_pagos++;
     b.total_pagado = redondear2(b.total_pagado + pd.monto);
 
     const bm = asegurarMes(pd.fecha_pago, pd.moneda);
@@ -2173,21 +2383,63 @@ export async function obtenerConciliacionGeneralMotor(
     const monto = redondear2(Number(nc.importe || 0));
     const mon = nc.moneda === "USD" ? "USD" : "MXN";
     const b = asegurarBucket(nc.proveedor_id, mon);
+    b.num_notas_credito++;
     b.total_notas_credito = redondear2(b.total_notas_credito + monto);
 
     const bm = asegurarMes(nc.fecha, mon);
     bm.notas_credito = redondear2(bm.notas_credito + monto);
   }
 
+  // Contar pedidos (órdenes de compra) del periodo por proveedor (sin duplicar entre MXN/USD)
+  const pedidosPorProv = new Map<string, { total: number; pendientes: number; recibidos: number; cancelados: number }>();
+  for (const ped of pedidosRaw) {
+    if (!ped.proveedor_id) continue;
+    const cur = pedidosPorProv.get(ped.proveedor_id) || { total: 0, pendientes: 0, recibidos: 0, cancelados: 0 };
+    cur.total++;
+    const est = String(ped.estado || "").toLowerCase();
+    if (est === "recibida") cur.recibidos++;
+    else if (est === "cancelada") cur.cancelados++;
+    else cur.pendientes++;
+    pedidosPorProv.set(ped.proveedor_id, cur);
+  }
+  for (const [provId, pedStats] of pedidosPorProv.entries()) {
+    const monObjetivo =
+      monedaFiltro !== "todas"
+        ? monedaFiltro
+        : porProvMoneda.has(`${provId}|MXN`)
+          ? "MXN"
+          : porProvMoneda.has(`${provId}|USD`)
+            ? "USD"
+            : "MXN";
+    const b = asegurarBucket(provId, monObjetivo);
+    b.num_pedidos = pedStats.total;
+    b.pedidos_pendientes = pedStats.pendientes;
+    b.pedidos_recibidos = pedStats.recibidos;
+    b.pedidos_cancelados = pedStats.cancelados;
+  }
+
   // Finalizar saldo = saldo_inicial + facturado - pagado - notas_credito y filtrar por búsqueda de proveedor
   let listaProveedores = Array.from(porProvMoneda.values())
-    .map((b) => ({
-      ...b,
-      saldo_inicial: redondear2(b.saldo_inicial),
-      total_notas_credito: redondear2(b.total_notas_credito),
-      saldo: redondear2(b.saldo_inicial + b.total_facturado - b.total_pagado - b.total_notas_credito),
-    }))
-    .filter((b) => b.num_facturas > 0 || b.total_pagado > 0 || b.total_notas_credito > 0 || Math.abs(b.saldo_inicial) > 0.005);
+    .map((b) => {
+      const saldoCalc = redondear2(b.saldo_inicial + b.total_facturado - b.total_pagado - b.total_notas_credito);
+      return {
+        ...b,
+        saldo_inicial: redondear2(b.saldo_inicial),
+        total_notas_credito: redondear2(b.total_notas_credito),
+        saldo: saldoCalc,
+        debe_al_corte: saldoCalc,
+      };
+    })
+    .filter(
+      (b) =>
+        b.num_facturas > 0 ||
+        b.facturas_canceladas > 0 ||
+        b.num_pagos > 0 ||
+        b.total_pagado > 0 ||
+        b.total_notas_credito > 0 ||
+        b.num_pedidos > 0 ||
+        Math.abs(b.saldo_inicial) > 0.005
+    );
 
   if (estadoFiscalFiltro !== "todos") {
     listaProveedores = listaProveedores.filter((b) => b.num_facturas > 0);
@@ -2208,27 +2460,51 @@ export async function obtenerConciliacionGeneralMotor(
   });
 
   // Totales generales separados por MXN y USD (sobre toda la lista filtrada, nunca truncados por paginación)
-  const totales_generales: Record<"MXN" | "USD", {
-    num_facturas: number;
-    saldo_inicial: number;
-    total_facturado: number;
-    total_pagado: number;
-    total_notas_credito: number;
-    saldo: number;
-    saldo_a_favor: number;
-  }> = {
-    MXN: { num_facturas: 0, saldo_inicial: 0, total_facturado: 0, total_pagado: 0, total_notas_credito: 0, saldo: 0, saldo_a_favor: 0 },
-    USD: { num_facturas: 0, saldo_inicial: 0, total_facturado: 0, total_pagado: 0, total_notas_credito: 0, saldo: 0, saldo_a_favor: 0 },
+  const totalesBase = () => ({
+    num_facturas: 0,
+    facturas_pagadas: 0,
+    facturas_con_abono: 0,
+    facturas_sin_pagar: 0,
+    facturas_canceladas: 0,
+    num_pagos: 0,
+    num_notas_credito: 0,
+    num_pedidos: 0,
+    pedidos_pendientes: 0,
+    pedidos_recibidos: 0,
+    pedidos_cancelados: 0,
+    saldo_inicial: 0,
+    total_facturado: 0,
+    total_pagado: 0,
+    total_notas_credito: 0,
+    saldo: 0,
+    debe_al_corte: 0,
+    saldo_a_favor: 0,
+  });
+
+  const totales_generales: Record<"MXN" | "USD", ReturnType<typeof totalesBase>> = {
+    MXN: totalesBase(),
+    USD: totalesBase(),
   };
 
   for (const p of listaProveedores) {
     const m = p.moneda === "USD" ? "USD" : "MXN";
     totales_generales[m].num_facturas += p.num_facturas;
+    totales_generales[m].facturas_pagadas += p.facturas_pagadas || 0;
+    totales_generales[m].facturas_con_abono += p.facturas_con_abono || 0;
+    totales_generales[m].facturas_sin_pagar += p.facturas_sin_pagar || 0;
+    totales_generales[m].facturas_canceladas += p.facturas_canceladas || 0;
+    totales_generales[m].num_pagos += p.num_pagos || 0;
+    totales_generales[m].num_notas_credito += p.num_notas_credito || 0;
+    totales_generales[m].num_pedidos += p.num_pedidos || 0;
+    totales_generales[m].pedidos_pendientes += p.pedidos_pendientes || 0;
+    totales_generales[m].pedidos_recibidos += p.pedidos_recibidos || 0;
+    totales_generales[m].pedidos_cancelados += p.pedidos_cancelados || 0;
     totales_generales[m].saldo_inicial = redondear2(totales_generales[m].saldo_inicial + p.saldo_inicial);
     totales_generales[m].total_facturado = redondear2(totales_generales[m].total_facturado + p.total_facturado);
     totales_generales[m].total_pagado = redondear2(totales_generales[m].total_pagado + p.total_pagado);
     totales_generales[m].total_notas_credito = redondear2(totales_generales[m].total_notas_credito + p.total_notas_credito);
     totales_generales[m].saldo = redondear2(totales_generales[m].saldo + p.saldo);
+    totales_generales[m].debe_al_corte = totales_generales[m].saldo;
     totales_generales[m].saldo_a_favor = redondear2(totales_generales[m].saldo_a_favor + p.saldo_a_favor);
   }
 
@@ -2266,14 +2542,15 @@ export async function obtenerConciliacionGeneralMotor(
     }
   }
 
-  // Paginar lista de proveedores
+  // Paginar lista de proveedores (en modo exportar=1 regresa todas sin recorte)
   const totalProveedores = listaProveedores.length;
-  const totalPages = Math.max(1, Math.ceil(totalProveedores / pageSize));
+  const totalPages = exportar ? 1 : Math.max(1, Math.ceil(totalProveedores / pageSize));
   const inicio = (page - 1) * pageSize;
-  const proveedoresPaginados = listaProveedores.slice(inicio, inicio + pageSize);
+  const proveedoresPaginados = exportar ? listaProveedores : listaProveedores.slice(inicio, inicio + pageSize);
 
   return {
-    rango: { desde, hasta },
+    rango: { desde, hasta, periodo: periodoAplicado },
+    exportar,
     resumen_fiscal,
     totales_generales,
     por_mes,
@@ -2308,12 +2585,33 @@ export async function obtenerDetalleConciliacionProveedorMotor(
 ) {
   const hoy = filtros.fecha_hoy || fechaHoyMexicoISO();
   const anioActual = hoy.slice(0, 4);
-  const desde = normalizarFechaInput(filtros.desde) || `${anioActual}-01-01`;
-  const hasta = normalizarFechaInput(filtros.hasta) || hoy;
+  const periodoRaw = filtros.periodo ? String(filtros.periodo).trim().toLowerCase() : "";
+  const esPeriodoRapido =
+    Boolean(periodoRaw) && periodoRaw !== "rango" && CLAVES_PERIODO_VALIDAS.has(periodoRaw);
+
+  let desde: string;
+  let hasta: string;
+  const periodoAplicado: PeriodoRapidoCxp = esPeriodoRapido
+    ? (periodoRaw as PeriodoRapidoCxp)
+    : "rango";
+
+  if (esPeriodoRapido) {
+    const fechaMin =
+      periodoAplicado === "todo" ? await obtenerFechaMasAntiguaOrg(supabase, orgId) : null;
+    const r = rangoDePeriodo(periodoAplicado, hoy, fechaMin);
+    desde = r.desde;
+    hasta = r.hasta;
+  } else {
+    desde = normalizarFechaInput(filtros.desde) || `${anioActual}-01-01`;
+    hasta = normalizarFechaInput(filtros.hasta) || hoy;
+  }
+
   const monedaFiltro = filtros.moneda === "MXN" || filtros.moneda === "USD" ? filtros.moneda : "todas";
   const estadoFiscalFiltro = (filtros.estado_fiscal || "todos").trim().toLowerCase();
-  const page = Math.max(1, Number(filtros.page) || 1);
-  const pageSize = Math.min(Math.max(1, Number(filtros.page_size) || 50), 200);
+  const exportar = Boolean(filtros.exportar);
+  const page = exportar ? 1 : Math.max(1, Number(filtros.page) || 1);
+  const pageSize = exportar ? 100000 : Math.min(Math.max(1, Number(filtros.page_size) || 50), 200);
+  const clientCompras = filtros.serviceClient || supabase;
 
   const { data: proveedor, error: errProv } = await supabase
     .from("proveedores")
@@ -2325,11 +2623,13 @@ export async function obtenerDetalleConciliacionProveedorMotor(
   if (errProv || !proveedor) {
     const err: any = new Error("Proveedor no encontrado");
     err.status = 404;
+    err.codigo = "proveedor_no_encontrado";
     throw err;
   }
 
   const [
     facturasRawAll,
+    facturasCanceladasRaw,
     facsMetodoRaw,
     cfdisRaw,
     pagosProvRaw,
@@ -2342,6 +2642,7 @@ export async function obtenerDetalleConciliacionProveedorMotor(
     notasCreditoRaw,
     notasCreditoPreviasRaw,
     devolucionesRaw,
+    pedidosRaw,
   ] = await Promise.all([
     cargarTodosEnLotes((from, to) => {
       let q = supabase
@@ -2350,6 +2651,18 @@ export async function obtenerDetalleConciliacionProveedorMotor(
         .eq("organizacion_id", orgId)
         .eq("proveedor_id", proveedorId)
         .neq("estado", "cancelada")
+        .gte("fecha_emision", desde)
+        .lte("fecha_emision", hasta);
+      if (monedaFiltro !== "todas") q = q.eq("moneda", monedaFiltro);
+      return q.order("fecha_emision", { ascending: false }).order("id", { ascending: false }).range(from, to);
+    }),
+    cargarTodosEnLotes((from, to) => {
+      let q = supabase
+        .from("facturas_proveedor")
+        .select("id, folio, fecha_emision, moneda, importe, estado, tipo_documento")
+        .eq("organizacion_id", orgId)
+        .eq("proveedor_id", proveedorId)
+        .eq("estado", "cancelada")
         .gte("fecha_emision", desde)
         .lte("fecha_emision", hasta);
       if (monedaFiltro !== "todas") q = q.eq("moneda", monedaFiltro);
@@ -2482,7 +2795,89 @@ export async function obtenerDetalleConciliacionProveedorMotor(
         .order("created_at", { ascending: false })
         .range(from, to)
     ),
+    // Pedidos (órdenes de compra) del proveedor en el periodo
+    cargarTodosEnLotes((from, to) =>
+      clientCompras
+        .from("compras_proveedor")
+        .select("id, folio, proveedor_id, estado, fecha")
+        .eq("organizacion_id", orgId)
+        .eq("proveedor_id", proveedorId)
+        .gte("fecha", `${desde}T00:00:00-06:00`)
+        .lte("fecha", `${hasta}T23:59:59-06:00`)
+        .order("fecha", { ascending: false })
+        .order("id", { ascending: false })
+        .range(from, to)
+    ),
   ]);
+
+  // Cargar partidas de pedidos y facturas ligadas a esos pedidos (si hay pedidos en el periodo)
+  const pedidoIds = pedidosRaw.map((p: any) => p.id).filter(Boolean);
+  const partidasPorPedido = new Map<string, any[]>();
+  const facturasPorPedido = new Map<string, any[]>();
+  if (pedidoIds.length > 0) {
+    const [partidasRaw, facturasCompraRaw] = await Promise.all([
+      cargarTodosEnLotes((from, to) =>
+        clientCompras
+          .from("compra_items")
+          .select("id, compra_id, material_id, cantidad, costo_unitario, material:productos(id, nombre, unidad)")
+          .in("compra_id", pedidoIds)
+          .order("id", { ascending: true })
+          .range(from, to)
+      ),
+      cargarTodosEnLotes((from, to) =>
+        supabase
+          .from("facturas_proveedor")
+          .select("id, compra_id, folio, fecha_emision, importe, moneda, estado")
+          .eq("organizacion_id", orgId)
+          .in("compra_id", pedidoIds)
+          .order("fecha_emision", { ascending: true })
+          .range(from, to)
+      ),
+    ]);
+    for (const it of partidasRaw) {
+      const arr = partidasPorPedido.get(it.compra_id) || [];
+      const cant = Number(it.cantidad || 0);
+      const cu = Number(it.costo_unitario || 0);
+      arr.push({
+        id: it.id,
+        material_id: it.material_id,
+        material_nombre: it.material?.nombre || "Material",
+        unidad: it.material?.unidad || "",
+        cantidad: cant,
+        costo_unitario: redondear2(cu),
+        subtotal: redondear2(cant * cu),
+      });
+      partidasPorPedido.set(it.compra_id, arr);
+    }
+    for (const fc of facturasCompraRaw) {
+      if (!fc.compra_id) continue;
+      const arr = facturasPorPedido.get(fc.compra_id) || [];
+      arr.push({
+        id: fc.id,
+        folio: fc.folio,
+        fecha_emision: fc.fecha_emision,
+        importe: redondear2(Number(fc.importe || 0)),
+        moneda: fc.moneda || "MXN",
+        estado: fc.estado,
+      });
+      facturasPorPedido.set(fc.compra_id, arr);
+    }
+  }
+
+  const pedidos = pedidosRaw.map((ped: any) => {
+    const partidas = partidasPorPedido.get(ped.id) || [];
+    const totalEstimado = redondear2(partidas.reduce((s, it) => s + Number(it.subtotal || 0), 0));
+    return {
+      id: ped.id,
+      folio: ped.folio,
+      fecha: String(ped.fecha || "").slice(0, 10),
+      estado: ped.estado || "Pendiente",
+      num_partidas: partidas.length,
+      total_estimado: totalEstimado,
+      partidas,
+      facturas_ligadas: facturasPorPedido.get(ped.id) || [],
+    };
+  });
 
   // Bloque 3-A: Separar respaldos de notas de remisión (no cuentan en deuda/saldo; se muestran bajo su nota)
   const facturasRespaldo = facturasRawAll.filter((f: any) => f.tipo_documento === "respaldo_nota");
@@ -2564,13 +2959,40 @@ export async function obtenerDetalleConciliacionProveedorMotor(
         ? redondear2(Math.max(0, Number(f.importe || 0) - facturadoResp))
         : 0;
     const auditoriaParcialidades = auditarParcialidadesRep(doctos);
+    const importeNum = redondear2(Number(f.importe || 0));
+    const pagadoNum = redondear2(Number(f.pagado || 0));
+    const notasNum = redondear2(Number(f.notas_credito || 0));
+    const saldoNum = redondear2(Number(f.saldo || 0));
+    const estaVencida = Boolean(saldoNum > 0.01 && f.fecha_vencimiento && String(f.fecha_vencimiento).slice(0, 10) < hoy);
+    const tieneAbono = redondear2(pagadoNum + notasNum) > 0.01;
+    const estado_pago: "pagada" | "vencida" | "con_abono" | "sin_pagar" =
+      saldoNum <= 0.01
+        ? "pagada"
+        : estaVencida
+          ? "vencida"
+          : tieneAbono
+            ? "con_abono"
+            : "sin_pagar";
+    const estado_pago_texto =
+      estado_pago === "pagada"
+        ? "Pagada"
+        : estado_pago === "vencida"
+          ? tieneAbono
+            ? "Vencida (con abono)"
+            : "Vencida"
+          : estado_pago === "con_abono"
+            ? "Con abono"
+            : "Sin pagar";
     return {
       ...f,
       tipo_documento: tipoDoc,
-      importe: redondear2(Number(f.importe || 0)),
-      pagado: redondear2(Number(f.pagado || 0)),
-      notas_credito: redondear2(Number(f.notas_credito || 0)),
-      saldo: redondear2(Number(f.saldo || 0)),
+      importe: importeNum,
+      pagado: pagadoNum,
+      notas_credito: notasNum,
+      saldo: saldoNum,
+      estado_pago,
+      estado_pago_texto,
+      tiene_abono: tieneAbono,
       facturado_respaldos: facturadoResp,
       pagado_sin_factura: pagadoSinFactura,
       por_facturar: porFacturar,
@@ -2593,9 +3015,9 @@ export async function obtenerDetalleConciliacionProveedorMotor(
         });
 
   const totalFacturas = facturasFiltradas.length;
-  const totalPages = Math.max(1, Math.ceil(totalFacturas / pageSize));
+  const totalPages = exportar ? 1 : Math.max(1, Math.ceil(totalFacturas / pageSize));
   const inicio = (page - 1) * pageSize;
-  const facturasPaginadas = facturasFiltradas.slice(inicio, inicio + pageSize);
+  const facturasPaginadas = exportar ? facturasFiltradas : facturasFiltradas.slice(inicio, inicio + pageSize);
 
   // Aplicaciones agrupadas por pago_proveedor_id
   const appsPorPagoProv = new Map<string, any[]>();
@@ -2621,6 +3043,7 @@ export async function obtenerDetalleConciliacionProveedorMotor(
           moneda: pf.factura?.moneda || "MXN",
           forma_pago: pf.metodo_pago,
           referencia: pf.referencia,
+          recibido_por: pf.recibido_por || null,
           notas: pf.notas,
           anulado: false,
           total_aplicado: redondear2(Number(pf.monto || 0)),
@@ -2751,15 +3174,150 @@ export async function obtenerDetalleConciliacionProveedorMotor(
     pagosProveedor.filter((p) => !p.anulado).reduce((s, p) => s + Number(p.saldo_a_favor || 0), 0)
   );
 
+  // Resumen completo de conteos por moneda (mismas cifras que la tabla general)
+  const pagosActivosTodos = [...pagosProveedor.filter((p) => !p.anulado), ...pagosDirectos];
+  const notasActivasTodas = notasCreditoRaw.filter((nc: any) => !nc.anulada);
+  const canceladasValidas = facturasCanceladasRaw.filter((fc: any) => fc.tipo_documento !== "respaldo_nota");
+  const resumen_conteo: Record<"MXN" | "USD", any> = {
+    MXN: null,
+    USD: null,
+  };
+  const movimientos: Record<"MXN" | "USD", Array<{
+    tipo: "saldo_inicial" | "factura" | "pago" | "nota_credito";
+    fecha: string;
+    referencia: string;
+    concepto: string;
+    cargo: number;
+    abono: number;
+    saldo_acumulado: number;
+  }>> = {
+    MXN: [],
+    USD: [],
+  };
+
+  for (const m of ["MXN", "USD"] as const) {
+    const facsM = facturasAll.filter((f) => (f.moneda === "USD" ? "USD" : "MXN") === m);
+    const pagosM = pagosActivosTodos.filter((p) => (p.moneda === "USD" ? "USD" : "MXN") === m);
+    const notasM = notasActivasTodas.filter((nc: any) => (nc.moneda === "USD" ? "USD" : "MXN") === m);
+    const cancM = canceladasValidas.filter((fc: any) => (fc.moneda === "USD" ? "USD" : "MXN") === m);
+    const saldoFavorM = redondear2(
+      pagosProveedor
+        .filter((p) => !p.anulado && (p.moneda === "USD" ? "USD" : "MXN") === m)
+        .reduce((s, p) => s + Number(p.saldo_a_favor || 0), 0)
+    );
+
+    resumen_conteo[m] = {
+      num_facturas: facsM.length,
+      facturas_pagadas: facsM.filter((f) => f.saldo <= 0.01).length,
+      facturas_con_abono: facsM.filter((f) => f.saldo > 0.01 && f.tiene_abono).length,
+      facturas_sin_pagar: facsM.filter((f) => f.saldo > 0.01 && !f.tiene_abono).length,
+      facturas_canceladas: cancM.length,
+      num_pagos: pagosM.length,
+      num_notas_credito: notasM.length,
+      num_pedidos: m === "MXN" ? pedidos.length : 0,
+      pedidos_pendientes: m === "MXN" ? pedidos.filter((p: any) => String(p.estado).toLowerCase() === "pendiente").length : 0,
+      pedidos_recibidos: m === "MXN" ? pedidos.filter((p: any) => String(p.estado).toLowerCase() === "recibida").length : 0,
+      pedidos_cancelados: m === "MXN" ? pedidos.filter((p: any) => String(p.estado).toLowerCase() === "cancelada").length : 0,
+      saldo_inicial: resumen[m].saldo_inicial,
+      total_facturado: resumen[m].total_facturado,
+      total_pagado: resumen[m].total_pagado,
+      total_notas_credito: resumen[m].total_notas_credito,
+      debe_al_corte: resumen[m].saldo_final,
+      saldo_a_favor: saldoFavorM,
+    };
+
+    // Movimientos en orden cronológico: saldo inicial + facturas (+) + notas (-) + pagos (-)
+    const eventos: Array<{
+      ordenTipo: number;
+      tipo: "factura" | "pago" | "nota_credito";
+      fecha: string;
+      referencia: string;
+      concepto: string;
+      cargo: number;
+      abono: number;
+    }> = [];
+
+    for (const f of facsM) {
+      eventos.push({
+        ordenTipo: 1,
+        tipo: "factura",
+        fecha: String(f.fecha_emision || "").slice(0, 10),
+        referencia: f.folio || f.id,
+        concepto: f.tipo_documento === "nota_remision" ? `Nota de remisión ${f.folio || ""}`.trim() : `Factura ${f.folio || ""}`.trim(),
+        cargo: f.importe,
+        abono: 0,
+      });
+    }
+    for (const nc of notasM) {
+      eventos.push({
+        ordenTipo: 2,
+        tipo: "nota_credito",
+        fecha: String(nc.fecha || "").slice(0, 10),
+        referencia: nc.folio || nc.uuid_fiscal?.slice(0, 8) || "NC",
+        concepto: nc.motivo ? `Nota de crédito: ${nc.motivo}` : "Nota de crédito",
+        cargo: 0,
+        abono: redondear2(Number(nc.importe || 0)),
+      });
+    }
+    for (const p of pagosM) {
+      eventos.push({
+        ordenTipo: 3,
+        tipo: "pago",
+        fecha: String(p.fecha_pago || "").slice(0, 10),
+        referencia: p.referencia || p.forma_pago || "Pago",
+        concepto: p.es_anticipo
+          ? `Anticipo (${p.forma_pago || "pago"})`
+          : `Pago (${p.forma_pago || "pago"})${p.recibido_por ? ` · Recibió: ${p.recibido_por}` : ""}`,
+        cargo: 0,
+        abono: redondear2(Number(p.monto || 0)),
+      });
+    }
+
+    eventos.sort((a, b) => {
+      const cmpF = a.fecha.localeCompare(b.fecha);
+      if (cmpF !== 0) return cmpF;
+      if (a.ordenTipo !== b.ordenTipo) return a.ordenTipo - b.ordenTipo;
+      return a.referencia.localeCompare(b.referencia);
+    });
+
+    if (eventos.length > 0 || Math.abs(resumen[m].saldo_inicial) > 0.005) {
+      let acum = resumen[m].saldo_inicial;
+      movimientos[m].push({
+        tipo: "saldo_inicial",
+        fecha: desde,
+        referencia: "—",
+        concepto: "Saldo inicial al inicio del periodo",
+        cargo: 0,
+        abono: 0,
+        saldo_acumulado: acum,
+      });
+      for (const ev of eventos) {
+        acum = redondear2(acum + ev.cargo - ev.abono);
+        movimientos[m].push({
+          tipo: ev.tipo,
+          fecha: ev.fecha,
+          referencia: ev.referencia,
+          concepto: ev.concepto,
+          cargo: ev.cargo,
+          abono: ev.abono,
+          saldo_acumulado: acum,
+        });
+      }
+    }
+  }
+
   return {
     proveedor,
-    rango: { desde, hasta },
+    rango: { desde, hasta, periodo: periodoAplicado },
+    exportar,
     resumen,
+    resumen_conteo,
     saldo_a_favor_total,
     anticipos,
     facturas: facturasPaginadas,
     facturas_todas: facturasAll,
     facturas_respaldo: facturasRespaldo,
+    facturas_canceladas: canceladasValidas.length,
     total_facturas: totalFacturas,
     page,
     page_size: pageSize,
@@ -2767,8 +3325,10 @@ export async function obtenerDetalleConciliacionProveedorMotor(
     pagos: [...pagosProveedor, ...pagosDirectos].sort((a, b) =>
       String(b.fecha_pago).localeCompare(String(a.fecha_pago))
     ),
+    pedidos,
     notas_credito: notasCreditoRaw,
     devoluciones: devolucionesRaw,
+    movimientos,
     complementos,
   };
 }
