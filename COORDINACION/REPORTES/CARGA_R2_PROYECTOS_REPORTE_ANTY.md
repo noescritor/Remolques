@@ -149,10 +149,87 @@ Salida (vacía, exit code 0):
 ## 8. Orden de despliegue en producción
 
 1. Revisar y aprobar PR / `merge` a `main`.
-2. En EasyPanel: **Rebuild** de `remolques-api` (incluye `GET /pendientes-completar` con `proyectos_por_confirmar`).
-3. En EasyPanel: **Rebuild** de `remolques-web` (incluye pantalla `Pendientes por completar` con sección `Proyectos por confirmar`).
+2. En EasyPanel: **Implementar (Rebuild)** de `remolques-api`.
+3. En EasyPanel: **Implementar (Rebuild)** de `remolques-web`.
 4. En SQL Editor de Supabase (producción):
+   - Correr `0_clientes_parecidos.sql` (solo lectura) para validar que no haya parecidos sin resolver contra los clientes reales de producción.
+   - Si aparece algún ajuste nuevo, Luis llena `Cliente en sistema` / `Cliente nuevo (nombre corregido)` en el Excel y se regeneran los SQL.
    - Correr `1_antes.sql` y validar el conteo esperado (1 fila).
    - Correr `2_carga.sql`.
    - Correr `3_verificar.sql` y confirmar que todas las columnas `*_debe_ser_0` sean `0`.
    - (Solo en caso de requerir reversión: `4_deshacer.sql`).
+
+---
+
+## 9. Ronda 3 — Resolución de clientes duplicados y correcciones ortográficas
+
+### Qué cambió
+- **Columnas opcionales en la hoja `Carga`** (`PROPUESTA_CARGA_2026-11-26.xlsx`):
+  - `Cliente en sistema` (precargada con las 12 decisiones de Luis: 10 clientes existentes en producción + 2 uniones dentro del lote `AGUSTIN ANDRADE LOZADA` y `CARLOS CASTILLO HERNANDEZ`). Si un cliente viene de esta columna y ningún otro renglón del lote lo crea, `2_carga.sql` exige que exista en `public.clientes` y aborta con `RAISE EXCEPTION` (con renglón y nombre) sin cargar nada si falta.
+  - `Cliente nuevo (nombre corregido)` (precargada con las 7 correcciones ortográficas confirmadas por Luis). Si las dos columnas traen valor en el mismo renglón, el generador falla con error explícito.
+  - Los nombres corregidos se aplican al nombre del proyecto y a la etiqueta de cada equipo (conservando sufijos como `(Germain #5)` o `· POR CONFIRMAR`), y se corrigió `Dolly Amaillo` → `Dolly Amarillo`.
+- **Nuevo script `0_clientes_parecidos.sql`** (solo lectura, sin extensiones `pg_trgm` ni `fuzzystrmatch`): detecta parecidos por prefijo, ≥2 palabras de ≥3 letras en común o diferencia de 1 sola letra, tanto contra `public.clientes` (`base`) como dentro del mismo lote (`lote`).
+- **Nueva hoja `Clientes`** en `PROYECTOS_PROPUESTOS_2026-12-03.xlsx` con la leyenda de instrucciones arriba, nombre extraído, renglones, `Cliente en sistema`, `Cliente nuevo (nombre corregido)` y parecidos dentro del lote.
+
+### Nuevos totales (con el Excel precargado)
+
+| Métrica | Ronda 2 | Ronda 3 |
+|---|---:|---:|
+| Equipos a cargar | 102 | **102** |
+| **Proyectos a crear** | 62 | **60** |
+| Proyectos multi-equipo | 21 | **21** |
+| Proyectos `POR CONFIRMAR` | 31 | **29** |
+| Clientes únicos en el lote | 45 | **39** |
+| Clientes existentes empatados (en BD local PG17) | 6 | **12** |
+| **Clientes a crear (en BD local PG17)** | 39 | **27** |
+
+### Nombres dejados como están (por confirmar con Leolca)
+- `ZOTO/ CUADEO DE USO` (#79)
+- `PAPA DE SAUL ORTEGA` (#45)
+- `SHOTES` (referencia original en renglones #62–#67 y #86–#88, ligados ya al cliente existente `IRENE YAÑEZ MARQUEZ` según decisión de Luis)
+
+### Salida de `0_clientes_parecidos.sql` en Postgres 17 local
+
+1. **Sin precargar las columnas (verificación de cobertura de los 11 casos de la revisión — 18 filas):**
+
+```text
+             nombre_en_carga              |       renglones        |             cliente_parecido             | origen_parecido |       motivo_parecido
+------------------------------------------+------------------------+------------------------------------------+-----------------+-----------------------------
+ EFREN MUÑOZ                              | 38                     | EFREN MUÑOZ AGUILAR                      | base            | prefijo, palabras_comunes
+ FRANCISCO GONZALEZ PINEDA                | 17, 18, 19, 20         | FRANCISCO GONZALEZ                       | base            | prefijo, palabras_comunes
+ GENARO GONZALEZ                          | 21, 83                 | GENARO GONZALEZ GUZMAN                   | base            | prefijo, palabras_comunes
+ IRENE YAÑEZ                              | 29, 30                 | IRENE YAÑEZ MARQUEZ                      | base            | prefijo, palabras_comunes
+ JUAN CARLOS GARRIDO / ALMA LORENA GUERRA | 13                     | ALMA LORENA GUERRA                       | base            | palabras_comunes
+ JUAN CARLOS GARRIDO / ALMA LORENA GUERRA | 13                     | DANIELA GARRIDO GUERRA                   | base            | palabras_comunes
+ OSCAR ORTEGA D ELA FUENTE                | 37                     | AMANDO ORTEGA DE LA FUENTE               | base            | palabras_comunes
+ OSCAR ORTEGA D ELA FUENTE                | 37                     | OSCAR ORTEGA DE LA FUENTE                | base            | palabras_comunes
+ RCARDO MARTINEZ                          | 81                     | RICARDO MARTINEZ                         | base            | una_letra
+ SHOTES / IRENE YAÑEZ                     | 86, 87, 88             | IRENE YAÑEZ MARQUEZ                      | base            | palabras_comunes
+ AGUSTIN ANDADE LOZADA                    | 5, 6                   | AGUSTIN ANDRADE LOZADA                   | lote            | palabras_comunes, una_letra
+ CARLOS CASTILLO                          | 80                     | CARLOS CASTILLO HERNANDEZ                | lote            | prefijo, palabras_comunes
+ IRENE YAÑEZ                              | 29, 30                 | SHOTES / IRENE YAÑEZ                     | lote            | palabras_comunes
+ JUAN CARLOS GARRIDO                      | 7                      | JUAN CARLOS GARRIDO / ALMA LORENA GUERRA | lote            | prefijo, palabras_comunes
+ JUAN CARLOS GARRIDO                      | 7                      | Juan Carlos Teoyotl                      | lote            | palabras_comunes
+ JUAN CARLOS GARRIDO / ALMA LORENA GUERRA | 13                     | Juan Carlos Teoyotl                      | lote            | palabras_comunes
+ RCARDO MARTINEZ                          | 81                     | RICARDO MARTINEZ                         | lote            | una_letra
+ SHOTES / IRENE YAÑES                     | 62, 63, 64, 65, 66, 67 | SHOTES / IRENE YAÑEZ                     | lote            | palabras_comunes, una_letra
+(18 filas)
+```
+
+2. **Con el Excel precargado (`0_clientes_parecidos.sql` versionado):**
+
+```text
+ nombre_en_carga | renglones | cliente_parecido | origen_parecido | motivo_parecido
+-----------------+-----------+------------------+-----------------+-----------------
+(0 filas)
+```
+
+### Pruebas adicionales verificadas en Ronda 3
+- `1_antes.sql` → `2_carga.sql` × 2 → `3_verificar.sql`: 1ª corrida `60 proyectos, 102 equipos, 27 clientes nuevos`; 2ª corrida `0 proyectos, 0 equipos, 0 clientes nuevos`; todos los `*_debe_ser_0 = 0`.
+- `AGUSTIN ANDRADE LOZADA` (3 equipos en 2 proyectos por fecha) y `CARLOS CASTILLO HERNANDEZ` (3 equipos en 2 proyectos por fecha) creados como 1 cliente nuevo cada uno.
+- Todos los renglones de `IRENE` y `SHOTES` (11 equipos) ligados al cliente existente `IRENE YAÑEZ MARQUEZ`, agrupados en 2 proyectos (`2026-09-09` con 2 plataformas; sin fecha con 6 góndolas + 3 dollys `· POR CONFIRMAR`).
+- `0` nombres de proyecto ni etiquetas conservan escrituras malas de la tabla.
+- Renglón con `Cliente en sistema = "CLIENTE INEXISTENTE XYZ"` → `2_carga.sql` abortó con `ERROR: Cliente en sistema no encontrado en la base (renglón #1): "CLIENTE INEXISTENTE XYZ". No se cargó nada.` y los conteos (`ots=5, proys=5, clientes=114`) quedaron idénticos antes y después.
+- `4_deshacer.sql` borró `102 equipos, 60 proyectos, 27 clientes` y dejó intactos los datos previos (`ots=5, proys=5, clientes=114`).
+- Pruebas Deno (`motor/carga_proyectos_agrupacion.test.ts`): 9/9 OK.
+

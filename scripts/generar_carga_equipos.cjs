@@ -3,10 +3,11 @@
  * Generador de scripts SQL y Excel de proyectos propuestos para la carga inicial única de equipos.
  * Fuente por defecto: COORDINACION/CARGA_EQUIPOS_2026-11-26/PROPUESTA_CARGA_2026-11-26.xlsx
  * Salida SQL por defecto: COORDINACION/SQL_PARA_LUIS/2026-11-28-CARGA/
- *   - 1_antes.sql     (solo lectura, una sola fila)
- *   - 2_carga.sql     (una sola transacción, idempotente, agrupado en proyectos)
- *   - 3_verificar.sql (solo lectura, una sola fila)
- *   - 4_deshacer.sql  (borra equipos y proyectos del lote sin actividad posterior; lista el resto)
+ *   - 0_clientes_parecidos.sql (solo lectura, detecta parecidos contra la base y dentro del lote)
+ *   - 1_antes.sql              (solo lectura, una sola fila)
+ *   - 2_carga.sql              (una sola transacción, idempotente, agrupado en proyectos)
+ *   - 3_verificar.sql          (solo lectura, una sola fila)
+ *   - 4_deshacer.sql           (borra equipos y proyectos del lote sin actividad posterior; lista el resto)
  * Salida Excel por defecto: COORDINACION/CARGA_EQUIPOS_2026-11-26/PROYECTOS_PROPUESTOS_2026-12-03.xlsx
  */
 
@@ -381,6 +382,55 @@ function leerColumnaFlexible(row, nombresCandidatos) {
   return null;
 }
 
+function escaparRegex(str) {
+  return String(str).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+function reemplazarClienteEnEtiqueta(etiqueta, clienteExtraido, clienteFinal) {
+  let res = String(etiqueta || '').trim();
+  // Corrección puntual confirmada por Luis
+  if (/Dolly\s+Amaillo/i.test(res)) {
+    res = res.replace(/Dolly\s+Amaillo/gi, 'Dolly Amarillo');
+  }
+  if (!clienteExtraido || !clienteFinal || clienteExtraido === clienteFinal) {
+    return res;
+  }
+  const re = new RegExp(escaparRegex(clienteExtraido), 'i');
+  if (re.test(res)) {
+    return res.replace(re, clienteFinal);
+  }
+  return res;
+}
+
+function detectarParecidoNombres(normA, normB) {
+  if (!normA || !normB || normA === normB) return null;
+  const motivos = [];
+
+  // 1. Prefijo (uno empieza con el otro, mínimo 4 caracteres)
+  const minLen = Math.min(normA.length, normB.length);
+  if (minLen >= 4 && (normA.startsWith(normB) || normB.startsWith(normA))) {
+    motivos.push('prefijo');
+  }
+
+  // 2. Comparten al menos 2 palabras de 3 letras o más
+  const palabrasA = new Set(normA.split(/[^A-Z0-9]+/).filter((w) => w.length >= 3));
+  const palabrasB = new Set(normB.split(/[^A-Z0-9]+/).filter((w) => w.length >= 3));
+  let comunes = 0;
+  for (const w of palabrasA) {
+    if (palabrasB.has(w)) comunes++;
+  }
+  if (comunes >= 2) {
+    motivos.push('palabras_comunes');
+  }
+
+  // 3. Difieren en una sola letra (sustitución o inserción/eliminación de 1 carácter)
+  if (levenshtein(normA, normB) === 1) {
+    motivos.push('una_letra');
+  }
+
+  return motivos.length > 0 ? motivos.join(', ') : null;
+}
+
 function parsearHojaCarga(rows, anioPlan = ANIO_PLAN_DEFAULT) {
   const equipos = [];
   const noCargados = [];
@@ -395,9 +445,32 @@ function parsearHojaCarga(rows, anioPlan = ANIO_PLAN_DEFAULT) {
     }
 
     const { linea, tipo_equipo, esJaula } = resolverLineaYTipo(r['Tipo']);
-    const { etiqueta, porConfirmar } = construirEtiqueta(r['Nombre en el sistema'], r['Marca'], esJaula);
-    const clienteNombre = extraerNombreCliente(r['Tipo'], r['Nombre en el sistema']);
+    const nombreSistemaRaw = String(r['Nombre en el sistema'] || '').trim();
+    const { etiqueta: etiquetaBaseConst, porConfirmar } = construirEtiqueta(nombreSistemaRaw, r['Marca'], esJaula);
+    const clienteExtraido = extraerNombreCliente(r['Tipo'], nombreSistemaRaw);
+    const clienteEnSistema = leerColumnaFlexible(r, ['Cliente en sistema']);
+    const clienteNuevoCorregido = leerColumnaFlexible(r, [
+      'Cliente nuevo (nombre corregido)',
+      'Cliente nuevo',
+    ]);
+
+    if (clienteEnSistema && clienteNuevoCorregido) {
+      throw new Error(
+        `Renglón #${renglon}: no puedes llenar "Cliente en sistema" ("${clienteEnSistema}") y "Cliente nuevo (nombre corregido)" ("${clienteNuevoCorregido}") al mismo tiempo.`
+      );
+    }
+
+    const clienteNombre = clienteEnSistema || clienteNuevoCorregido || clienteExtraido || null;
     const clienteNorm = clienteNombre ? normalizarTexto(clienteNombre) : null;
+    const clienteOrigen = clienteEnSistema
+      ? 'en_sistema'
+      : clienteNuevoCorregido
+        ? 'nuevo_corregido'
+        : clienteExtraido
+          ? 'extraido'
+          : 'ninguno';
+
+    const etiqueta = reemplazarClienteEnEtiqueta(etiquetaBaseConst, clienteExtraido, clienteNombre);
     const medida = String(r['Medida'] || '').trim() || null;
     const fechaPedido = parsearFechaPedido(r['Fecha de pedido']);
     const estadoRaw = String(r['Estado inicial'] || '').trim();
@@ -418,13 +491,17 @@ function parsearHojaCarga(rows, anioPlan = ANIO_PLAN_DEFAULT) {
 
     equipos.push({
       renglon,
-      nombreSistema: String(r['Nombre en el sistema'] || '').trim(),
+      nombreSistema: nombreSistemaRaw,
       tipo_origen: String(r['Tipo'] || '').trim(),
       linea,
       tipo_equipo,
       esJaula,
       etiqueta,
       porConfirmar,
+      clienteExtraido,
+      clienteEnSistema,
+      clienteNuevoCorregido,
+      clienteOrigen,
       clienteNombre,
       clienteNorm,
       modelo: medida,
@@ -571,14 +648,32 @@ function agruparEquiposEnProyectos(equipos) {
     }
   }
 
+  // Clientes que algún renglón del lote define sin usar "Cliente en sistema"
+  // (pueden crearse nuevos si no existen aún en BD; también pueden ser referenciados por "Cliente en sistema" desde otro renglón)
+  const clientesCreadosEnLoteNorm = new Set();
+  for (const eq of equipos) {
+    if (eq.clienteNorm && eq.clienteOrigen !== 'en_sistema') {
+      clientesCreadosEnLoteNorm.add(eq.clienteNorm);
+    }
+  }
+
   const proyectos = [];
   for (const grp of gruposMap.values()) {
     const nombre = construirNombreProyecto(grp);
+    const eqEnSistema = grp.equipos.find((e) => e.clienteOrigen === 'en_sistema') || null;
+    const clienteDeSistema = Boolean(grp.clienteNorm && eqEnSistema);
+    const requiereExistirEnBd = Boolean(
+      clienteDeSistema && !clientesCreadosEnLoteNorm.has(grp.clienteNorm)
+    );
+    const renglonRefCliente = (eqEnSistema || grp.equipos[0]).renglon;
     const proy = {
       clave: grp.clave,
       nombre,
       clienteNombre: grp.clienteNombre,
       clienteNorm: grp.clienteNorm,
+      clienteDeSistema,
+      requiereExistirEnBd,
+      renglonRefCliente,
       fechaPedido: grp.fechaPedido,
       porConfirmar: grp.porConfirmar,
       motivoPorConfirmar: grp.motivoPorConfirmar,
@@ -637,6 +732,52 @@ function generarExcelProyectosPropuestos(equipos, proyectos, excelOutPath) {
   XLSX.utils.sheet_add_json(wsResumen, filasPorProyecto, { origin: 'A8' });
   XLSX.utils.book_append_sheet(wb, wsResumen, 'Resumen');
 
+  // Hoja 3: Clientes del lote (para revisar duplicados y correcciones ortográficas)
+  const porClienteExtraido = new Map();
+  for (const eq of equipos) {
+    const extraido = eq.clienteExtraido || eq.clienteNombre;
+    if (!extraido) continue;
+    const key = `${normalizarTexto(extraido)}||${normalizarTexto(eq.clienteEnSistema || '')}||${normalizarTexto(eq.clienteNuevoCorregido || '')}`;
+    if (!porClienteExtraido.has(key)) {
+      porClienteExtraido.set(key, {
+        extraido,
+        extraidoNorm: normalizarTexto(extraido),
+        enSistema: eq.clienteEnSistema || '',
+        nuevoCorregido: eq.clienteNuevoCorregido || '',
+        finalNorm: eq.clienteNorm || normalizarTexto(extraido),
+        renglones: [eq.renglon],
+      });
+    } else {
+      porClienteExtraido.get(key).renglones.push(eq.renglon);
+    }
+  }
+  const listaClientes = [...porClienteExtraido.values()].sort((a, b) =>
+    a.extraidoNorm.localeCompare(b.extraidoNorm)
+  );
+  const filasClientes = listaClientes.map((c) => {
+    const parecidos = [];
+    for (const otro of listaClientes) {
+      if (otro === c || otro.extraidoNorm === c.extraidoNorm) continue;
+      const motivo = detectarParecidoNombres(c.extraidoNorm, otro.extraidoNorm);
+      if (motivo) {
+        parecidos.push(`${otro.extraido} (${motivo})`);
+      }
+    }
+    return {
+      'Nombre extraído': c.extraido,
+      'Renglones': c.renglones.join(', '),
+      'Cliente en sistema': c.enSistema,
+      'Cliente nuevo (nombre corregido)': c.nuevoCorregido,
+      'Parecidos dentro del lote': parecidos.join('; '),
+    };
+  });
+  const wsClientes = XLSX.utils.aoa_to_sheet([
+    ["Llena 'Cliente en sistema' con el nombre exacto como aparece en Clientes si ya existe. Si es nuevo y quieres corregir la escritura, llena 'Cliente nuevo'."],
+    [],
+  ]);
+  XLSX.utils.sheet_add_json(wsClientes, filasClientes, { origin: 'A3' });
+  XLSX.utils.book_append_sheet(wb, wsClientes, 'Clientes');
+
   fs.mkdirSync(path.dirname(excelOutPath), { recursive: true });
   XLSX.writeFile(wb, excelOutPath);
 }
@@ -666,6 +807,93 @@ function generarArchivosSQL(equipos, opciones = {}) {
   const lote = opciones.lote || LOTE_DEFAULT;
   const proyectos = opciones.proyectos || agruparEquiposEnProyectos(equipos);
   const clientesUnicos = extraerClientesUnicos(equipos);
+
+  // ── 0_clientes_parecidos.sql (solo lectura, sin extensiones) ───────────────
+  const valuesCandidatosConRenglones = clientesUnicos
+    .map(
+      (c) =>
+        `  (${sqlLiteral(c.nombre)}, ${sqlLiteral(c.normalizado)}, ${sqlLiteral(c.renglones.join(', '))})`
+    )
+    .join(',\n');
+
+  const condPrefijo = (a, b) =>
+    `(least(length(${a}), length(${b})) >= 4 AND (${a} LIKE ${b} || '%' OR ${b} LIKE ${a} || '%'))`;
+  const condPalabras = (a, b) =>
+    `((SELECT COUNT(*) FROM (SELECT DISTINCT tok FROM regexp_split_to_table(${a}, '[^A-Z0-9]+') AS tok WHERE length(tok) >= 3 INTERSECT SELECT DISTINCT tok FROM regexp_split_to_table(${b}, '[^A-Z0-9]+') AS tok WHERE length(tok) >= 3) _pc) >= 2)`;
+  const condUnaLetra = (a, b) =>
+    `((length(${a}) = length(${b}) AND (SELECT COUNT(*) FROM generate_series(1, length(${a})) AS i WHERE substr(${a}, i, 1) <> substr(${b}, i, 1)) = 1) OR (length(${a}) = length(${b}) + 1 AND EXISTS (SELECT 1 FROM generate_series(1, length(${a})) AS i WHERE substr(${a}, 1, i - 1) || substr(${a}, i + 1) = ${b})) OR (length(${b}) = length(${a}) + 1 AND EXISTS (SELECT 1 FROM generate_series(1, length(${b})) AS i WHERE substr(${b}, 1, i - 1) || substr(${b}, i + 1) = ${a})))`;
+
+  const clientesParecidosSql = `-- 0_clientes_parecidos.sql (SOLO LECTURA, SIN EXTENSIONES) — Detecta clientes parecidos antes de 1_antes.sql
+-- Lote: ${lote}
+-- Organización objetivo: ${orgId}
+-- Criterios: prefijo (uno empieza con el otro), >=2 palabras de >=3 letras en común, o diferencia de 1 sola letra.
+
+WITH candidatos(nombre_en_carga, nombre_norm, renglones) AS (
+VALUES
+${valuesCandidatosConRenglones}
+),
+existentes AS (
+  SELECT
+    id,
+    nombre_razon_social,
+    ${SQL_NORM_EXPR('nombre_razon_social')} AS norm
+  FROM public.clientes
+  WHERE organizacion_id = ${sqlLiteral(orgId)}::uuid
+),
+por_crear AS (
+  SELECT c.nombre_en_carga, c.nombre_norm, c.renglones
+  FROM candidatos c
+  LEFT JOIN existentes e ON e.norm = c.nombre_norm
+  WHERE e.id IS NULL
+),
+contra_base AS (
+  SELECT
+    p.nombre_en_carga,
+    p.renglones,
+    e.nombre_razon_social AS cliente_parecido,
+    'base'::text AS origen_parecido,
+    array_to_string(
+      array_remove(ARRAY[
+        CASE WHEN ${condPrefijo('p.nombre_norm', 'e.norm')} THEN 'prefijo' END,
+        CASE WHEN ${condPalabras('p.nombre_norm', 'e.norm')} THEN 'palabras_comunes' END,
+        CASE WHEN ${condUnaLetra('p.nombre_norm', 'e.norm')} THEN 'una_letra' END
+      ], NULL),
+      ', '
+    ) AS motivo_parecido
+  FROM por_crear p
+  JOIN existentes e ON e.norm <> p.nombre_norm
+  WHERE ${condPrefijo('p.nombre_norm', 'e.norm')}
+     OR ${condPalabras('p.nombre_norm', 'e.norm')}
+     OR ${condUnaLetra('p.nombre_norm', 'e.norm')}
+),
+dentro_lote AS (
+  SELECT
+    a.nombre_en_carga,
+    a.renglones,
+    b.nombre_en_carga AS cliente_parecido,
+    'lote'::text AS origen_parecido,
+    array_to_string(
+      array_remove(ARRAY[
+        CASE WHEN ${condPrefijo('a.nombre_norm', 'b.nombre_norm')} THEN 'prefijo' END,
+        CASE WHEN ${condPalabras('a.nombre_norm', 'b.nombre_norm')} THEN 'palabras_comunes' END,
+        CASE WHEN ${condUnaLetra('a.nombre_norm', 'b.nombre_norm')} THEN 'una_letra' END
+      ], NULL),
+      ', '
+    ) AS motivo_parecido
+  FROM candidatos a
+  JOIN candidatos b ON a.nombre_norm < b.nombre_norm
+  WHERE ${condPrefijo('a.nombre_norm', 'b.nombre_norm')}
+     OR ${condPalabras('a.nombre_norm', 'b.nombre_norm')}
+     OR ${condUnaLetra('a.nombre_norm', 'b.nombre_norm')}
+)
+SELECT nombre_en_carga, renglones, cliente_parecido, origen_parecido, motivo_parecido
+FROM (
+  SELECT * FROM contra_base
+  UNION ALL
+  SELECT * FROM dentro_lote
+) resultados
+ORDER BY origen_parecido, nombre_en_carga, cliente_parecido;
+`;
 
   // ── 1_antes.sql (solo lectura, una sola fila) ──────────────────────────────
   const valuesClientes = clientesUnicos
@@ -715,6 +943,9 @@ WHERE o.id = ${sqlLiteral(orgId)}::uuid;
       proyecto_nombre: p.nombre,
       cliente_nombre: p.clienteNombre,
       cliente_norm: p.clienteNorm,
+      cliente_de_sistema: Boolean(p.clienteDeSistema),
+      requiere_existir_en_bd: Boolean(p.requiereExistirEnBd),
+      renglon_ref_cliente: p.renglonRefCliente ?? (p.equipos[0]?.renglon ?? null),
       fecha_pedido: p.fechaPedido,
       proyecto_por_confirmar: p.porConfirmar,
       equipos: p.equipos.map((e) => ({
@@ -825,6 +1056,10 @@ BEGIN
       LIMIT 1;
 
       IF v_cliente_id IS NULL THEN
+        IF coalesce((v_grupo->>'requiere_existir_en_bd')::boolean, FALSE) THEN
+          RAISE EXCEPTION 'Cliente en sistema no encontrado en la base (renglón #%): "%". No se cargó nada.',
+            coalesce(v_grupo->>'renglon_ref_cliente', '?'), v_cliente_nombre;
+        END IF;
         INSERT INTO public.clientes (organizacion_id, nombre_razon_social)
         VALUES (v_org, v_cliente_nombre)
         RETURNING id INTO v_cliente_id;
@@ -1352,6 +1587,7 @@ COMMIT;
 `;
 
   return {
+    clientesParecidosSql,
     antesSql,
     cargaSql,
     verificarSql,
@@ -1396,13 +1632,14 @@ function ejecutarCLI() {
   const rows = XLSX.utils.sheet_to_json(ws, { defval: '' });
   const { equipos, noCargados, reporteFasesNoEmpatadas } = parsearHojaCarga(rows);
   const proyectos = agruparEquiposEnProyectos(equipos);
-  const { antesSql, cargaSql, verificarSql, deshacerSql, resumen } = generarArchivosSQL(equipos, {
+  const { clientesParecidosSql, antesSql, cargaSql, verificarSql, deshacerSql, resumen } = generarArchivosSQL(equipos, {
     orgId,
     lote,
     proyectos,
   });
 
   fs.mkdirSync(outDir, { recursive: true });
+  fs.writeFileSync(path.join(outDir, '0_clientes_parecidos.sql'), clientesParecidosSql, 'utf8');
   fs.writeFileSync(path.join(outDir, '1_antes.sql'), antesSql, 'utf8');
   fs.writeFileSync(path.join(outDir, '2_carga.sql'), cargaSql, 'utf8');
   fs.writeFileSync(path.join(outDir, '3_verificar.sql'), verificarSql, 'utf8');
@@ -1413,7 +1650,7 @@ function ejecutarCLI() {
     console.log(`Excel de proyectos propuestos escrito en: ${excelOutPath}`);
   }
 
-  console.log(`Generados 4 scripts en: ${outDir}`);
+  console.log(`Generados 5 scripts en: ${outDir}`);
   console.log(
     `Equipos: ${resumen.totalEquipos} | Proyectos: ${resumen.totalProyectos} (multi-equipo: ${resumen.proyectosMultiEquipo}, POR CONFIRMAR: ${resumen.proyectosPorConfirmar}) | No cargados: ${noCargados.length} | Sin cliente: ${resumen.sinCliente} | Clientes únicos: ${resumen.clientesUnicos}`
   );
@@ -1442,6 +1679,8 @@ module.exports = {
   construirEtiqueta,
   extraerEtiquetaBase,
   extraerNombreCliente,
+  reemplazarClienteEnEtiqueta,
+  detectarParecidoNombres,
   parsearFechaPedido,
   parsearFasesPlan,
   calcularIniciales,

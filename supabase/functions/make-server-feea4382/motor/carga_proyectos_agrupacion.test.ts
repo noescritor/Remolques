@@ -3,7 +3,7 @@ import { createRequire } from "node:module";
 
 const require = createRequire(import.meta.url);
 const generador = require("../../../../scripts/generar_carga_equipos.cjs");
-const { agruparEquiposEnProyectos } = generador;
+const { agruparEquiposEnProyectos, parsearHojaCarga } = generador;
 
 function equipoBase(overrides: Record<string, any> = {}) {
   return {
@@ -90,5 +90,120 @@ Deno.test("agrupacion_proyectos: rechaza mezclar clientes distintos en un mismo 
     () => agruparEquiposEnProyectos(equipos),
     Error,
     "Nunca se mezclan clientes distintos",
+  );
+});
+
+function filaExcelBase(overrides: Record<string, any> = {}) {
+  return {
+    "#": 1,
+    "¿Se carga?": "SI",
+    "Marca": "",
+    "Tipo": "Plataforma",
+    "Nombre en el sistema": "RCARDO MARTINEZ #1",
+    "Medida": "40FT",
+    "Fecha de pedido": "2026-02-09",
+    "Estado inicial": "Pendiente",
+    "Fases (plan 19-nov)": "",
+    "Material faltante": "",
+    "Por qué": "",
+    "Cliente en sistema": "",
+    "Cliente nuevo (nombre corregido)": "",
+    ...overrides,
+  };
+}
+
+Deno.test("ronda3: Cliente en sistema manda sobre nombre extraido, actualiza etiqueta y clave de proyecto", () => {
+  const { equipos } = parsearHojaCarga([
+    filaExcelBase({
+      "#": 81,
+      "Tipo": "Dolly",
+      "Nombre en el sistema": "RCARDO MARTINEZ #1 (Ref 5)",
+      "Fecha de pedido": "",
+      "Marca": "POR CONFIRMAR",
+      "Cliente en sistema": "RICARDO MARTINEZ",
+    }),
+    filaExcelBase({
+      "#": 38,
+      "Nombre en el sistema": "EFREN MUÑOZ #1",
+      "Fecha de pedido": "",
+      "Cliente en sistema": "EFREN MUÑOZ AGUILAR",
+    }),
+  ]);
+
+  assertEquals(equipos[0].clienteNombre, "RICARDO MARTINEZ");
+  assertEquals(equipos[0].etiqueta, "RICARDO MARTINEZ #1 (Ref 5) · POR CONFIRMAR");
+  assertEquals(equipos[1].clienteNombre, "EFREN MUÑOZ AGUILAR");
+
+  const proyectos = agruparEquiposEnProyectos(equipos);
+  assertEquals(proyectos[0].clave, "CLI::RICARDO MARTINEZ::SIN_FECHA");
+  assertEquals(proyectos[0].nombre.startsWith("RICARDO MARTINEZ —"), true);
+  assertEquals(proyectos[0].requiereExistirEnBd, true);
+  assertEquals(proyectos[1].clave, "CLI::EFREN MUNOZ AGUILAR::SIN_FECHA");
+  assertEquals(proyectos[1].requiereExistirEnBd, true);
+});
+
+Deno.test("ronda3: Cliente en sistema que se crea dentro del mismo lote no exige existir previamente en BD", () => {
+  const { equipos } = parsearHojaCarga([
+    filaExcelBase({
+      "#": 5,
+      "Nombre en el sistema": "AGUSTIN ANDADE LOZADA #1",
+      "Fecha de pedido": "2026-02-12",
+      "Cliente en sistema": "AGUSTIN ANDRADE LOZADA",
+    }),
+    filaExcelBase({
+      "#": 70,
+      "Tipo": "Dolly",
+      "Nombre en el sistema": "AGUSTIN ANDRADE LOZADA #1",
+      "Fecha de pedido": "2026-09-22",
+    }),
+  ]);
+  const proyectos = agruparEquiposEnProyectos(equipos);
+  assertEquals(proyectos.length, 2);
+  assertEquals(proyectos[0].clienteNorm, "AGUSTIN ANDRADE LOZADA");
+  assertEquals(proyectos[0].requiereExistirEnBd, false);
+  assertEquals(proyectos[1].clienteNorm, "AGUSTIN ANDRADE LOZADA");
+  assertEquals(proyectos[1].requiereExistirEnBd, false);
+});
+
+Deno.test("ronda3: Cliente nuevo (nombre corregido) crea con nombre corregido y corrige Dolly Amaillo", () => {
+  const { equipos } = parsearHojaCarga([
+    filaExcelBase({
+      "#": 57,
+      "Tipo": "Góndola",
+      "Nombre en el sistema": "JAIROROMERO #1",
+      "Fecha de pedido": "",
+      "Cliente nuevo (nombre corregido)": "JAIRO ROMERO",
+    }),
+    filaExcelBase({
+      "#": 89,
+      "Tipo": "Dolly",
+      "Nombre en el sistema": "Dolly Amaillo",
+      "Fecha de pedido": "",
+      "Marca": "POR CONFIRMAR",
+    }),
+  ]);
+  assertEquals(equipos[0].clienteNombre, "JAIRO ROMERO");
+  assertEquals(equipos[0].etiqueta, "JAIRO ROMERO #1");
+  assertEquals(equipos[1].etiqueta, "Dolly Amarillo · POR CONFIRMAR");
+
+  const proyectos = agruparEquiposEnProyectos(equipos);
+  assertEquals(proyectos[0].clave, "CLI::JAIRO ROMERO::SIN_FECHA");
+  assertEquals(proyectos[0].nombre.includes("JAIRO ROMERO"), true);
+  assertEquals(proyectos[0].requiereExistirEnBd, false);
+  assertEquals(proyectos[1].nombre, "Dolly Amarillo · POR CONFIRMAR");
+});
+
+Deno.test("ronda3: llenar Cliente en sistema y Cliente nuevo a la vez lanza error claro", () => {
+  assertThrows(
+    () =>
+      parsearHojaCarga([
+        filaExcelBase({
+          "#": 99,
+          "Cliente en sistema": "RICARDO MARTINEZ",
+          "Cliente nuevo (nombre corregido)": "RICARDO MARTINEZ NUEVO",
+        }),
+      ]),
+    Error,
+    'no puedes llenar "Cliente en sistema"',
   );
 });
