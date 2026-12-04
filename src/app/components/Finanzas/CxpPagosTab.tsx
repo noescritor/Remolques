@@ -141,7 +141,8 @@ export function CxpPagosTab() {
     const folio = p.factura?.folio?.toLowerCase() || '';
     const ref = p.referencia?.toLowerCase() || '';
     const rep = p.complemento_pago?.toLowerCase() || '';
-    return provNombre.includes(term) || provRazon.includes(term) || folio.includes(term) || ref.includes(term) || rep.includes(term);
+    const recibio = p.recibido_por?.toLowerCase() || '';
+    return provNombre.includes(term) || provRazon.includes(term) || folio.includes(term) || ref.includes(term) || rep.includes(term) || recibio.includes(term);
   });
 
   return (
@@ -284,6 +285,11 @@ export function CxpPagosTab() {
                         <td className="py-3 px-3 text-xs">
                           <div>{p.metodo_pago}</div>
                           {p.referencia && <div className="text-muted-foreground text-[11px]">Ref: {p.referencia}</div>}
+                          {p.recibido_por && (
+                            <div className="text-muted-foreground text-[11px]">
+                              Recibió: <span className="text-foreground font-medium">{p.recibido_por}</span>
+                            </div>
+                          )}
                         </td>
                         <td className="py-3 px-3 font-mono text-xs text-muted-foreground">
                           {p.complemento_pago || '—'}

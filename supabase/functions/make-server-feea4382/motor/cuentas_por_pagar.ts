@@ -588,7 +588,7 @@ export async function listarFacturas(
     let qPagos = supabase
       .from("pagos_factura")
       .select(`
-        id, factura_id, fecha_pago, monto, tipo_cambio, metodo_pago, referencia,
+        id, factura_id, fecha_pago, monto, tipo_cambio, metodo_pago, referencia, recibido_por,
         complemento_pago, notas, anulado, anulado_motivo, anulado_at,
         asignaciones:pagos_factura_partidas(id, partida_id, monto, partida:factura_proveedor_partidas(id, descripcion, tipo, orden))
       `)
@@ -1307,7 +1307,7 @@ export async function listarPagos(
   const busquedaLimpia = opts.busqueda ? sanitizarBusquedaIlike(String(opts.busqueda)) : "";
 
   const SELECT_PAGOS = `
-      id, factura_id, fecha_pago, monto, tipo_cambio, metodo_pago, referencia,
+      id, factura_id, fecha_pago, monto, tipo_cambio, metodo_pago, referencia, recibido_por,
       complemento_pago, notas, anulado, anulado_motivo, anulado_at, created_at,
       factura:facturas_proveedor(id, folio, sucursal, moneda, importe, proveedor:proveedores(id, nombre, razon_social))
     `;

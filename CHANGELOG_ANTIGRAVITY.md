@@ -3,6 +3,19 @@
 Bitácora obligatoria para cualquier cambio hecho con Antigravity o Claude Code.
 Formato: entradas nuevas **arriba**.
 
+## 2026-12-03 - Pendientes menores de CxP y Proyectos
+**Herramienta:** Antigravity  
+**Tipo:** fix (1. `recibido_por` incluido en los SELECT de `pagos_factura` en `motor/cuentas_por_pagar.ts` y mostrado en la pestaña Abonos `CxpPagosTab.tsx`; 2. `asociarCompraProyectoMotor` rechaza con 409 `compra_por_cotizacion` desasociar compras con `cotizacion_id` y `ProyectoDetallePage.tsx` muestra badge "Por cotización" sin botón Desasociar; 3. bitácora de Proyectos muestra el folio de la cotización en lugar del UUID y `ProyectoDetallePage.tsx` formatea todas las fechas de calendario como `23 oct 2026` en UTC; 4. importación Excel de pagos CxP lee columna `Recibió`, valida folio y `recibido_por` en `efectivo` desde la previsualización y pasa `recibido_por` a `registrarPagoProveedorMotor`; 4 pruebas de ruta end-to-end con `app.request(...)` en `pendientes_menores_rutas.test.ts` y `revisar_columnas.py` con salida vacía)  
+**Rama:** `pendientes-menores-2026-12-03`  
+**Referencia auditoría:** `COORDINACION/REPORTES/PENDIENTES_MENORES_REPORTE_ANTY.md`  
+**Archivos tocados:**  
+- `supabase/functions/make-server-feea4382/motor/cuentas_por_pagar.ts`, `motor/proyectos.ts`, `motor/conciliacion_cxp.ts`
+- `supabase/functions/make-server-feea4382/pendientes_menores_rutas.test.ts`
+- `src/app/components/Finanzas/CxpPagosTab.tsx`, `src/app/components/Finanzas/CxpConciliacionContablePanel.tsx`, `src/app/components/Proyectos/ProyectoDetallePage.tsx`
+- `COORDINACION/REPORTES/PENDIENTES_MENORES_REPORTE_ANTY.md`, `CHANGELOG_ANTIGRAVITY.md`
+**Acciones manuales pendientes:**  
+- Sin migración SQL. Al aprobar merge a `main`: Rebuild de `remolques-api` primero y luego Rebuild de `remolques-web` en EasyPanel.
+
 ## 2026-12-03 - Hotfix: la ruta de pago de factura descartaba `recibido_por`
 **Herramienta:** Claude Code  
 **Tipo:** fix (la ruta `POST /cxp/facturas/:id/pagos` en `index.ts` arma su propio payload y no copiaba `recibido_por`; todo pago en Efectivo fallaba con "debes indicar quién recibió el dinero" aunque el modal lo mandara. Se agrega el campo y una prueba de la ruta real `pago_efectivo_rutas.test.ts`)  
