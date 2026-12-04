@@ -30,5 +30,10 @@ FROM reparacion_cotizacion_conceptos ORDER BY orden ASC, id ASC LIMIT 0;
 SELECT id, nombre_razon_social, nombre_contacto, telefono, correo
 FROM clientes ORDER BY id ASC LIMIT 0;
 
+SELECT proname
+FROM pg_proc
+WHERE proname IN ('crear_reparacion', 'cancelar_reparacion', 'guardar_cotizacion_reparacion', 'sembrar_reparacion_tipos')
+ORDER BY proname ASC;
+
 SELECT 'CONTRATO_ESQUEMA_REAL_D1_OK' AS resultado;
 ROLLBACK;

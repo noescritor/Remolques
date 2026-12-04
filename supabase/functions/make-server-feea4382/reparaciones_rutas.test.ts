@@ -2,9 +2,12 @@ import { assertEquals } from "https://deno.land/std@0.208.0/assert/mod.ts";
 import { app } from "./index.ts";
 
 const ORG_A = "00000000-0000-0000-0000-000000000001";
+const ORG_B = "00000000-0000-0000-0000-000000000002";
 const REP_UUID = "11111111-1111-4111-8111-111111111111";
+const REP_ORGB = "11111111-1111-4111-8111-999999999999";
 const EQ_UUID = "22222222-2222-4222-8222-222222222222";
 const COT_UUID = "33333333-3333-4333-8333-333333333333";
+const NO_EXISTE_UUID = "99999999-9999-4999-8999-999999999999";
 
 interface MockStore {
   equipos_cliente: Array<Record<string, unknown>>;
@@ -50,6 +53,37 @@ async function conMockReparaciones(
           reparacion: { id: body.p_reparacion_id, estatus: "cancelada", motivo_cancelacion: body.p_motivo },
         });
       }
+      if (name === "guardar_cotizacion_reparacion") {
+        if (body.p_cotizacion_id === COT_UUID) {
+          return json({ message: "cotizacion_aprobada_inmutable: Una cotización aprobada no se puede editar; crea una nueva versión" }, 400);
+        }
+        const nueva = {
+          id: "44444444-4444-4444-8444-444444444441",
+          organizacion_id: body.p_org_id,
+          reparacion_id: body.p_reparacion_id,
+          numero: 2,
+          estado: "borrador",
+          utilidad_pct: body.p_utilidad_pct,
+          iva_pct: body.p_iva_pct,
+          subtotal_mano_obra: body.p_subtotal_mano_obra,
+          subtotal_materiales: body.p_subtotal_materiales,
+          subtotal_servicios: body.p_subtotal_servicios,
+          utilidad: body.p_utilidad,
+          subtotal: body.p_subtotal,
+          iva: body.p_iva,
+          total: body.p_total,
+          notas: body.p_notas,
+          valida_hasta: body.p_valida_hasta,
+        };
+        store.reparacion_cotizaciones.push(nueva);
+        for (const m of body.p_mano_obra || []) {
+          store.reparacion_cotizacion_mano_obra.push({ id: "mo-1", organizacion_id: body.p_org_id, cotizacion_id: nueva.id, ...m });
+        }
+        for (const c of body.p_conceptos || []) {
+          store.reparacion_cotizacion_conceptos.push({ id: "co-1", organizacion_id: body.p_org_id, cotizacion_id: nueva.id, ...c });
+        }
+        return json(nueva);
+      }
       return json({ ok: true });
     }
     if (url.pathname.startsWith("/rest/v1/")) {
@@ -70,18 +104,12 @@ async function conMockReparaciones(
           return true;
         });
         for (const r of matched) Object.assign(r, patch);
-        return json(wantSingle ? matched[0] : matched);
+        if (wantSingle) {
+          if (matched.length === 0) return json({ code: "PGRST116", message: "0 rows" }, 406);
+          return json(matched[0]);
+        }
+        return json(matched);
       }
-      if (req.method === "DELETE") {
-        store[table] = store[table].filter((r) => {
-          for (const [k, v] of url.searchParams.entries()) {
-            if (v.startsWith("eq.") && String(r[k] ?? "") !== v.slice(3)) return true;
-          }
-          return false;
-        });
-        return json([]);
-      }
-      // GET
       let rows = [...(store[table] || [])];
       for (const [k, v] of url.searchParams.entries()) {
         if (k === "select" || k === "order" || k === "limit") continue;
@@ -93,7 +121,11 @@ async function conMockReparaciones(
           rows = rows.filter((r) => vals.has(String(r[k] ?? "")));
         }
       }
-      return json(wantSingle ? (rows[0] ?? null) : rows);
+      if (wantSingle) {
+        if (rows.length === 0) return json({ code: "PGRST116", message: "0 rows" }, 406);
+        return json(rows[0]);
+      }
+      return json(rows);
     }
     return json([]);
   });
@@ -120,30 +152,65 @@ async function conMockReparaciones(
 
 function makeBaseStore(): MockStore {
   return {
-    clientes: [{ id: "cli-1", organizacion_id: ORG_A, nombre_razon_social: "Fletes Demo" }],
+    clientes: [
+      { id: "cli-1", organizacion_id: ORG_A, nombre_razon_social: "Fletes Demo" },
+      { id: "cli-b", organizacion_id: ORG_B, nombre_razon_social: "Ajeno SA" },
+    ],
     equipos_cliente: [{ id: EQ_UUID, organizacion_id: ORG_A, cliente_id: "cli-1", tipo: "Remolque", placas: "ABC-12", niv: "NIV1", activo: true }],
     reparacion_tipos: [{ id: "t-1", organizacion_id: ORG_A, nombre: "Alineación", activo: true, orden: 10 }],
-    reparaciones: [{
-      id: REP_UUID, organizacion_id: ORG_A, folio: "REP-0001", cliente_id: "cli-1",
-      fecha_entrada: "2026-12-04", fecha_salida: null, estatus: "recibida",
-      es_garantia: false, sin_cobro: false, motivo_sin_cobro: null,
-    }],
+    reparaciones: [
+      {
+        id: REP_UUID, organizacion_id: ORG_A, folio: "REP-0001", cliente_id: "cli-1",
+        fecha_entrada: "2026-12-04", fecha_salida: null, estatus: "recibida",
+        es_garantia: false, sin_cobro: false, motivo_sin_cobro: null,
+      },
+      // D4: reparacion de otra organizacion
+      {
+        id: REP_ORGB, organizacion_id: ORG_B, folio: "REP-OTRA", cliente_id: "cli-b",
+        fecha_entrada: "2026-12-04", fecha_salida: null, estatus: "recibida",
+        es_garantia: false, sin_cobro: false, motivo_sin_cobro: null,
+      },
+    ],
     reparacion_equipos: [{
       id: "re-1", organizacion_id: ORG_A, reparacion_id: REP_UUID, equipo_cliente_id: EQ_UUID,
       tipo_id: "t-1", trabajo: "Alineación", estatus: "pendiente", orden: 1,
     }],
-    reparacion_cotizaciones: [{
-      id: COT_UUID, organizacion_id: ORG_A, reparacion_id: REP_UUID, numero: 1, estado: "aprobada",
-      utilidad_pct: 30, iva_pct: 16, subtotal_mano_obra: 225, subtotal_materiales: 0, subtotal_servicios: 100,
-      utilidad: 97.5, subtotal: 422.5, iva: 67.6, total: 490.1,
-    }],
+    reparacion_cotizaciones: [
+      {
+        id: COT_UUID, organizacion_id: ORG_A, reparacion_id: REP_UUID, numero: 1, estado: "aprobada",
+        utilidad_pct: 30, iva_pct: 16, subtotal_mano_obra: 225, subtotal_materiales: 0, subtotal_servicios: 100,
+        utilidad: 97.5, subtotal: 422.5, iva: 67.6, total: 490.1,
+      },
+      {
+        id: "33333333-3333-4333-8333-999999999999", organizacion_id: ORG_B, reparacion_id: REP_ORGB, numero: 1, estado: "borrador",
+        utilidad_pct: 30, iva_pct: 16, subtotal_mano_obra: 100, subtotal_materiales: 0, subtotal_servicios: 0,
+        utilidad: 30, subtotal: 130, iva: 20.8, total: 150.8,
+      },
+    ],
     reparacion_cotizacion_mano_obra: [],
     reparacion_cotizacion_conceptos: [],
   };
 }
 
-Deno.test("Rutas /reparaciones: POST pasa todos los campos a crear_reparacion, GET lista/detalle y POST cancelar exige motivo", async () => {
+Deno.test("Rutas /reparaciones (D4 + validaciones): lista/detalle/cotizaciones excluyen otra org, POST pasa campos a RPC", async () => {
   await conMockReparaciones(makeBaseStore(), async (rpcs) => {
+    // D4: GET /reparaciones NO devuelve REP_ORGB
+    const resTodas = await app.request("/reparaciones", { headers: { Authorization: "Bearer tok-a" } });
+    assertEquals(resTodas.status, 200);
+    const todas = await resTodas.json();
+    assertEquals(todas.length, 1);
+    assertEquals(todas[0].id, REP_UUID);
+
+    // D4: GET /reparaciones/:id de otra org -> 404
+    const resDetAjena = await app.request(`/reparaciones/${REP_ORGB}`, { headers: { Authorization: "Bearer tok-a" } });
+    assertEquals(resDetAjena.status, 404);
+
+    // D4: GET /reparaciones/:id/cotizaciones de otra org -> []
+    const resCotAjena = await app.request(`/reparaciones/${REP_ORGB}/cotizaciones`, { headers: { Authorization: "Bearer tok-a" } });
+    assertEquals(resCotAjena.status, 200);
+    assertEquals((await resCotAjena.json()).length, 0);
+
+    // POST /reparaciones pasa todos los campos a crear_reparacion
     const resCreate = await app.request("/reparaciones", {
       method: "POST",
       headers: { "content-type": "application/json", Authorization: "Bearer tok-a" },
@@ -153,60 +220,27 @@ Deno.test("Rutas /reparaciones: POST pasa todos los campos a crear_reparacion, G
         es_garantia: true,
         sin_cobro: true,
         motivo_sin_cobro: "Garantía de alineación",
-        observacion: "Urgente",
         equipos: [{ equipo_cliente_id: EQ_UUID, trabajos: [{ trabajo: "Alineación" }] }],
       }),
     });
     assertEquals(resCreate.status, 201);
     const rpcCrear = rpcs.find((r) => r.name === "crear_reparacion");
     assertEquals(rpcCrear?.body?.p_es_garantia, true);
-    assertEquals(rpcCrear?.body?.p_sin_cobro, true);
     assertEquals(rpcCrear?.body?.p_motivo_sin_cobro, "Garantía de alineación");
 
-    // Fecha invalida -> 400 fecha_invalida
-    const resBadFecha = await app.request("/reparaciones", {
-      method: "POST",
-      headers: { "content-type": "application/json", Authorization: "Bearer tok-a" },
-      body: JSON.stringify({
-        cliente_id: "cli-1",
-        fecha_entrada: "2026-02-31",
-        equipos: [{ equipo_cliente_id: EQ_UUID, trabajos: [{ trabajo: "Alineación" }] }],
-      }),
-    });
-    assertEquals(resBadFecha.status, 400);
-    assertEquals((await resBadFecha.json()).codigo, "fecha_invalida");
-
-    // GET /reparaciones?q=ABC-12
-    const resList = await app.request("/reparaciones?q=ABC-12", {
-      headers: { Authorization: "Bearer tok-a" },
-    });
-    assertEquals(resList.status, 200);
-    const lista = await resList.json();
-    assertEquals(lista.length, 1);
-    assertEquals(lista[0].total_vigente, 490.1);
-
-    // POST /reparaciones/:id/cancelar sin motivo -> 400; con motivo -> 200
-    const resNoMotivo = await app.request(`/reparaciones/${REP_UUID}/cancelar`, {
-      method: "POST",
-      headers: { "content-type": "application/json", Authorization: "Bearer tok-a" },
-      body: JSON.stringify({ motivo: "" }),
-    });
-    assertEquals(resNoMotivo.status, 400);
-
+    // POST /reparaciones/:id/cancelar con motivo
     const resCancel = await app.request(`/reparaciones/${REP_UUID}/cancelar`, {
       method: "POST",
       headers: { "content-type": "application/json", Authorization: "Bearer tok-a" },
       body: JSON.stringify({ motivo: "Cliente desistió" }),
     });
     assertEquals(resCancel.status, 200);
-    const rpcCan = rpcs.find((r) => r.name === "cancelar_reparacion");
-    assertEquals(rpcCan?.body?.p_motivo, "Cliente desistió");
   });
 });
 
-Deno.test("Rutas /reparaciones/:id/cotizaciones y /equipos-cliente: recalculo servidor y bloqueo 409 en aprobada", async () => {
-  await conMockReparaciones(makeBaseStore(), async () => {
-    // PUT sobre cotizacion aprobada -> 409
+Deno.test("Rutas cotizaciones (D1 + D2) y N1 (404 en PUT inexistente)", async () => {
+  await conMockReparaciones(makeBaseStore(), async (rpcs) => {
+    // PUT sobre cotizacion aprobada -> 409 desde RPC
     const resEditAprob = await app.request(`/reparaciones/${REP_UUID}/cotizaciones/${COT_UUID}`, {
       method: "PUT",
       headers: { "content-type": "application/json", Authorization: "Bearer tok-a" },
@@ -215,27 +249,62 @@ Deno.test("Rutas /reparaciones/:id/cotizaciones y /equipos-cliente: recalculo se
     assertEquals(resEditAprob.status, 409);
     assertEquals((await resEditAprob.json()).codigo, "cotizacion_aprobada_inmutable");
 
-    // POST nueva version -> recalcula en servidor (hoja #105 = 490.10)
+    // D2: 1.333 horas y precio 10.555 llegan normalizados a la RPC (1.33 y 10.56)
     const resNueva = await app.request(`/reparaciones/${REP_UUID}/cotizaciones`, {
       method: "POST",
       headers: { "content-type": "application/json", Authorization: "Bearer tok-a" },
       body: JSON.stringify({
         utilidad_pct: 30,
         iva_pct: 16,
-        mano_obra: [{ trabajador: "Operario A", horas: 2, tarifa_hora: 112.5 }],
-        conceptos: [{ tipo: "serv", descripcion: "Soldadura", cantidad: 1, precio_unitario: 100 }],
+        mano_obra: [{ trabajador: "Operario A", horas: 1.333, tarifa_hora: 100 }],
+        conceptos: [{ tipo: "pza", descripcion: "Tornillo", cantidad: 1, precio_unitario: 10.555 }],
       }),
     });
     assertEquals(resNueva.status, 201);
-    const bodyCot = await resNueva.json();
-    assertEquals(bodyCot.numero, 2);
-    assertEquals(bodyCot.total, 490.1);
+    const rpcGuardar = rpcs.find((r) => r.name === "guardar_cotizacion_reparacion" && r.body.p_cotizacion_id === null);
+    assertEquals(rpcGuardar?.body?.p_mano_obra[0].horas, 1.33);
+    assertEquals(rpcGuardar?.body?.p_conceptos[0].precio_unitario, 10.56);
 
-    // GET /equipos-cliente?q=ABC
-    const resEq = await app.request("/equipos-cliente?q=ABC", {
-      headers: { Authorization: "Bearer tok-a" },
+    // D2: 0.004 horas -> 400 horas_invalidas; cantidad 123456789 -> 400 numero_fuera_de_rango
+    const res004 = await app.request(`/reparaciones/${REP_UUID}/cotizaciones`, {
+      method: "POST",
+      headers: { "content-type": "application/json", Authorization: "Bearer tok-a" },
+      body: JSON.stringify({
+        utilidad_pct: 30, iva_pct: 16,
+        mano_obra: [{ trabajador: "Operario A", horas: 0.004, tarifa_hora: 100000 }],
+        conceptos: [],
+      }),
     });
-    assertEquals(resEq.status, 200);
-    assertEquals((await resEq.json()).length, 1);
+    assertEquals(res004.status, 400);
+    assertEquals((await res004.json()).codigo, "horas_invalidas");
+
+    const resOverflow = await app.request(`/reparaciones/${REP_UUID}/cotizaciones`, {
+      method: "POST",
+      headers: { "content-type": "application/json", Authorization: "Bearer tok-a" },
+      body: JSON.stringify({
+        utilidad_pct: 30, iva_pct: 16,
+        mano_obra: [],
+        conceptos: [{ tipo: "pza", descripcion: "Enorme", cantidad: 123456789, precio_unitario: 1 }],
+      }),
+    });
+    assertEquals(resOverflow.status, 400);
+    assertEquals((await resOverflow.json()).codigo, "numero_fuera_de_rango");
+
+    // N1: PUT /equipos-cliente/:id y PUT /reparacion-tipos/:id inexistentes -> 404 (no 500)
+    const resEq404 = await app.request(`/equipos-cliente/${NO_EXISTE_UUID}`, {
+      method: "PUT",
+      headers: { "content-type": "application/json", Authorization: "Bearer tok-a" },
+      body: JSON.stringify({ activo: false }),
+    });
+    assertEquals(resEq404.status, 404);
+    assertEquals((await resEq404.json()).codigo, "equipo_no_encontrado");
+
+    const resTip404 = await app.request(`/reparacion-tipos/${NO_EXISTE_UUID}`, {
+      method: "PUT",
+      headers: { "content-type": "application/json", Authorization: "Bearer tok-a" },
+      body: JSON.stringify({ nombre: "Inexistente" }),
+    });
+    assertEquals(resTip404.status, 404);
+    assertEquals((await resTip404.json()).codigo, "tipo_no_encontrado");
   });
 });

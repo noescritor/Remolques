@@ -4,6 +4,7 @@ import {
   calcularCotizacionReparacion,
   ETIQUETA_ESTADO_COTIZACION_REP,
   redondear2,
+  redondear4,
 } from '../../utils/reparacionesCalc';
 import type { ReparacionCotizacionDto, ReparacionDetalleDto } from './reparacionesApi';
 
@@ -239,13 +240,15 @@ export function ReparacionCotizacionPDF({ detalle, cotizacion }: ReparacionCotiz
           </View>
         ) : (
           cotizacion.mano_obra.map((m, i) => {
-            const imp = redondear2(Number(m.horas) * Number(m.tarifa_hora));
+            const hrs = redondear2(Number(m.horas));
+            const tar = redondear2(Number(m.tarifa_hora));
+            const imp = redondear2(hrs * tar);
             return (
               <View key={i} style={styles.tableRow}>
                 <Text style={{ width: '32%' }}>{m.trabajador || '—'}</Text>
                 <Text style={{ width: '28%' }}>{m.descripcion || '—'}</Text>
-                <Text style={[{ width: '12%' }, styles.right]}>{Number(m.horas).toFixed(2)}</Text>
-                <Text style={[{ width: '14%' }, styles.right]}>{formatearMoneda(Number(m.tarifa_hora))}</Text>
+                <Text style={[{ width: '12%' }, styles.right]}>{hrs.toFixed(2)}</Text>
+                <Text style={[{ width: '14%' }, styles.right]}>{formatearMoneda(tar)}</Text>
                 <Text style={[{ width: '14%' }, styles.right]}>{formatearMoneda(imp)}</Text>
               </View>
             );
@@ -267,13 +270,15 @@ export function ReparacionCotizacionPDF({ detalle, cotizacion }: ReparacionCotiz
           </View>
         ) : (
           cotizacion.conceptos.map((c, i) => {
-            const imp = redondear2(Number(c.cantidad) * Number(c.precio_unitario));
+            const cant = redondear4(Number(c.cantidad));
+            const pu = redondear2(Number(c.precio_unitario));
+            const imp = redondear2(cant * pu);
             return (
               <View key={i} style={styles.tableRow}>
-                <Text style={{ width: '10%' }}>{Number(c.cantidad)}</Text>
+                <Text style={{ width: '10%' }}>{cant}</Text>
                 <Text style={{ width: '12%' }}>{String(c.tipo || 'pza').toUpperCase()}</Text>
                 <Text style={{ width: '48%' }}>{c.descripcion || '—'}</Text>
-                <Text style={[{ width: '15%' }, styles.right]}>{formatearMoneda(Number(c.precio_unitario))}</Text>
+                <Text style={[{ width: '15%' }, styles.right]}>{formatearMoneda(pu)}</Text>
                 <Text style={[{ width: '15%' }, styles.right]}>{formatearMoneda(imp)}</Text>
               </View>
             );

@@ -4,6 +4,7 @@ import {
   esFechaCalendarioValida,
   esTransicionEstadoCotizacionRepValida,
   esTransicionEstatusReparacionValida,
+  normalizarRenglonesCotizacion,
   validarFechasReparacion,
   type ConceptoReparacionInput,
   type ManoObraInput,
@@ -227,9 +228,33 @@ Deno.test("calcularCotizacionReparacion: rechaza utilidad < 0, utilidad > 100, i
   assertThrows(() => calcSrv([], [], 30, -5), Error, "iva_invalido");
   assertThrows(() => calcSrv([], [], 30, 101), Error, "iva_invalido");
   assertThrows(() => calcSrv([{ horas: 0, tarifa_hora: 100 }], [], 30, 16), Error, "horas_invalidas");
+  assertThrows(() => calcSrv([{ horas: 0.004, tarifa_hora: 100000 }], [], 30, 16), Error, "horas_invalidas");
   assertThrows(() => calcSrv([{ horas: 1, tarifa_hora: -10 }], [], 30, 16), Error, "tarifa_invalida");
   assertThrows(() => calcSrv([], [{ tipo: "pza", cantidad: 0, precio_unitario: 10 }], 30, 16), Error, "cantidad_invalida");
+  assertThrows(() => calcSrv([], [{ tipo: "pza", cantidad: 0.00004, precio_unitario: 10 }], 30, 16), Error, "cantidad_invalida");
   assertThrows(() => calcSrv([], [{ tipo: "pza", cantidad: 1, precio_unitario: -1 }], 30, 16), Error, "precio_invalido");
+  assertThrows(() => calcSrv([], [{ tipo: "pza", cantidad: 123_456_789, precio_unitario: 1 }], 30, 16), Error, "numero_fuera_de_rango");
+});
+
+Deno.test("D2: normalizacion previa (1.333h x 100 y precio 10.555) garantiza mismo total en BD, pantalla y PDF", () => {
+  // 1.333 horas -> 1.33; 1.33 * 100 = 133.00 -> util 30% = 39.90 -> sub = 172.90 -> iva 16% = 27.66 -> total = 200.56
+  const normH = normalizarRenglonesCotizacion([{ horas: 1.333, tarifa_hora: 100 }], []);
+  assertEquals(normH.manoObra[0].horas, 1.33);
+  assertEquals(normH.manoObra[0].importe, 133);
+  const resCrudo = calcSrv([{ horas: 1.333, tarifa_hora: 100 }], [], 30, 16);
+  const resGuardadoPdf = calcWeb(normH.manoObra, normH.conceptos, 30, 16);
+  assertEquals(resCrudo, resGuardadoPdf);
+  assertEquals(resCrudo.subtotal_mano_obra, 133);
+  assertEquals(resCrudo.total, 200.56);
+
+  // precio 10.555 -> 10.56; 1 * 10.56 = 10.56 -> util 30% = 3.168 -> sub = 13.728 -> iva 16% = 2.19648 -> total = 15.92
+  const normP = normalizarRenglonesCotizacion([], [{ tipo: "pza", cantidad: 1, precio_unitario: 10.555 }]);
+  assertEquals(normP.conceptos[0].precio_unitario, 10.56);
+  const resPCrudo = calcSrv([], [{ tipo: "pza", cantidad: 1, precio_unitario: 10.555 }], 30, 16);
+  const resPPdf = calcWeb(normP.manoObra, normP.conceptos, 30, 16);
+  assertEquals(resPCrudo, resPPdf);
+  assertEquals(resPCrudo.subtotal_materiales, 10.56);
+  assertEquals(resPCrudo.total, 15.92);
 });
 
 Deno.test("transiciones de estatus, fechas y traduccion de errores", () => {

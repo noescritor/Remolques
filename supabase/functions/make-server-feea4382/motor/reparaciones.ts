@@ -5,6 +5,7 @@ import {
   esFechaCalendarioValida,
   esTransicionEstadoCotizacionRepValida,
   esTransicionEstatusReparacionValida,
+  normalizarRenglonesCotizacion,
   redondear2,
   validarFechasReparacion,
   type ConceptoReparacionInput,
@@ -44,6 +45,7 @@ export function mapearErrorReparacion(err: unknown): ReparacionError {
 
   if (
     msg.includes("cotizacion_aprobada_inmutable") ||
+    msg.includes("reparacion_cerrada") ||
     msg.includes("niv_duplicado") ||
     msg.includes("tipo_duplicado") ||
     msg.includes("folio_duplicado")
@@ -72,6 +74,7 @@ export function mapearErrorReparacion(err: unknown): ReparacionError {
     msg.includes("tarifa_invalida") ||
     msg.includes("cantidad_invalida") ||
     msg.includes("precio_invalido") ||
+    msg.includes("numero_fuera_de_rango") ||
     msg.includes("transicion_invalida") ||
     msg.includes("uuid_invalido") ||
     msg.includes("org_requerida") ||
@@ -79,6 +82,13 @@ export function mapearErrorReparacion(err: unknown): ReparacionError {
   ) {
     const codigo = msg.split(":")[0]?.trim() || "validacion_reparacion";
     return new ReparacionError(400, codigo, msg);
+  }
+
+  if (code === "PGRST116") {
+    return new ReparacionError(404, "no_encontrado", "El registro solicitado no existe en tu organización.");
+  }
+  if (code === "22003") {
+    return new ReparacionError(400, "numero_fuera_de_rango", "Uno de los números excede el límite permitido.");
   }
 
   if (code === "23505") {
@@ -249,7 +259,7 @@ export async function actualizarEquipoCliente(
     .eq("id", id)
     .eq("organizacion_id", orgId)
     .select("id, organizacion_id, cliente_id, tipo, placas, niv, marca, modelo, color, notas, activo, created_at, updated_at")
-    .single();
+    .maybeSingle();
 
   if (error) throw mapearErrorReparacion(error);
   if (!data) throw new ReparacionError(404, "equipo_no_encontrado", "Equipo del cliente no encontrado.");
@@ -336,7 +346,7 @@ export async function actualizarTipoReparacion(
     .eq("id", id)
     .eq("organizacion_id", orgId)
     .select("id, organizacion_id, nombre, descripcion, activo, orden, created_at, updated_at")
-    .single();
+    .maybeSingle();
 
   if (error) throw mapearErrorReparacion(error);
   if (!data) throw new ReparacionError(404, "tipo_no_encontrado", "Tipo de reparación no encontrado.");
@@ -882,13 +892,40 @@ function prepararRenglonesYCalculo(payload: CotizacionRepPayload) {
   }
 
   let totales;
+  let norm;
   try {
-    totales = calcularCotizacionReparacion(manoObra, conceptos, utilidadPct, ivaPct);
+    norm = normalizarRenglonesCotizacion(manoObra, conceptos);
+    totales = calcularCotizacionReparacion(norm.manoObra, norm.conceptos, utilidadPct, ivaPct);
   } catch (e) {
     throw mapearErrorReparacion(e);
   }
 
-  return { utilidadPct: redondear2(utilidadPct), ivaPct: redondear2(ivaPct), validaHasta, manoObra, conceptos, totales };
+  const manoObraRpc = norm.manoObra.map((m) => ({
+    trabajador: String(m.trabajador).trim(),
+    operario_id: normalizarTextoOpcional(m.operario_id),
+    descripcion: normalizarTextoOpcional(m.descripcion),
+    horas: m.horas,
+    tarifa_hora: m.tarifa_hora,
+    importe: m.importe,
+  }));
+
+  const conceptosRpc = norm.conceptos.map((c) => ({
+    tipo: c.tipo,
+    descripcion: String(c.descripcion).trim(),
+    cantidad: c.cantidad,
+    unidad: normalizarTextoOpcional(c.unidad),
+    precio_unitario: c.precio_unitario,
+    importe: c.importe,
+  }));
+
+  return {
+    utilidadPct: redondear2(utilidadPct),
+    ivaPct: redondear2(ivaPct),
+    validaHasta,
+    manoObraRpc,
+    conceptosRpc,
+    totales,
+  };
 }
 
 export async function crearCotizacionReparacionMotor(
@@ -900,97 +937,32 @@ export async function crearCotizacionReparacionMotor(
 ) {
   assertUuid(reparacionId, "reparación");
 
-  const { data: rep, error: repErr } = await supabase
-    .from("reparaciones")
-    .select("id, organizacion_id, estatus")
-    .eq("id", reparacionId)
-    .eq("organizacion_id", orgId)
-    .maybeSingle();
+  const { utilidadPct, ivaPct, validaHasta, manoObraRpc, conceptosRpc, totales } = prepararRenglonesYCalculo(payload);
 
-  if (repErr) throw mapearErrorReparacion(repErr);
-  if (!rep) throw new ReparacionError(404, "reparacion_no_encontrada", "Reparación no encontrada.");
+  const { data: cot, error } = await serviceClient.rpc("guardar_cotizacion_reparacion", {
+    p_org_id: orgId,
+    p_reparacion_id: reparacionId,
+    p_cotizacion_id: null,
+    p_utilidad_pct: utilidadPct,
+    p_iva_pct: ivaPct,
+    p_subtotal_mano_obra: totales.subtotal_mano_obra,
+    p_subtotal_materiales: totales.subtotal_materiales,
+    p_subtotal_servicios: totales.subtotal_servicios,
+    p_utilidad: totales.utilidad,
+    p_subtotal: totales.subtotal,
+    p_iva: totales.iva,
+    p_total: totales.total,
+    p_notas: normalizarTextoOpcional(payload.notas),
+    p_valida_hasta: validaHasta,
+    p_mano_obra: manoObraRpc,
+    p_conceptos: conceptosRpc,
+  });
 
-  const { utilidadPct, ivaPct, validaHasta, manoObra, conceptos, totales } = prepararRenglonesYCalculo(payload);
-
-  const { data: prevCots, error: prevErr } = await supabase
-    .from("reparacion_cotizaciones")
-    .select("numero")
-    .eq("organizacion_id", orgId)
-    .eq("reparacion_id", reparacionId)
-    .order("numero", { ascending: false })
-    .limit(1);
-  if (prevErr) throw mapearErrorReparacion(prevErr);
-
-  const siguienteNumero = prevCots && prevCots.length > 0 ? Number(prevCots[0].numero) + 1 : 1;
-
-  const { data: cot, error: insErr } = await serviceClient
-    .from("reparacion_cotizaciones")
-    .insert({
-      organizacion_id: orgId,
-      reparacion_id: reparacionId,
-      numero: siguienteNumero,
-      estado: "borrador",
-      utilidad_pct: utilidadPct,
-      iva_pct: ivaPct,
-      subtotal_mano_obra: totales.subtotal_mano_obra,
-      subtotal_materiales: totales.subtotal_materiales,
-      subtotal_servicios: totales.subtotal_servicios,
-      utilidad: totales.utilidad,
-      subtotal: totales.subtotal,
-      iva: totales.iva,
-      total: totales.total,
-      notas: normalizarTextoOpcional(payload.notas),
-      valida_hasta: validaHasta,
-    })
-    .select(
-      "id, organizacion_id, reparacion_id, numero, estado, utilidad_pct, iva_pct, subtotal_mano_obra, subtotal_materiales, subtotal_servicios, utilidad, subtotal, iva, total, notas, valida_hasta, created_at, updated_at",
-    )
-    .single();
-
-  if (insErr) throw mapearErrorReparacion(insErr);
-
-  if (manoObra.length > 0) {
-    const moInsert = manoObra.map((m, idx) => ({
-      organizacion_id: orgId,
-      cotizacion_id: cot.id,
-      trabajador: String(m.trabajador).trim(),
-      operario_id: normalizarTextoOpcional(m.operario_id),
-      descripcion: normalizarTextoOpcional(m.descripcion),
-      horas: Number(m.horas),
-      tarifa_hora: redondear2(Number(m.tarifa_hora)),
-      importe: redondear2(Number(m.horas) * Number(m.tarifa_hora)),
-      orden: idx + 1,
-    }));
-    const { error: moErr } = await serviceClient.from("reparacion_cotizacion_mano_obra").insert(moInsert);
-    if (moErr) throw mapearErrorReparacion(moErr);
-  }
-
-  if (conceptos.length > 0) {
-    const concInsert = conceptos.map((c, idx) => ({
-      organizacion_id: orgId,
-      cotizacion_id: cot.id,
-      tipo: String(c.tipo || "pza").trim().toLowerCase(),
-      descripcion: String(c.descripcion).trim(),
-      cantidad: Number(c.cantidad),
-      unidad: normalizarTextoOpcional(c.unidad),
-      precio_unitario: redondear2(Number(c.precio_unitario)),
-      importe: redondear2(Number(c.cantidad) * Number(c.precio_unitario)),
-      orden: idx + 1,
-    }));
-    const { error: coErr } = await serviceClient.from("reparacion_cotizacion_conceptos").insert(concInsert);
-    if (coErr) throw mapearErrorReparacion(coErr);
-  }
-
-  if (rep.estatus === "recibida" || rep.estatus === "en_revision") {
-    await serviceClient
-      .from("reparaciones")
-      .update({ estatus: "cotizada" })
-      .eq("id", reparacionId)
-      .eq("organizacion_id", orgId);
-  }
-
+  if (error) throw mapearErrorReparacion(error);
+  const cotId = (cot as { id?: string } | null)?.id;
+  if (!cotId) return cot;
   const todas = await listarCotizacionesReparacion(supabase, orgId, reparacionId);
-  return todas.find((c) => c.id === cot.id) || cot;
+  return todas.find((c) => c.id === cotId) || cot;
 }
 
 export async function actualizarCotizacionReparacionMotor(
@@ -1004,98 +976,31 @@ export async function actualizarCotizacionReparacionMotor(
   assertUuid(reparacionId, "reparación");
   assertUuid(cotizacionId, "cotización");
 
-  const { data: actual, error: getErr } = await supabase
-    .from("reparacion_cotizaciones")
-    .select("id, organizacion_id, reparacion_id, estado")
-    .eq("id", cotizacionId)
-    .eq("reparacion_id", reparacionId)
-    .eq("organizacion_id", orgId)
-    .maybeSingle();
+  const { utilidadPct, ivaPct, validaHasta, manoObraRpc, conceptosRpc, totales } = prepararRenglonesYCalculo(payload);
 
-  if (getErr) throw mapearErrorReparacion(getErr);
-  if (!actual) throw new ReparacionError(404, "cotizacion_no_encontrada", "Cotización de reparación no encontrada.");
+  const { data: cot, error } = await serviceClient.rpc("guardar_cotizacion_reparacion", {
+    p_org_id: orgId,
+    p_reparacion_id: reparacionId,
+    p_cotizacion_id: cotizacionId,
+    p_utilidad_pct: utilidadPct,
+    p_iva_pct: ivaPct,
+    p_subtotal_mano_obra: totales.subtotal_mano_obra,
+    p_subtotal_materiales: totales.subtotal_materiales,
+    p_subtotal_servicios: totales.subtotal_servicios,
+    p_utilidad: totales.utilidad,
+    p_subtotal: totales.subtotal,
+    p_iva: totales.iva,
+    p_total: totales.total,
+    p_notas: normalizarTextoOpcional(payload.notas),
+    p_valida_hasta: validaHasta,
+    p_mano_obra: manoObraRpc,
+    p_conceptos: conceptosRpc,
+  });
 
-  if (actual.estado === "aprobada") {
-    throw new ReparacionError(
-      409,
-      "cotizacion_aprobada_inmutable",
-      "Una cotización aprobada no se puede editar; crea una nueva versión.",
-    );
-  }
-  if (actual.estado === "cancelada") {
-    throw new ReparacionError(400, "transicion_invalida", "No se puede editar una cotización cancelada.");
-  }
-
-  const { utilidadPct, ivaPct, validaHasta, manoObra, conceptos, totales } = prepararRenglonesYCalculo(payload);
-
-  const { error: updErr } = await serviceClient
-    .from("reparacion_cotizaciones")
-    .update({
-      utilidad_pct: utilidadPct,
-      iva_pct: ivaPct,
-      subtotal_mano_obra: totales.subtotal_mano_obra,
-      subtotal_materiales: totales.subtotal_materiales,
-      subtotal_servicios: totales.subtotal_servicios,
-      utilidad: totales.utilidad,
-      subtotal: totales.subtotal,
-      iva: totales.iva,
-      total: totales.total,
-      notas: normalizarTextoOpcional(payload.notas),
-      valida_hasta: validaHasta,
-    })
-    .eq("id", cotizacionId)
-    .eq("organizacion_id", orgId);
-
-  if (updErr) throw mapearErrorReparacion(updErr);
-
-  const { error: delMoErr } = await serviceClient
-    .from("reparacion_cotizacion_mano_obra")
-    .delete()
-    .eq("cotizacion_id", cotizacionId)
-    .eq("organizacion_id", orgId);
-  if (delMoErr) throw mapearErrorReparacion(delMoErr);
-
-  const { error: delCoErr } = await serviceClient
-    .from("reparacion_cotizacion_conceptos")
-    .delete()
-    .eq("cotizacion_id", cotizacionId)
-    .eq("organizacion_id", orgId);
-  if (delCoErr) throw mapearErrorReparacion(delCoErr);
-
-  if (manoObra.length > 0) {
-    const moInsert = manoObra.map((m, idx) => ({
-      organizacion_id: orgId,
-      cotizacion_id: cotizacionId,
-      trabajador: String(m.trabajador).trim(),
-      operario_id: normalizarTextoOpcional(m.operario_id),
-      descripcion: normalizarTextoOpcional(m.descripcion),
-      horas: Number(m.horas),
-      tarifa_hora: redondear2(Number(m.tarifa_hora)),
-      importe: redondear2(Number(m.horas) * Number(m.tarifa_hora)),
-      orden: idx + 1,
-    }));
-    const { error: moErr } = await serviceClient.from("reparacion_cotizacion_mano_obra").insert(moInsert);
-    if (moErr) throw mapearErrorReparacion(moErr);
-  }
-
-  if (conceptos.length > 0) {
-    const concInsert = conceptos.map((c, idx) => ({
-      organizacion_id: orgId,
-      cotizacion_id: cotizacionId,
-      tipo: String(c.tipo || "pza").trim().toLowerCase(),
-      descripcion: String(c.descripcion).trim(),
-      cantidad: Number(c.cantidad),
-      unidad: normalizarTextoOpcional(c.unidad),
-      precio_unitario: redondear2(Number(c.precio_unitario)),
-      importe: redondear2(Number(c.cantidad) * Number(c.precio_unitario)),
-      orden: idx + 1,
-    }));
-    const { error: coErr } = await serviceClient.from("reparacion_cotizacion_conceptos").insert(concInsert);
-    if (coErr) throw mapearErrorReparacion(coErr);
-  }
-
+  if (error) throw mapearErrorReparacion(error);
+  const cotId = (cot as { id?: string } | null)?.id || cotizacionId;
   const todas = await listarCotizacionesReparacion(supabase, orgId, reparacionId);
-  return todas.find((c) => c.id === cotizacionId) || null;
+  return todas.find((c) => c.id === cotId) || cot;
 }
 
 export async function cambiarEstadoCotizacionReparacionMotor(

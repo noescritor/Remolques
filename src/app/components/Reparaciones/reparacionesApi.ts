@@ -307,15 +307,4 @@ export const reparacionesApi = {
         body: JSON.stringify({ estado }),
       },
     ),
-  enviarAPlanta: (payload: {
-    cliente_id: string;
-    etiqueta: string;
-    tipo_equipo?: string;
-    modelo?: string;
-    fecha_pedido?: string | null;
-  }) =>
-    fetchJson<{ orden?: { id: string; nomenclatura_id?: string }; nomenclatura_id?: string }>('/produccion/ordenes', {
-      method: 'POST',
-      body: JSON.stringify(payload),
-    }),
 };

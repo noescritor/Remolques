@@ -106,18 +106,53 @@ BEGIN
     IF SQLERRM NOT LIKE '%motivo_sin_cobro_requerido%' THEN RAISE; END IF;
   END;
 
-  -- Cotizacion aprobada NO se puede editar (ni encabezado ni renglones)
-  INSERT INTO reparacion_cotizaciones (
-    organizacion_id, reparacion_id, numero, estado, utilidad_pct, iva_pct,
-    subtotal_mano_obra, subtotal_materiales, subtotal_servicios, utilidad, subtotal, iva, total
-  ) VALUES (
-    v_org_a, v_rep_id, 1, 'borrador', 30, 16, 1000, 500, 0, 450, 1950, 312, 2262
-  ) RETURNING id INTO v_cot_id;
+  -- D1 Ronda 2: guardar_cotizacion_reparacion atomica (al crear con renglon invalido no queda cabecera huerfana)
+  BEGIN
+    PERFORM guardar_cotizacion_reparacion(
+      v_org_a, v_rep_id, NULL, 30, 16, 400, 0, 0, 120, 520, 83.2, 603.2, NULL, NULL,
+      jsonb_build_array(jsonb_build_object('trabajador', 'Op X', 'horas', 0.004, 'tarifa_hora', 100000, 'importe', 400)),
+      '[]'::jsonb
+    );
+    RAISE EXCEPTION 'Debio fallar rep_cot_mo_horas_check con 0.004 horas';
+  EXCEPTION WHEN check_violation THEN NULL;
+  END;
+  SELECT COUNT(*) INTO v_cnt FROM reparacion_cotizaciones WHERE reparacion_id = v_rep_id;
+  IF v_cnt <> 0 THEN RAISE EXCEPTION 'Crear cotizacion fallida dejo cabecera huerfana (%)', v_cnt; END IF;
 
-  INSERT INTO reparacion_cotizacion_mano_obra (organizacion_id, cotizacion_id, trabajador, horas, tarifa_hora, importe)
-  VALUES (v_org_a, v_cot_id, 'Operario 1', 10, 100, 1000);
+  -- Crear cotizacion valida via RPC (pasa reparacion a cotizada)
+  v_res2 := guardar_cotizacion_reparacion(
+    v_org_a, v_rep_id, NULL, 30, 16, 1000, 500, 0, 450, 1950, 312, 2262, 'Nota v1', NULL,
+    jsonb_build_array(jsonb_build_object('trabajador', 'Operario 1', 'horas', 10, 'tarifa_hora', 100, 'importe', 1000)),
+    jsonb_build_array(jsonb_build_object('tipo', 'pza', 'descripcion', 'Pieza 1', 'cantidad', 1, 'precio_unitario', 500, 'importe', 500))
+  );
+  v_cot_id := (v_res2->>'id')::UUID;
 
+  -- Al editar con renglon invalido, cabecera y renglones anteriores quedan intactos (atomicidad)
+  BEGIN
+    PERFORM guardar_cotizacion_reparacion(
+      v_org_a, v_rep_id, v_cot_id, 20, 16, 200, 0, 0, 40, 240, 38.4, 278.4, 'Nota fallida', NULL,
+      jsonb_build_array(jsonb_build_object('trabajador', 'Operario 1', 'horas', 0, 'tarifa_hora', 100, 'importe', 0)),
+      '[]'::jsonb
+    );
+    RAISE EXCEPTION 'Debio fallar edicion con horas=0';
+  EXCEPTION WHEN check_violation THEN NULL;
+  END;
+  SELECT COUNT(*) INTO v_cnt FROM reparacion_cotizacion_mano_obra WHERE cotizacion_id = v_cot_id;
+  IF v_cnt <> 1 THEN RAISE EXCEPTION 'Edicion fallida borro renglones anteriores (%)', v_cnt; END IF;
+  SELECT COUNT(*) INTO v_cnt FROM reparacion_cotizaciones WHERE id = v_cot_id AND notas = 'Nota v1';
+  IF v_cnt <> 1 THEN RAISE EXCEPTION 'Edicion fallida altero cabecera anterior'; END IF;
+
+  -- Cotizacion aprobada NO se puede editar (ni por RPC ni por SQL directo)
   UPDATE reparacion_cotizaciones SET estado = 'aprobada' WHERE id = v_cot_id;
+
+  BEGIN
+    PERFORM guardar_cotizacion_reparacion(
+      v_org_a, v_rep_id, v_cot_id, 10, 16, 100, 0, 0, 10, 110, 17.6, 127.6, 'Intento RPC', NULL, '[]'::jsonb, '[]'::jsonb
+    );
+    RAISE EXCEPTION 'Debio bloquear edicion de cotizacion aprobada via RPC';
+  EXCEPTION WHEN OTHERS THEN
+    IF SQLERRM NOT LIKE '%cotizacion_aprobada_inmutable%' THEN RAISE; END IF;
+  END;
 
   BEGIN
     UPDATE reparacion_cotizaciones SET notas = 'Intento de edicion' WHERE id = v_cot_id;
@@ -134,11 +169,20 @@ BEGIN
     IF SQLERRM NOT LIKE '%cotizacion_aprobada_inmutable%' THEN RAISE; END IF;
   END;
 
-  -- Cancelacion idempotente
+  -- Cancelacion idempotente + reparacion cancelada rechaza nuevas cotizaciones
   v_res2 := cancelar_reparacion(v_org_a, v_rep_id, 'Cliente cancelo');
   IF (v_res2->>'ya_cancelada')::BOOLEAN <> false THEN RAISE EXCEPTION 'Primera cancelacion debio dar false'; END IF;
   v_res2 := cancelar_reparacion(v_org_a, v_rep_id, 'Otro motivo');
   IF (v_res2->>'ya_cancelada')::BOOLEAN <> true THEN RAISE EXCEPTION 'Segunda cancelacion debio ser idempotente'; END IF;
+
+  BEGIN
+    PERFORM guardar_cotizacion_reparacion(
+      v_org_a, v_rep_id, NULL, 30, 16, 0, 0, 0, 0, 0, 0, 0, NULL, NULL, '[]'::jsonb, '[]'::jsonb
+    );
+    RAISE EXCEPTION 'Debio rechazar cotizacion en reparacion cancelada';
+  EXCEPTION WHEN OTHERS THEN
+    IF SQLERRM NOT LIKE '%reparacion_cerrada%' THEN RAISE; END IF;
+  END;
 
   -- Aislamiento RLS + sin INSERT directo para authenticated
   PERFORM set_config('request.jwt.claims', json_build_object('sub', v_user_a, 'organizacion_id', v_org_b, 'role', 'authenticated')::text, true);

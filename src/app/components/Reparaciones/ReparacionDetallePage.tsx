@@ -7,7 +7,6 @@ import {
   Ban,
   CopyPlus,
   DollarSign,
-  Factory,
   FileText,
   Plus,
   Printer,
@@ -32,6 +31,7 @@ import {
   ETIQUETA_ESTADO_COTIZACION_REP,
   ETIQUETA_ESTATUS_REPARACION,
   redondear2,
+  redondear4,
   traducirErrorReparaciones,
   TRANSICIONES_ESTADO_COTIZACION_REP,
   TRANSICIONES_ESTATUS_REPARACION,
@@ -87,7 +87,6 @@ export function ReparacionDetallePage() {
   // Fecha de salida / estatus
   const [fechaSalidaEdit, setFechaSalidaEdit] = useState('');
   const [guardandoResumen, setGuardandoResumen] = useState(false);
-  const [enviandoPlanta, setEnviandoPlanta] = useState(false);
   const [generandoPdf, setGenerandoPdf] = useState(false);
 
   const cargarEnEditor = useCallback((cot: ReparacionCotizacionDto | null) => {
@@ -312,28 +311,6 @@ export function ReparacionDetallePage() {
     }
   };
 
-  const handleEnviarAPlanta = async () => {
-    if (!detalle || enviandoPlanta) return;
-    setEnviandoPlanta(true);
-    try {
-      const primerTrabajo = detalle.equipos[0]?.trabajo || 'Reparación';
-      const tipoUnidad = detalle.equipos[0]?.equipo?.tipo || 'Remolque';
-      const res = await reparacionesApi.enviarAPlanta({
-        cliente_id: detalle.reparacion.cliente_id,
-        etiqueta: `${detalle.reparacion.folio} · ${primerTrabajo}`,
-        tipo_equipo: tipoUnidad,
-        modelo: `Reparación ${tipoUnidad}`,
-        fecha_pedido: detalle.reparacion.fecha_entrada,
-      });
-      const folioOrden = res?.orden?.nomenclatura_id || res?.nomenclatura_id || 'creada';
-      toast.success(`Orden manual enviada al tablero de producción (${folioOrden})`);
-    } catch (err) {
-      toast.error(traducirErrorReparaciones(err));
-    } finally {
-      setEnviandoPlanta(false);
-    }
-  };
-
   if (estadoCarga === 'cargando' && !detalle) {
     return (
       <div className="rounded-xl border border-border bg-card p-10 text-center text-sm text-muted-foreground">
@@ -525,22 +502,6 @@ export function ReparacionDetallePage() {
                   </div>
                 </div>
               )}
-
-              {(reparacion.estatus === 'aprobada' || reparacion.estatus === 'en_proceso') && (
-                <div className="pt-2 border-t border-border space-y-2">
-                  <Label className="text-xs text-muted-foreground">Tablero de producción (opcional)</Label>
-                  <Button
-                    size="sm"
-                    variant="outline"
-                    className="w-full"
-                    disabled={enviandoPlanta}
-                    onClick={handleEnviarAPlanta}
-                  >
-                    <Factory className="w-4 h-4 mr-1.5" />
-                    {enviandoPlanta ? 'Enviando...' : 'Enviar a planta'}
-                  </Button>
-                </div>
-              )}
             </div>
           </div>
         </TabsContent>
@@ -671,7 +632,7 @@ export function ReparacionDetallePage() {
             ) : (
               <div className="space-y-2">
                 {manoObra.map((row, idx) => {
-                  const imp = redondear2((Number(row.horas) || 0) * (Number(row.tarifa_hora) || 0));
+                  const imp = redondear2(redondear2(Number(row.horas) || 0) * redondear2(Number(row.tarifa_hora) || 0));
                   return (
                     <div key={row.key} className="grid grid-cols-1 sm:grid-cols-12 gap-2 items-center">
                       <div className="sm:col-span-4">
@@ -786,7 +747,7 @@ export function ReparacionDetallePage() {
             ) : (
               <div className="space-y-2">
                 {conceptos.map((row, idx) => {
-                  const imp = redondear2((Number(row.cantidad) || 0) * (Number(row.precio_unitario) || 0));
+                  const imp = redondear2(redondear4(Number(row.cantidad) || 0) * redondear2(Number(row.precio_unitario) || 0));
                   return (
                     <div key={row.key} className="grid grid-cols-1 sm:grid-cols-12 gap-2 items-center">
                       <div className="sm:col-span-2">

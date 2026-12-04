@@ -44,7 +44,7 @@
 
 ### (d) `POST /produccion/ordenes` (`crearOrdenManualMotor`)
 - **Cómo funciona hoy:** acepta crear una orden manual sin cotización (`cotizacion_id = NULL`, `origen = 'manual'`), exigiendo solo `cliente_id` o `etiqueta`. Genera nomenclatura consecutiva vía `obtener_siguiente_produccion` y asigna las fases de fabricación de la línea (`plataforma`, `dolly`, `gondola`, `traila`) más su `proyecto_pedido` automático. Desde `20261127_01_equipos_gestion.sql` soporta `cancelada_el`.
-- **Integración opcional (§4.5):** en reparaciones `aprobada`/`en_proceso` se habilitó el botón opcional **"Enviar a planta"** que llama a `POST /produccion/ordenes` con etiqueta `REP-xxxx · <trabajo>`. Si Leolca define que las reparaciones requieren fases propias (pregunta 11), se ajustará posteriormente.
+- **Integración opcional (§4.5 — retirada en Ronda 2, ver §5 D3):** en Ronda 1 se evaluó el botón "Enviar a planta" vía `POST /produccion/ordenes`, pero en revisión se confirmó que no encaja limpio con equipos ajenos (mete texto libre en la nomenclatura, consume consecutivo de producción, crea fases de fabricación y no guarda vínculo con la reparación). Se retiró en Ronda 2 y queda como propuesta para cuando Leolca responda la pregunta 11.
 
 ---
 
@@ -107,3 +107,42 @@
 **Qué pasa si falta una pieza:**
 - *API nuevo sin migración:* las rutas `/reparaciones*`, `/equipos-cliente*` y `/reparacion-tipos*` devolverán error 500 por tablas/RPC inexistentes; el resto del sistema (cotizaciones, pagos, cobranza E2, producción, CxP) no se ve afectado.
 - *Web nuevo con API viejo:* la entrada "Reparaciones" mostrará el estado de error con botón **Reintentar** (sin simular lista vacía ni afectar otras pantallas).
+
+---
+
+## 5. Ronda 2 (D1–D4 y N1)
+
+Revisión atendida: `COORDINACION/REVISIONES/REPARACIONES_D1_REVISION_CLAUDE.md` (sobre `c735847`).
+
+### D1. Guardado atómico de cotizaciones (`guardar_cotizacion_reparacion`)
+- Se agregó la RPC `guardar_cotizacion_reparacion` (`SECURITY DEFINER`, `SET search_path = public, pg_temp`, otorgada solo a `service_role`) en `supabase/migrations/20261206_01_reparaciones_d1.sql` (idempotente).
+- En una sola transacción: bloquea la reparación con `FOR UPDATE`, valida organización y rechaza estatus `cancelada` o `entregada` (`reparacion_cerrada`), asigna `numero = MAX(numero) + 1` en alta nueva, rechaza editar cotizaciones `aprobada` (`cotizacion_aprobada_inmutable`) o `cancelada`, guarda cabecera + mano de obra + conceptos y pasa la reparación a `cotizada` si estaba en `recibida` o `en_revision`.
+- `crearCotizacionReparacionMotor` y `actualizarCotizacionReparacionMotor` en `motor/reparaciones.ts` llaman únicamente a la RPC; ya no escriben en tablas por separado.
+- Validado en PostgreSQL 17 (`rev_rep_d1_r2`, ya eliminada):
+  - migración ejecutada **2 veces**: `MIGRATION_2X_OK`;
+  - `verificacion_D1.sql`: `VERIFICACION_D1_OK` (renglón inválido `0.004 h` al crear no deja cabecera huérfana; renglón inválido al editar conserva cabecera y renglones previos intactos; reparación cancelada rechaza cotización con `reparacion_cerrada`);
+  - `contrato_esquema_real_D1.sql`: `CONTRATO_ESQUEMA_REAL_D1_OK` (incluye las 4 RPCs);
+  - **2 guardados simultáneos de cotización nueva en sesiones paralelas:** asignaron `numero = 1` y `numero = 2` sin colisión.
+
+### D2. Normalización previa de números y mapeo de `22003`
+- `normalizarRenglonesCotizacion` y `calcularCotizacionReparacion` (copias sincronizadas en `motor/reparaciones_calc.ts` y `src/app/utils/reparacionesCalc.ts`) redondean antes de calcular: `horas`, `tarifa_hora` y `precio_unitario` a 2 decimales (`redondear2`) y `cantidad` a 4 decimales (`redondear4`), igual que las columnas `NUMERIC(10,2)` / `NUMERIC(12,2)` / `NUMERIC(12,4)`.
+- Si después de redondear `horas <= 0` (ej. `0.004`) o `cantidad <= 0` (`0.00004`), rechazan con `400 horas_invalidas` / `cantidad_invalida`.
+- Desbordamientos numéricos (ej. `cantidad = 123,456,789` o código PG `22003`) se mapean a `400 numero_fuera_de_rango`.
+- Pruebas agregadas en `motor/reparaciones_calc.test.ts`, `motor/reparaciones.test.ts` y `reparaciones_rutas.test.ts` para `1.333 h × $100` (`$200.56` idéntico en BD, pantalla, lista y PDF), `precio 10.555` (`$15.92`), `0.004 h` y `123,456,789`.
+
+### D3. Retiro de "Enviar a planta" y propuesta para pregunta 11
+- Eliminados el botón **"Enviar a planta"**, `handleEnviarAPlanta` (`ReparacionDetallePage.tsx`) y `reparacionesApi.enviarAPlanta` (`reparacionesApi.ts`), sin tocar `POST /produccion/ordenes`.
+- **Propuesta para cuando Leolca conteste la pregunta 11:** si requieren tablero de seguimiento en planta para reparaciones, crear un flujo propio de reparaciones con sus propias fases de taller y su propio consecutivo (sin usar `obtener_siguiente_produccion` ni las fases de fabricación de unidades nuevas), vinculado explícitamente mediante `reparacion_id` para evitar duplicados.
+
+### D4 y N1
+- **D4:** agregadas pruebas de aislamiento entre organizaciones con registros de `ORG_B` en el simulador para `GET /reparaciones`, `GET /reparaciones/:id` y `GET /reparaciones/:id/cotizaciones` (tanto en `motor/reparaciones.test.ts` como en `reparaciones_rutas.test.ts`).
+- **N1:** `actualizarEquipoCliente` y `actualizarTipoReparacion` usan `.maybeSingle()` (y `mapearErrorReparacion` mapea `PGRST116` a `404`), devolviendo `404 equipo_no_encontrado` / `tipo_no_encontrado` en lugar de `500`, con prueba de ruta en `reparaciones_rutas.test.ts`.
+
+### Verificación de Ronda 2
+- **`revisar_columnas.py`** sobre `motor/reparaciones.ts` contra `rev_rep_d1_r2`:
+  ```text
+  $ python -I COORDINACION/HERRAMIENTAS/revisar_columnas.py supabase/functions/make-server-feea4382/motor/reparaciones.ts rev_rep_d1_r2
+  (sin salida, código de salida 0)
+  ```
+- **Mutaciones de Ronda 2 (D1–D4 + N1):** **8/8 mutantes matados, 0 vivos** (incluido quitar `.eq("organizacion_id", orgId)` en `listarReparaciones` y en `listarCotizacionesReparacion`, quitar redondeo previo de horas/precio, quitar rechazo de `0.004`, quitar mapeo `22003` y volver a `.single()`).
+- **Navegador (Chrome headless, `E2E_D1_R2_ALL_OK`, `0` errores de consola):** botón "Enviar a planta" ausente en reparación aprobada; captura `1.333 h × $100` muestra `$200.56` en vista previa; API cortada al guardar conserva `Operario R2` y `1.333`; al guardar normaliza a `1.33`, la lista muestra `$200.56` y el PDF se genera con el mismo total.

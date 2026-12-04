@@ -767,4 +767,179 @@ $$;
 REVOKE ALL ON FUNCTION cancelar_reparacion(UUID, UUID, TEXT) FROM PUBLIC, anon, authenticated;
 GRANT EXECUTE ON FUNCTION cancelar_reparacion(UUID, UUID, TEXT) TO service_role;
 
+-- 12. RPC atómica guardar_cotizacion_reparacion (crea o edita cabecera + mano de obra + conceptos en 1 transacción)
+CREATE OR REPLACE FUNCTION guardar_cotizacion_reparacion(
+  p_org_id UUID,
+  p_reparacion_id UUID,
+  p_cotizacion_id UUID DEFAULT NULL,
+  p_utilidad_pct NUMERIC DEFAULT 30,
+  p_iva_pct NUMERIC DEFAULT 16,
+  p_subtotal_mano_obra NUMERIC DEFAULT 0,
+  p_subtotal_materiales NUMERIC DEFAULT 0,
+  p_subtotal_servicios NUMERIC DEFAULT 0,
+  p_utilidad NUMERIC DEFAULT 0,
+  p_subtotal NUMERIC DEFAULT 0,
+  p_iva NUMERIC DEFAULT 0,
+  p_total NUMERIC DEFAULT 0,
+  p_notas TEXT DEFAULT NULL,
+  p_valida_hasta DATE DEFAULT NULL,
+  p_mano_obra JSONB DEFAULT '[]'::jsonb,
+  p_conceptos JSONB DEFAULT '[]'::jsonb
+)
+RETURNS JSONB
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public, pg_temp
+AS $$
+DECLARE
+  v_rep reparaciones%ROWTYPE;
+  v_cot reparacion_cotizaciones%ROWTYPE;
+  v_numero INTEGER;
+  v_item JSONB;
+  v_orden INTEGER := 0;
+  v_op_id UUID;
+BEGIN
+  IF p_org_id IS NULL THEN
+    RAISE EXCEPTION 'org_requerida: Organización requerida';
+  END IF;
+
+  IF p_reparacion_id IS NULL THEN
+    RAISE EXCEPTION 'reparacion_no_encontrada: Reparación requerida';
+  END IF;
+
+  -- Bloqueo de fila sobre la reparación para serializar versiones y validar estatus
+  SELECT * INTO v_rep
+  FROM reparaciones
+  WHERE id = p_reparacion_id AND organizacion_id = p_org_id
+  FOR UPDATE;
+
+  IF NOT FOUND THEN
+    RAISE EXCEPTION 'reparacion_no_encontrada: La reparación no existe o pertenece a otra organización';
+  END IF;
+
+  IF v_rep.estatus IN ('cancelada', 'entregada') THEN
+    RAISE EXCEPTION 'reparacion_cerrada: No se puede cotizar una reparación en estatus %', v_rep.estatus;
+  END IF;
+
+  IF p_cotizacion_id IS NULL THEN
+    SELECT COALESCE(MAX(numero), 0) + 1 INTO v_numero
+    FROM reparacion_cotizaciones
+    WHERE reparacion_id = p_reparacion_id AND organizacion_id = p_org_id;
+
+    INSERT INTO reparacion_cotizaciones (
+      organizacion_id, reparacion_id, numero, estado,
+      utilidad_pct, iva_pct,
+      subtotal_mano_obra, subtotal_materiales, subtotal_servicios,
+      utilidad, subtotal, iva, total,
+      notas, valida_hasta
+    ) VALUES (
+      p_org_id, p_reparacion_id, v_numero, 'borrador',
+      p_utilidad_pct, p_iva_pct,
+      p_subtotal_mano_obra, p_subtotal_materiales, p_subtotal_servicios,
+      p_utilidad, p_subtotal, p_iva, p_total,
+      NULLIF(TRIM(COALESCE(p_notas, '')), ''),
+      p_valida_hasta
+    )
+    RETURNING * INTO v_cot;
+  ELSE
+    SELECT * INTO v_cot
+    FROM reparacion_cotizaciones
+    WHERE id = p_cotizacion_id
+      AND reparacion_id = p_reparacion_id
+      AND organizacion_id = p_org_id
+    FOR UPDATE;
+
+    IF NOT FOUND THEN
+      RAISE EXCEPTION 'cotizacion_no_encontrada: La cotización de reparación no existe o pertenece a otra organización';
+    END IF;
+
+    IF v_cot.estado = 'aprobada' THEN
+      RAISE EXCEPTION 'cotizacion_aprobada_inmutable: Una cotización aprobada no se puede editar; crea una nueva versión';
+    END IF;
+
+    IF v_cot.estado = 'cancelada' THEN
+      RAISE EXCEPTION 'transicion_invalida: No se puede editar una cotización cancelada';
+    END IF;
+
+    UPDATE reparacion_cotizaciones
+    SET utilidad_pct = p_utilidad_pct,
+        iva_pct = p_iva_pct,
+        subtotal_mano_obra = p_subtotal_mano_obra,
+        subtotal_materiales = p_subtotal_materiales,
+        subtotal_servicios = p_subtotal_servicios,
+        utilidad = p_utilidad,
+        subtotal = p_subtotal,
+        iva = p_iva,
+        total = p_total,
+        notas = NULLIF(TRIM(COALESCE(p_notas, '')), ''),
+        valida_hasta = p_valida_hasta,
+        updated_at = NOW()
+    WHERE id = p_cotizacion_id AND organizacion_id = p_org_id
+    RETURNING * INTO v_cot;
+
+    DELETE FROM reparacion_cotizacion_mano_obra
+    WHERE cotizacion_id = v_cot.id AND organizacion_id = p_org_id;
+
+    DELETE FROM reparacion_cotizacion_conceptos
+    WHERE cotizacion_id = v_cot.id AND organizacion_id = p_org_id;
+  END IF;
+
+  IF p_mano_obra IS NOT NULL AND jsonb_typeof(p_mano_obra) = 'array' THEN
+    v_orden := 0;
+    FOR v_item IN SELECT * FROM jsonb_array_elements(p_mano_obra) LOOP
+      v_orden := v_orden + 1;
+      v_op_id := CASE
+        WHEN NULLIF(TRIM(COALESCE(v_item->>'operario_id', '')), '') IS NOT NULL
+        THEN (v_item->>'operario_id')::UUID
+        ELSE NULL
+      END;
+      INSERT INTO reparacion_cotizacion_mano_obra (
+        organizacion_id, cotizacion_id, trabajador, operario_id, descripcion, horas, tarifa_hora, importe, orden
+      ) VALUES (
+        p_org_id,
+        v_cot.id,
+        TRIM(COALESCE(v_item->>'trabajador', '')),
+        v_op_id,
+        NULLIF(TRIM(COALESCE(v_item->>'descripcion', '')), ''),
+        (v_item->>'horas')::NUMERIC(10, 2),
+        (v_item->>'tarifa_hora')::NUMERIC(12, 2),
+        (v_item->>'importe')::NUMERIC(12, 2),
+        v_orden
+      );
+    END LOOP;
+  END IF;
+
+  IF p_conceptos IS NOT NULL AND jsonb_typeof(p_conceptos) = 'array' THEN
+    v_orden := 0;
+    FOR v_item IN SELECT * FROM jsonb_array_elements(p_conceptos) LOOP
+      v_orden := v_orden + 1;
+      INSERT INTO reparacion_cotizacion_conceptos (
+        organizacion_id, cotizacion_id, tipo, descripcion, cantidad, unidad, precio_unitario, importe, orden
+      ) VALUES (
+        p_org_id,
+        v_cot.id,
+        LOWER(TRIM(COALESCE(v_item->>'tipo', 'pza'))),
+        TRIM(COALESCE(v_item->>'descripcion', '')),
+        (v_item->>'cantidad')::NUMERIC(12, 4),
+        NULLIF(TRIM(COALESCE(v_item->>'unidad', '')), ''),
+        (v_item->>'precio_unitario')::NUMERIC(12, 2),
+        (v_item->>'importe')::NUMERIC(12, 2),
+        v_orden
+      );
+    END LOOP;
+  END IF;
+
+  IF p_cotizacion_id IS NULL AND v_rep.estatus IN ('recibida', 'en_revision') THEN
+    UPDATE reparaciones
+    SET estatus = 'cotizada', updated_at = NOW()
+    WHERE id = p_reparacion_id AND organizacion_id = p_org_id;
+  END IF;
+
+  RETURN to_jsonb(v_cot);
+END;
+$$;
+
+REVOKE ALL ON FUNCTION guardar_cotizacion_reparacion(UUID, UUID, UUID, NUMERIC, NUMERIC, NUMERIC, NUMERIC, NUMERIC, NUMERIC, NUMERIC, NUMERIC, NUMERIC, TEXT, DATE, JSONB, JSONB) FROM PUBLIC, anon, authenticated;
+GRANT EXECUTE ON FUNCTION guardar_cotizacion_reparacion(UUID, UUID, UUID, NUMERIC, NUMERIC, NUMERIC, NUMERIC, NUMERIC, NUMERIC, NUMERIC, NUMERIC, NUMERIC, TEXT, DATE, JSONB, JSONB) TO service_role;
+
 COMMIT;

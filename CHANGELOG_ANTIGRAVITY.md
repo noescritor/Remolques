@@ -3,6 +3,19 @@
 Bitácora obligatoria para cualquier cambio hecho con Antigravity o Claude Code.
 Formato: entradas nuevas **arriba**.
 
+## 2026-12-04 - Bloque D1 Reparaciones (Ronda 2: D1–D4 y N1)
+**Herramienta:** Antigravity  
+**Tipo:** fix (D1: nueva RPC atómica `guardar_cotizacion_reparacion` en `20261206_01_reparaciones_d1.sql` con `FOR UPDATE` sobre la reparación, validación de `cancelada`/`entregada`, numeración segura en concurrencia y actualización en una sola transacción desde `motor/reparaciones.ts`; D2: normalización previa de `horas`/`tarifa_hora`/`precio_unitario` a 2 decimales y `cantidad` a 4 en `reparaciones_calc.ts` y `reparacionesCalc.ts`, rechazo de horas/cantidades redondeadas a 0 y mapeo de `22003` a `400 numero_fuera_de_rango`; D3: retirado botón "Enviar a planta" y `reparacionesApi.enviarAPlanta` dejando propuesta para pregunta 11; D4: pruebas de aislamiento por organización en `GET /reparaciones`, detalle y cotizaciones; N1: `.maybeSingle()` y `404` estable en `PUT /equipos-cliente/:id` y `PUT /reparacion-tipos/:id`; 8/8 mutantes Ronda 2 matados y `revisar_columnas.py` salida vacía)  
+**Rama:** `reparaciones-d1-2026-12-04`  
+**Referencia auditoría:** `COORDINACION/REVISIONES/REPARACIONES_D1_REVISION_CLAUDE.md`, `COORDINACION/REPORTES/REPARACIONES_D1_REPORTE_ANTY.md`  
+**Archivos tocados:**  
+- `supabase/migrations/20261206_01_reparaciones_d1.sql`, `docs/reparaciones/verificacion_D1.sql`, `docs/reparaciones/contrato_esquema_real_D1.sql`
+- `supabase/functions/make-server-feea4382/motor/reparaciones_calc.ts`, `motor/reparaciones.ts`, `motor/reparaciones_calc.test.ts`, `motor/reparaciones.test.ts`, `reparaciones_rutas.test.ts`
+- `src/app/utils/reparacionesCalc.ts`, `src/app/components/Reparaciones/{reparacionesApi.ts,ReparacionDetallePage.tsx,ReparacionCotizacionPDF.tsx}`
+- `COORDINACION/REPORTES/REPARACIONES_D1_REPORTE_ANTY.md`, `CHANGELOG_ANTIGRAVITY.md`  
+**Acciones manuales pendientes:**  
+- Mismo despliegue de Ronda 1 al aprobar PR/merge a `main`: 1) Ejecutar `supabase/migrations/20261206_01_reparaciones_d1.sql` en SQL Editor de Supabase; 2) Implementar/Rebuild `remolques-api`; 3) Implementar/Rebuild `remolques-web`.
+
 ## 2026-12-04 - Bloque D1: Reparaciones de equipos de clientes (órdenes y cotización por reparación)
 **Herramienta:** Antigravity  
 **Tipo:** feat (módulo independiente de reparaciones: migración idempotente `20261206_01_reparaciones_d1.sql` con `equipos_cliente`, `reparacion_tipos` con 7 tipos semilla, `reparaciones`, `reparacion_equipos`, `reparacion_cotizaciones` inmutable al aprobar, `reparacion_cotizacion_mano_obra`, `reparacion_cotizacion_conceptos`, `reparacion_folios` y RPCs atómicas `crear_reparacion` / `cancelar_reparacion`; función pura `calcularCotizacionReparacion` reproduciendo 8/8 hojas reales de `REPARACIONES #9.xlsx` al centavo con paridad servidor/web; motor `motor/reparaciones.ts` y rutas `/equipos-cliente`, `/reparacion-tipos`, `/reparaciones` y `/reparaciones/:id/cotizaciones` con recálculo obligatorio en servidor y `revisar_columnas.py` salida vacía; pantallas `ReparacionesListPage`, `NuevaReparacionModal`, `ReparacionDetallePage` y `ReparacionCotizacionPDF` con membrete Armadora Leolca; script dry-run `scripts/importar_reparaciones.mjs` con reporte agregado `REPARACIONES_IMPORT_DRYRUN.md` y CSV fuera de git en `COORDINACION/REPARACIONES_IMPORT/`; pruebas con simulador estricto, rutas reales, 14/14 mutantes matados y E2E en navegador con capturas limpias)  

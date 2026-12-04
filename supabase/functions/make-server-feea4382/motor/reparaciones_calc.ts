@@ -59,6 +59,96 @@ export function redondear2(n: number): number {
   return r === 0 ? 0 : r;
 }
 
+export function redondear4(n: number): number {
+  if (!Number.isFinite(n)) return 0;
+  const r = Math.round((n + Math.sign(n) * Number.EPSILON) * 10000) / 10000;
+  return r === 0 ? 0 : r;
+}
+
+const MAX_NUMERIC_10_2 = 99_999_999.99;
+const MAX_NUMERIC_12_4 = 99_999_999.9999;
+const MAX_NUMERIC_12_2 = 9_999_999_999.99;
+
+export interface ManoObraNormalizada extends ManoObraInput {
+  horas: number;
+  tarifa_hora: number;
+  importe: number;
+}
+
+export interface ConceptoNormalizado extends ConceptoReparacionInput {
+  tipo: TipoConceptoReparacion;
+  cantidad: number;
+  precio_unitario: number;
+  importe: number;
+}
+
+export function normalizarRenglonesCotizacion(
+  manoObra: ReadonlyArray<ManoObraInput>,
+  conceptos: ReadonlyArray<ConceptoReparacionInput>,
+): { manoObra: ManoObraNormalizada[]; conceptos: ConceptoNormalizado[] } {
+  const moNorm: ManoObraNormalizada[] = [];
+  for (const r of manoObra || []) {
+    const hRaw = Number(r.horas);
+    const tRaw = Number(r.tarifa_hora);
+    if (!Number.isFinite(hRaw)) {
+      throw new Error("horas_invalidas: Las horas trabajadas deben ser un número válido");
+    }
+    if (!Number.isFinite(tRaw)) {
+      throw new Error("tarifa_invalida: La tarifa por hora debe ser un número válido");
+    }
+    const h = redondear2(hRaw);
+    const t = redondear2(tRaw);
+    if (h <= 0) {
+      throw new Error("horas_invalidas: Las horas trabajadas (redondeadas a 2 decimales) deben ser mayores a cero");
+    }
+    if (t < 0) {
+      throw new Error("tarifa_invalida: La tarifa por hora no puede ser negativa");
+    }
+    if (h > MAX_NUMERIC_10_2 || t > MAX_NUMERIC_12_2 || h * t > MAX_NUMERIC_12_2) {
+      throw new Error("numero_fuera_de_rango: Las horas o la tarifa exceden el límite numérico permitido");
+    }
+    moNorm.push({
+      ...r,
+      horas: h,
+      tarifa_hora: t,
+      importe: redondear2(h * t),
+    });
+  }
+
+  const concNorm: ConceptoNormalizado[] = [];
+  for (const c of conceptos || []) {
+    const cantRaw = Number(c.cantidad);
+    const puRaw = Number(c.precio_unitario);
+    if (!Number.isFinite(cantRaw)) {
+      throw new Error("cantidad_invalida: La cantidad del concepto debe ser un número válido");
+    }
+    if (!Number.isFinite(puRaw)) {
+      throw new Error("precio_invalido: El precio unitario debe ser un número válido");
+    }
+    const cant = redondear4(cantRaw);
+    const pu = redondear2(puRaw);
+    if (cant <= 0) {
+      throw new Error("cantidad_invalida: La cantidad del concepto (redondeada a 4 decimales) debe ser mayor a cero");
+    }
+    if (pu < 0) {
+      throw new Error("precio_invalido: El precio unitario no puede ser negativo");
+    }
+    if (cant > MAX_NUMERIC_12_4 || pu > MAX_NUMERIC_12_2 || cant * pu > MAX_NUMERIC_12_2) {
+      throw new Error("numero_fuera_de_rango: La cantidad o el precio unitario exceden el límite numérico permitido");
+    }
+    const tipoNorm = String(c.tipo || "pza").trim().toLowerCase() as TipoConceptoReparacion;
+    concNorm.push({
+      ...c,
+      tipo: tipoNorm,
+      cantidad: cant,
+      precio_unitario: pu,
+      importe: redondear2(cant * pu),
+    });
+  }
+
+  return { manoObra: moNorm, conceptos: concNorm };
+}
+
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 
 export function esFechaCalendarioValida(iso: string): boolean {
@@ -84,33 +174,18 @@ export function calcularCotizacionReparacion(
     throw new Error("iva_invalido: El porcentaje de IVA debe estar entre 0 y 100");
   }
 
+  const { manoObra: moNorm, conceptos: concNorm } = normalizarRenglonesCotizacion(manoObra, conceptos);
+
   let moRaw = 0;
-  for (const r of manoObra || []) {
-    const h = Number(r.horas);
-    const t = Number(r.tarifa_hora);
-    if (!Number.isFinite(h) || h <= 0) {
-      throw new Error("horas_invalidas: Las horas trabajadas deben ser mayores a cero");
-    }
-    if (!Number.isFinite(t) || t < 0) {
-      throw new Error("tarifa_invalida: La tarifa por hora no puede ser negativa");
-    }
-    moRaw += h * t;
+  for (const r of moNorm) {
+    moRaw += r.horas * r.tarifa_hora;
   }
 
   let matRaw = 0;
   let servRaw = 0;
-  for (const c of conceptos || []) {
-    const cant = Number(c.cantidad);
-    const pu = Number(c.precio_unitario);
-    if (!Number.isFinite(cant) || cant <= 0) {
-      throw new Error("cantidad_invalida: La cantidad del concepto debe ser mayor a cero");
-    }
-    if (!Number.isFinite(pu) || pu < 0) {
-      throw new Error("precio_invalido: El precio unitario no puede ser negativo");
-    }
-    const imp = cant * pu;
-    const tipoNorm = String(c.tipo || "pza").trim().toLowerCase();
-    if (tipoNorm === "serv") {
+  for (const c of concNorm) {
+    const imp = c.cantidad * c.precio_unitario;
+    if (c.tipo === "serv") {
       servRaw += imp;
     } else {
       matRaw += imp;
@@ -122,6 +197,10 @@ export function calcularCotizacionReparacion(
   const subtotalRaw = baseRaw + utilidadRaw;
   const ivaRaw = subtotalRaw * (iPct / 100);
   const totalRaw = subtotalRaw + ivaRaw;
+
+  if (totalRaw > MAX_NUMERIC_12_2) {
+    throw new Error("numero_fuera_de_rango: El total de la cotización excede el límite numérico permitido");
+  }
 
   return {
     subtotal_mano_obra: redondear2(moRaw),
