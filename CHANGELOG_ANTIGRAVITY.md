@@ -3,6 +3,20 @@
 Bitácora obligatoria para cualquier cambio hecho con Antigravity o Claude Code.
 Formato: entradas nuevas **arriba**.
 
+## 2026-12-04 - Kilos de acero comprados por mes
+**Herramienta:** Antigravity  
+**Tipo:** feat (migración idempotente `20261204_01_proveedores_acero.sql` con `proveedores.es_acero` + `diagnostico.sql` de solo lectura; casilla "Proveedor de acero" y filtro en `ProveedoresList.tsx` + `es_acero` en `CAMPOS_PROVEEDOR_EDITABLES` de `motor/proveedores_pagos.ts`; calculadora opcional "Piezas × kg/pza" para KGM/TNE y aviso no bloqueante en `CxpFacturasTab.tsx`; nuevo motor `motor/acero_kilos.ts` reutilizando `UNIDADES_PESO`/`clasificarUnidadCfdi` y `cargarTodosEnLotes`/`rangoDePeriodo` + ruta `GET /cxp/acero/kilos`; nueva pestaña "Kilos de acero" con exportación Excel de 4 hojas en `CxpAceroKilosTab.tsx`; pruebas con simulador estricto, rutas reales y `revisar_columnas.py` con salida vacía)  
+**Rama:** `acero-kilos-2026-12-04`  
+**Referencia auditoría:** `COORDINACION/REPORTES/ACERO_KILOS_REPORTE_ANTY.md`  
+**Archivos tocados:**  
+- `supabase/migrations/20261204_01_proveedores_acero.sql`, `COORDINACION/SQL_PARA_LUIS/2026-12-04-ACERO-KILOS/diagnostico.sql`
+- `supabase/functions/make-server-feea4382/motor/acero_kilos.ts`, `motor/proveedores_pagos.ts`, `motor/conciliacion_cxp.ts`, `index.ts`
+- `supabase/functions/make-server-feea4382/motor/acero_kilos.test.ts`, `acero_kilos_rutas.test.ts`
+- `src/app/types/index.ts`, `src/app/components/Proveedores/ProveedoresList.tsx`, `src/app/components/Finanzas/CxpFacturasTab.tsx`, `src/app/components/Finanzas/CxpAceroKilosTab.tsx`, `src/app/components/Finanzas/CuentasPorPagarMain.tsx`
+- `COORDINACION/REPORTES/ACERO_KILOS_REPORTE_ANTY.md`, `CHANGELOG_ANTIGRAVITY.md`
+**Acciones manuales pendientes:**  
+- Despliegue al aprobar PR/merge a `main`: 1) Correr `diagnostico.sql` (solo lectura) en SQL Editor; 2) Correr `20261204_01_proveedores_acero.sql`; 3) Rebuild `remolques-api`; 4) Rebuild `remolques-web`; 5) Marcar proveedores de acero en la pantalla Proveedores.
+
 ## 2026-12-04 - Integración del reporte de CxP: se restaura select de proveedores
 **Herramienta:** Claude Code
 **Tipo:** fix (al integrar `reporte-proveedores-pdf-2026-12-03`)

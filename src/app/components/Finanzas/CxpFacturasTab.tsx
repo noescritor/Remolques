@@ -171,6 +171,8 @@ export function CxpFacturasTab({
     clave_unidad?: string | null;
     clave_sat?: string | null;
     _otraUnidad?: boolean;
+    _piezas?: string;
+    _kgPorPieza?: string;
   }>>([]);
 
   // Cache de partidas cargadas por factura
@@ -372,6 +374,63 @@ export function CxpFacturasTab({
     copia[index] = actual;
     setPartidas(copia);
     recalcularTotalPartidas(copia);
+  };
+
+  const UNIDADES_PESO_SET = new Set(['KGM', 'GRM', 'TNE', 'LBR']);
+
+  const proveedorSeleccionadoEsAcero = useMemo(() => {
+    if (!formFactura.proveedor_id) return false;
+    const prov = proveedores.find((pr) => pr.id === formFactura.proveedor_id);
+    return Boolean((prov as any)?.es_acero);
+  }, [formFactura.proveedor_id, proveedores]);
+
+  const hayConceptoAceroSinPeso = useMemo(() => {
+    if (!proveedorSeleccionadoEsAcero) return false;
+    return partidas.some((p) => {
+      if (p.tipo !== 'concepto') return false;
+      const clave = normalizarClaveUnidadSat(p.clave_unidad);
+      return !clave || !UNIDADES_PESO_SET.has(clave);
+    });
+  }, [proveedorSeleccionadoEsAcero, partidas]);
+
+  const aplicarCalculadoraKilos = (
+    index: number,
+    campo: '_piezas' | '_kgPorPieza',
+    valor: string,
+    claveForzada?: string | null
+  ) => {
+    const copia = [...partidas];
+    const actual = { ...copia[index], [campo]: valor };
+    const clave = normalizarClaveUnidadSat(claveForzada !== undefined ? claveForzada : actual.clave_unidad);
+    const piezas = Number(actual._piezas);
+    const kgPorPieza = Number(actual._kgPorPieza);
+    if (
+      (clave === 'KGM' || clave === 'TNE') &&
+      Number.isFinite(piezas) &&
+      piezas > 0 &&
+      Number.isFinite(kgPorPieza) &&
+      kgPorPieza > 0
+    ) {
+      const kilosTotales = piezas * kgPorPieza;
+      const nuevaCant =
+        clave === 'TNE'
+          ? Math.round((kilosTotales / 1000) * 10000) / 10000
+          : Math.round(kilosTotales * 10000) / 10000;
+      actual.cantidad = nuevaCant;
+      const pu = Number(actual.precio_unitario) || 0;
+      actual.importe = Math.round(nuevaCant * pu * 100) / 100;
+
+      const etiquetaCalc = `(${actual._piezas.trim()} pzas × ${actual._kgPorPieza.trim()} kg)`;
+      const descActual = String(actual.descripcion || '').trim();
+      const patronPrevio = /\s*\([^)]*pzas\s*[×x]\s*[^)]*kg\)\s*$/i;
+      if (patronPrevio.test(descActual)) {
+        actual.descripcion = descActual.replace(patronPrevio, ` ${etiquetaCalc}`).trim();
+      } else if (!descActual.toLowerCase().includes(etiquetaCalc.toLowerCase())) {
+        actual.descripcion = descActual ? `${descActual} ${etiquetaCalc}` : etiquetaCalc;
+      }
+    }
+    copia[index] = actual;
+    setPartidas(copia);
   };
 
   const eliminarPartida = (index: number) => {
@@ -1660,6 +1719,41 @@ export function CxpFacturasTab({
                               placeholder="Descripción de la partida..."
                               className="text-xs h-7"
                             />
+                            {tipoPartidaLlevaUnidad(p.tipo) && (() => {
+                              const clavePeso = normalizarClaveUnidadSat(p.clave_unidad);
+                              if (clavePeso !== 'KGM' && clavePeso !== 'TNE') return null;
+                              return (
+                                <div className="mt-1 flex flex-wrap items-center gap-1 text-[11px] text-muted-foreground">
+                                  <span className="whitespace-nowrap">Piezas × kg/pza:</span>
+                                  <Input
+                                    type="number"
+                                    step="any"
+                                    min="0"
+                                    value={p._piezas ?? ''}
+                                    onChange={(e) => aplicarCalculadoraKilos(idx, '_piezas', e.target.value)}
+                                    placeholder="Pzas"
+                                    className="text-[11px] h-6 w-14 px-1.5 text-center font-mono bg-background"
+                                    aria-label="Piezas"
+                                  />
+                                  <span>×</span>
+                                  <Input
+                                    type="number"
+                                    step="any"
+                                    min="0"
+                                    value={p._kgPorPieza ?? ''}
+                                    onChange={(e) => aplicarCalculadoraKilos(idx, '_kgPorPieza', e.target.value)}
+                                    placeholder="kg/pza"
+                                    className="text-[11px] h-6 w-16 px-1.5 text-center font-mono bg-background"
+                                    aria-label="Kg por pieza"
+                                  />
+                                  {Number(p._piezas) > 0 && Number(p._kgPorPieza) > 0 && (
+                                    <span className="font-mono text-foreground">
+                                      = {p.cantidad} {clavePeso}
+                                    </span>
+                                  )}
+                                </div>
+                              );
+                            })()}
                           </td>
                           <td className="p-1.5">
                             <Input
@@ -1770,6 +1864,18 @@ export function CxpFacturasTab({
               ) : (
                 <div className="p-3 text-center text-xs text-muted-foreground border border-dashed border-border/80 rounded-lg bg-muted/10">
                   Sin partidas desglosadas. Puede capturar el importe total directamente arriba o agregar partidas individuales con los botones.
+                </div>
+              )}
+
+              {hayConceptoAceroSinPeso && (
+                <div
+                  role="status"
+                  className="flex items-start gap-2.5 p-3 rounded-lg bg-amber-500/10 border border-amber-500/30 text-xs text-amber-700 dark:text-amber-400"
+                >
+                  <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5 text-amber-600 dark:text-amber-400" />
+                  <span>
+                    Para contar kilos de acero, captura el material en Kilogramo. El flete va en una partida aparte.
+                  </span>
                 </div>
               )}
 

@@ -592,7 +592,7 @@ export function calcularAplicacionAutomaticaFIFO(
 
 // ── HELPERS DE CARGA EN LOTES (>1000 FILAS) ──
 
-async function cargarTodosEnLotes(
+export async function cargarTodosEnLotes(
   buildQuery: (from: number, to: number) => any,
   batchSize = 1000
 ): Promise<any[]> {

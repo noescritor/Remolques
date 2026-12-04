@@ -55,6 +55,7 @@ export function ProveedoresList({
   const [proveedorAEliminar, setProveedorAEliminar] = useState<Proveedor | null>(null);
   const [busqueda, setBusqueda] = useState('');
   const [mostrarInactivos, setMostrarInactivos] = useState(false);
+  const [soloAcero, setSoloAcero] = useState(false);
   const [guardando, setGuardando] = useState(false);
   const [eliminando, setEliminando] = useState(false);
   const [cambiandoEstadoId, setCambiandoEstadoId] = useState<string | null>(null);
@@ -71,6 +72,7 @@ export function ProveedoresList({
     telefono: '',
     tiempo_entrega_dias: 0,
     condiciones_pago: '',
+    es_acero: false,
   });
 
   const materialesLookup = useMemo(() => {
@@ -92,11 +94,14 @@ export function ProveedoresList({
     return counts;
   }, [proveedores]);
 
-  // Filtrado por estado activo y búsqueda
+  // Filtrado por estado activo, proveedor de acero y búsqueda
   const proveedoresFiltrados = useMemo(() => {
-    const base = mostrarInactivos
+    let base = mostrarInactivos
       ? proveedores
       : proveedores.filter((p) => p.activo !== false);
+    if (soloAcero) {
+      base = base.filter((p) => p.es_acero === true);
+    }
     if (!busqueda.trim()) return base;
     const q = busqueda.toLowerCase();
     return base.filter((p) => {
@@ -106,7 +111,12 @@ export function ProveedoresList({
       const cont = (p.contacto || '').toLowerCase();
       return nom.includes(q) || rz.includes(q) || rfc.includes(q) || cont.includes(q);
     });
-  }, [proveedores, busqueda, mostrarInactivos]);
+  }, [proveedores, busqueda, mostrarInactivos, soloAcero]);
+
+  const cantidadAcero = useMemo(
+    () => proveedores.filter((p) => p.es_acero === true && (mostrarInactivos || p.activo !== false)).length,
+    [proveedores, mostrarInactivos]
+  );
 
   const cantidadInactivos = useMemo(
     () => proveedores.filter((p) => p.activo === false).length,
@@ -127,6 +137,7 @@ export function ProveedoresList({
       telefono: '',
       tiempo_entrega_dias: 0,
       condiciones_pago: 'Crédito 30 días',
+      es_acero: false,
     });
     setModalOpen(true);
   };
@@ -145,6 +156,7 @@ export function ProveedoresList({
       telefono: proveedor.telefono || '',
       tiempo_entrega_dias: proveedor.tiempo_entrega_dias || 0,
       condiciones_pago: proveedor.condiciones_pago || '',
+      es_acero: Boolean(proveedor.es_acero),
     });
     setModalOpen(true);
   };
@@ -164,6 +176,7 @@ export function ProveedoresList({
       dias_credito: Number(formData.dias_credito) || 0,
       limite_credito: Number(formData.limite_credito) > 0 ? Number(formData.limite_credito) : null,
       tiempo_entrega_dias: Number(formData.tiempo_entrega_dias) || 0,
+      es_acero: Boolean(formData.es_acero),
     };
 
     setGuardando(true);
@@ -263,6 +276,15 @@ export function ProveedoresList({
         <label className="flex items-center gap-2 text-xs text-foreground cursor-pointer select-none">
           <input
             type="checkbox"
+            checked={soloAcero}
+            onChange={(e) => setSoloAcero(e.target.checked)}
+            className="rounded border-border"
+          />
+          <span>Solo proveedores de acero{cantidadAcero > 0 ? ` (${cantidadAcero})` : ''}</span>
+        </label>
+        <label className="flex items-center gap-2 text-xs text-foreground cursor-pointer select-none">
+          <input
+            type="checkbox"
             checked={mostrarInactivos}
             onChange={(e) => setMostrarInactivos(e.target.checked)}
             className="rounded border-border"
@@ -294,6 +316,11 @@ export function ProveedoresList({
                     {p.activo === false && (
                       <span className="text-[10px] px-2 py-0.5 rounded-full bg-muted text-muted-foreground border border-border font-medium">
                         Inactivo
+                      </span>
+                    )}
+                    {p.es_acero && (
+                      <span className="text-[10px] px-2 py-0.5 rounded-full bg-primary/15 text-primary border border-primary/30 font-medium">
+                        Proveedor de acero
                       </span>
                     )}
                     {p.razon_social && p.razon_social !== p.nombre && (
@@ -529,6 +556,23 @@ export function ProveedoresList({
                 placeholder="Ej. Transferencia 30 días"
                 className="text-xs h-9 bg-background"
               />
+            </div>
+
+            <div className="col-span-2 pt-1">
+              <label className="flex items-center gap-2.5 rounded-lg border border-border bg-muted/30 px-3 py-2.5 cursor-pointer select-none">
+                <input
+                  type="checkbox"
+                  checked={formData.es_acero}
+                  onChange={(e) => setFormData({ ...formData, es_acero: e.target.checked })}
+                  className="rounded border-border"
+                />
+                <div>
+                  <div className="text-xs font-medium text-foreground">Proveedor de acero</div>
+                  <div className="text-[11px] text-muted-foreground">
+                    Incluye sus facturas en el reporte mensual de kilos de acero y muestra aviso al capturar partidas sin peso.
+                  </div>
+                </div>
+              </label>
             </div>
           </div>
 
