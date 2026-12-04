@@ -23,6 +23,8 @@ import { PendientesCompletarPage } from './components/Pendientes/PendientesCompl
 import { ExpedienteEquipoPage } from './components/Expediente/ExpedienteEquipoPage';
 import { ProyectosPage } from './components/Proyectos/ProyectosPage';
 import { ProyectoDetallePage } from './components/Proyectos/ProyectoDetallePage';
+import { ReparacionesListPage } from './components/Reparaciones/ReparacionesListPage';
+import { ReparacionDetallePage } from './components/Reparaciones/ReparacionDetallePage';
 
 function ExpedienteEquipoRoute(props: { ordenesTrabajo: any[]; cotizaciones: any[]; ajustes: any }) {
   const { ordenId } = useParams<{ ordenId: string }>();
@@ -482,6 +484,7 @@ export default function App() {
     const path = location.pathname;
     if (path === '/') return 'dashboard';
     if (path.startsWith('/proyectos')) return 'proyectos';
+    if (path.startsWith('/reparaciones')) return 'reparaciones';
     if (path.startsWith('/cotizaciones')) return 'cotizaciones';
     if (path.startsWith('/clientes')) return 'clientes';
 
@@ -757,6 +760,8 @@ export default function App() {
           <Route path="/proyectos/:id" element={
             <ProyectoDetallePage clientes={clientes} />
           } />
+          <Route path="/reparaciones" element={<ReparacionesListPage />} />
+          <Route path="/reparaciones/:id" element={<ReparacionDetallePage />} />
           <Route path="/calidad" element={
             <CalidadPage
               ordenesTrabajo={ordenesTrabajo}

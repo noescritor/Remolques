@@ -138,6 +138,24 @@ import {
   anularSeguimiento,
 } from "./motor/cartera.ts";
 import {
+  ReparacionError,
+  listarEquiposCliente,
+  crearEquipoCliente,
+  actualizarEquipoCliente,
+  listarTiposReparacion,
+  crearTipoReparacion,
+  actualizarTipoReparacion,
+  listarReparaciones,
+  obtenerReparacionDetalle,
+  crearReparacionMotor,
+  actualizarReparacionMotor,
+  cancelarReparacionMotor,
+  listarCotizacionesReparacion,
+  crearCotizacionReparacionMotor,
+  actualizarCotizacionReparacionMotor,
+  cambiarEstadoCotizacionReparacionMotor,
+} from "./motor/reparaciones.ts";
+import {
   exportarPrecios,
   previsualizarCambios,
   aplicarLote,
@@ -2762,6 +2780,213 @@ app.post("/cobranza/seguimientos/:id/anular", async (c) => {
     return c.json(res);
   } catch (error) {
     return responderErrorCartera(c, error, "Error anulando seguimiento de cobranza");
+  }
+});
+
+// ═══════════════════════════════════════════════════════════════════════════
+// Bloque D1: Reparaciones de equipos de clientes
+// ═══════════════════════════════════════════════════════════════════════════
+const responderErrorReparacion = (c: any, error: unknown, fallback: string) => {
+  if (error instanceof ReparacionError) {
+    return c.json({ error: error.message, codigo: error.codigo }, error.status);
+  }
+  console.error(`[make-server] ${fallback}:`, error);
+  return c.json({ error: fallback, codigo: "error_interno" }, 500);
+};
+
+app.get("/equipos-cliente", async (c) => {
+  try {
+    const supabase = c.get("supabase") as SupabaseClient;
+    const organizacionId = c.get("organizacionId") as string;
+    const clienteId = c.req.query("cliente_id") || undefined;
+    const q = c.req.query("q") || undefined;
+    const incluirInactivos = c.req.query("incluir_inactivos") === "1";
+    const res = await listarEquiposCliente(supabase, organizacionId, { clienteId, q, incluirInactivos });
+    return c.json(res);
+  } catch (error) {
+    return responderErrorReparacion(c, error, "Error consultando equipos de clientes");
+  }
+});
+
+app.post("/equipos-cliente", async (c) => {
+  try {
+    const organizacionId = c.get("organizacionId") as string;
+    const body = await c.req.json();
+    const res = await crearEquipoCliente(getServiceClient(), organizacionId, body);
+    return c.json(res, 201);
+  } catch (error) {
+    return responderErrorReparacion(c, error, "Error creando equipo del cliente");
+  }
+});
+
+app.put("/equipos-cliente/:id", async (c) => {
+  try {
+    const organizacionId = c.get("organizacionId") as string;
+    const id = c.req.param("id");
+    const body = await c.req.json();
+    const res = await actualizarEquipoCliente(getServiceClient(), organizacionId, id, body);
+    return c.json(res);
+  } catch (error) {
+    return responderErrorReparacion(c, error, "Error actualizando equipo del cliente");
+  }
+});
+
+app.get("/reparacion-tipos", async (c) => {
+  try {
+    const supabase = c.get("supabase") as SupabaseClient;
+    const organizacionId = c.get("organizacionId") as string;
+    const incluirInactivos = c.req.query("incluir_inactivos") === "1";
+    const res = await listarTiposReparacion(supabase, organizacionId, getServiceClient(), incluirInactivos);
+    return c.json(res);
+  } catch (error) {
+    return responderErrorReparacion(c, error, "Error consultando tipos de reparación");
+  }
+});
+
+app.post("/reparacion-tipos", async (c) => {
+  try {
+    const organizacionId = c.get("organizacionId") as string;
+    const body = await c.req.json();
+    const res = await crearTipoReparacion(getServiceClient(), organizacionId, body);
+    return c.json(res, 201);
+  } catch (error) {
+    return responderErrorReparacion(c, error, "Error creando tipo de reparación");
+  }
+});
+
+app.put("/reparacion-tipos/:id", async (c) => {
+  try {
+    const organizacionId = c.get("organizacionId") as string;
+    const id = c.req.param("id");
+    const body = await c.req.json();
+    const res = await actualizarTipoReparacion(getServiceClient(), organizacionId, id, body);
+    return c.json(res);
+  } catch (error) {
+    return responderErrorReparacion(c, error, "Error actualizando tipo de reparación");
+  }
+});
+
+app.get("/reparaciones", async (c) => {
+  try {
+    const supabase = c.get("supabase") as SupabaseClient;
+    const organizacionId = c.get("organizacionId") as string;
+    const estatus = c.req.query("estatus") || undefined;
+    const clienteId = c.req.query("cliente_id") || undefined;
+    const garantia = c.req.query("garantia") === "1" || c.req.query("garantia") === "true";
+    const q = c.req.query("q") || undefined;
+    const res = await listarReparaciones(supabase, organizacionId, { estatus, clienteId, garantia, q });
+    return c.json(res);
+  } catch (error) {
+    return responderErrorReparacion(c, error, "Error consultando reparaciones");
+  }
+});
+
+app.get("/reparaciones/:id", async (c) => {
+  try {
+    const supabase = c.get("supabase") as SupabaseClient;
+    const organizacionId = c.get("organizacionId") as string;
+    const id = c.req.param("id");
+    const res = await obtenerReparacionDetalle(supabase, organizacionId, id);
+    return c.json(res);
+  } catch (error) {
+    return responderErrorReparacion(c, error, "Error consultando detalle de reparación");
+  }
+});
+
+app.post("/reparaciones", async (c) => {
+  try {
+    const organizacionId = c.get("organizacionId") as string;
+    const user = c.get("user") as { id?: string } | undefined;
+    const body = await c.req.json();
+    const res = await crearReparacionMotor(getServiceClient(), organizacionId, user?.id ?? null, body);
+    return c.json(res, 201);
+  } catch (error) {
+    return responderErrorReparacion(c, error, "Error creando reparación");
+  }
+});
+
+app.put("/reparaciones/:id", async (c) => {
+  try {
+    const supabase = c.get("supabase") as SupabaseClient;
+    const organizacionId = c.get("organizacionId") as string;
+    const id = c.req.param("id");
+    const body = await c.req.json();
+    const res = await actualizarReparacionMotor(supabase, getServiceClient(), organizacionId, id, body);
+    return c.json(res);
+  } catch (error) {
+    return responderErrorReparacion(c, error, "Error actualizando reparación");
+  }
+});
+
+app.post("/reparaciones/:id/cancelar", async (c) => {
+  try {
+    const organizacionId = c.get("organizacionId") as string;
+    const id = c.req.param("id");
+    const body = await c.req.json();
+    const res = await cancelarReparacionMotor(getServiceClient(), organizacionId, id, String(body?.motivo || ""));
+    return c.json(res);
+  } catch (error) {
+    return responderErrorReparacion(c, error, "Error cancelando reparación");
+  }
+});
+
+app.get("/reparaciones/:id/cotizaciones", async (c) => {
+  try {
+    const supabase = c.get("supabase") as SupabaseClient;
+    const organizacionId = c.get("organizacionId") as string;
+    const id = c.req.param("id");
+    const res = await listarCotizacionesReparacion(supabase, organizacionId, id);
+    return c.json(res);
+  } catch (error) {
+    return responderErrorReparacion(c, error, "Error consultando cotizaciones de reparación");
+  }
+});
+
+app.post("/reparaciones/:id/cotizaciones", async (c) => {
+  try {
+    const supabase = c.get("supabase") as SupabaseClient;
+    const organizacionId = c.get("organizacionId") as string;
+    const id = c.req.param("id");
+    const body = await c.req.json();
+    const res = await crearCotizacionReparacionMotor(supabase, getServiceClient(), organizacionId, id, body);
+    return c.json(res, 201);
+  } catch (error) {
+    return responderErrorReparacion(c, error, "Error creando cotización de reparación");
+  }
+});
+
+app.put("/reparaciones/:id/cotizaciones/:cid", async (c) => {
+  try {
+    const supabase = c.get("supabase") as SupabaseClient;
+    const organizacionId = c.get("organizacionId") as string;
+    const id = c.req.param("id");
+    const cid = c.req.param("cid");
+    const body = await c.req.json();
+    const res = await actualizarCotizacionReparacionMotor(supabase, getServiceClient(), organizacionId, id, cid, body);
+    return c.json(res);
+  } catch (error) {
+    return responderErrorReparacion(c, error, "Error actualizando cotización de reparación");
+  }
+});
+
+app.post("/reparaciones/:id/cotizaciones/:cid/estado", async (c) => {
+  try {
+    const supabase = c.get("supabase") as SupabaseClient;
+    const organizacionId = c.get("organizacionId") as string;
+    const id = c.req.param("id");
+    const cid = c.req.param("cid");
+    const body = await c.req.json();
+    const res = await cambiarEstadoCotizacionReparacionMotor(
+      supabase,
+      getServiceClient(),
+      organizacionId,
+      id,
+      cid,
+      body?.estado,
+    );
+    return c.json(res);
+  } catch (error) {
+    return responderErrorReparacion(c, error, "Error cambiando estado de cotización de reparación");
   }
 });
 
