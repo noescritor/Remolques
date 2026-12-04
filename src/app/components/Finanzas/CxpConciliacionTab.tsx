@@ -17,7 +17,10 @@ interface CxpConciliacionTabProps {
   proveedorInicial?: string;
 }
 
-export function CxpConciliacionTab({ proveedores, proveedorInicial }: CxpConciliacionTabProps) {
+export function CxpConciliacionTab({ proveedores, proveedorInicial: proveedorInicialRaw }: CxpConciliacionTabProps) {
+  // El filtro de CxP usa 'todos' como "sin proveedor"; no es un id válido para las rutas por proveedor (daba 404).
+  const proveedorInicial =
+    proveedorInicialRaw && proveedorInicialRaw !== 'todos' ? proveedorInicialRaw : undefined;
   const [modoVista, setModoVista] = useState<'contable' | 'estado_cuenta'>('contable');
   const [proveedorId, setProveedorId] = useState<string>(proveedorInicial || '');
   const [fechaCorte, setFechaCorte] = useState<string>(() => fechaLocalISO());

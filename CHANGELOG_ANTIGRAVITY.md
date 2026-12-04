@@ -3,6 +3,14 @@
 Bitácora obligatoria para cualquier cambio hecho con Antigravity o Claude Code.
 Formato: entradas nuevas **arriba**.
 
+## 2026-12-04 - Hotfix: aviso "Error 404 en conciliación" al abrir la pestaña Conciliación de CxP
+**Herramienta:** Claude Code
+**Tipo:** fix (front)
+**Rama:** `hotfix-conciliacion-todos-2026-12-04`
+**Archivos tocados:**
+- `src/app/components/Finanzas/CxpConciliacionTab.tsx`: el filtro de CxP manda `proveedorInicial = 'todos'` cuando no hay proveedor elegido y el componente lo usaba como id (`/cxp/proveedores/todos/conciliacion` y `/credito` → 404 y aviso rojo). Ahora `'todos'` se trata como sin proveedor y se elige el primero, como ya hacía sin filtro. Venía desde `9af836a`.
+**Verificación:** gate `verificar.mjs --limpio`; en producción, la pestaña ya no hace llamadas a `/cxp/proveedores/todos/*`.
+
 ## 2026-12-04 - Integración del reporte de CxP: se restaura select de proveedores
 **Herramienta:** Claude Code
 **Tipo:** fix (al integrar `reporte-proveedores-pdf-2026-12-03`)
