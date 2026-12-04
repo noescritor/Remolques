@@ -1,5 +1,6 @@
 import { BASE_URL } from '../../utils/api';
 import { supabase } from '../../utils/supabase/client';
+import { notificarCarteraActualizada } from '../Cobros/carteraApi';
 import type { CobranzaCotizacionDto, CobranzaEquipoDto } from '../../utils/cobros';
 
 async function authHeaders(): Promise<Record<string, string>> {
@@ -68,7 +69,7 @@ export const expedienteApi = {
     fetchJson<CobranzaEquipoDto>(`/cobranza/equipo/${encodeURIComponent(ordenId)}`),
   cobranzaCotizacion: (cotizacionId: string) =>
     fetchJson<CobranzaCotizacionDto>(`/cobranza/cotizacion/${encodeURIComponent(cotizacionId)}`),
-  registrarCobro: (payload: {
+  registrarCobro: async (payload: {
     cotizacion_id: string;
     monto: number;
     fecha?: string;
@@ -78,16 +79,22 @@ export const expedienteApi = {
     descripcion_especie?: string | null;
     aplicaciones?: Array<{ orden_trabajo_id: string; monto: number }>;
     permitir_saldo_a_favor?: boolean;
-  }) =>
-    fetchJson<any>('/cobros', {
+  }) => {
+    const res = await fetchJson<any>('/cobros', {
       method: 'POST',
       body: JSON.stringify(payload),
-    }),
-  anularCobro: (pagoId: string, motivo: string) =>
-    fetchJson<any>(`/cobros/${encodeURIComponent(pagoId)}/anular`, {
+    });
+    notificarCarteraActualizada();
+    return res;
+  },
+  anularCobro: async (pagoId: string, motivo: string) => {
+    const res = await fetchJson<any>(`/cobros/${encodeURIComponent(pagoId)}/anular`, {
       method: 'POST',
       body: JSON.stringify({ motivo }),
-    }),
+    });
+    notificarCarteraActualizada();
+    return res;
+  },
   guardarValorEquipo: (ordenId: string, valorPactado: number | null, notas?: string | null) =>
     fetchJson<any>(`/cobranza/equipo/${encodeURIComponent(ordenId)}/valor`, {
       method: 'PUT',

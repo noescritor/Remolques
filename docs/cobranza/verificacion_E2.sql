@@ -123,6 +123,14 @@ BEGIN
     RAISE EXCEPTION 'Segunda anulacion debio ser idempotente (ya_anulado=true)';
   END IF;
 
+  -- O5: cotización Aprobada sin cliente_id excluida de v_cartera_cotizacion
+  INSERT INTO cotizaciones (id, organizacion_id, folio, cliente_id, total, estado, fecha) VALUES
+    (gen_random_uuid()::text, v_org_a, 'COT-E2-SINCLI', NULL, 12000.00, 'Aprobada', CURRENT_DATE - 5);
+  SELECT COUNT(*) INTO v_cnt FROM v_cartera_cotizacion WHERE folio = 'COT-E2-SINCLI';
+  IF v_cnt <> 0 THEN
+    RAISE EXCEPTION 'Cotización sin cliente_id no debió entrar en v_cartera_cotizacion';
+  END IF;
+
   -- Aislamiento RLS con rol authenticated de Org B (permisos de lectura locales equivalentes a Supabase)
   EXECUTE 'GRANT SELECT ON cotizaciones, pagos, ordenes_trabajo TO authenticated';
   PERFORM set_config('request.jwt.claims', json_build_object('sub', v_user_a, 'organizacion_id', v_org_b, 'role', 'authenticated')::text, true);
@@ -133,6 +141,14 @@ BEGIN
   IF v_cnt <> 0 THEN RAISE EXCEPTION 'Fallo RLS v_cartera_cotizacion'; END IF;
   SELECT COUNT(*) INTO v_cnt FROM v_cartera_parcialidades WHERE cotizacion_id = v_cot_a;
   IF v_cnt <> 0 THEN RAISE EXCEPTION 'Fallo RLS v_cartera_parcialidades'; END IF;
+  -- O4: INSERT directo de authenticated debe ser rechazado
+  BEGIN
+    INSERT INTO cobranza_seguimientos (organizacion_id, cliente_id, medio, resultado)
+    VALUES (v_org_b, v_cli_b, 'llamada', 'contactado');
+    RAISE EXCEPTION 'INSERT directo de authenticated debió fallar';
+  EXCEPTION WHEN insufficient_privilege THEN
+    NULL;
+  END;
   EXECUTE 'RESET ROLE';
 
   RAISE NOTICE 'VERIFICACION_E2_OK';

@@ -3,6 +3,19 @@
 Bitácora obligatoria para cualquier cambio hecho con Antigravity o Claude Code.
 Formato: entradas nuevas **arriba**.
 
+## 2026-12-04 - Bloque E2 Cobranza (Ronda 2: sincronización con `main`, D1–D3 y O1–O6)
+**Herramienta:** Antigravity  
+**Tipo:** fix (merge con `main` `620ab0a` sin rebase y migración renombrada a `20261205_01_cobranza_e2.sql` validada 2x en PG17 sobre `20261127_01_equipos_gestion.sql` + `20261204_01_proveedores_acero.sql`; D1: `obtenerCartera` y `obtenerCarteraCliente` cuentan pagos en todas las cotizaciones del cliente incluidas las ya liquidadas + `motor/rev_promesa.test.ts`; D2: `manejarCrearPago` en `App.tsx` devuelve `boolean` y `CotizacionDetalle.tsx` conserva el formulario cuando el servidor rechaza el pago; D3: implementación única quitando funciones puras duplicadas de `src/app/utils/cartera.ts` y `bucketAntiguedad` sin uso de `motor/cartera.ts`, pruebas ampliadas + `cartera_rutas.test.ts` con `app.request(...)`, `mutar_e2.cjs` 23/24 aplicables matados + 1 equivalente M28, y oráculo independiente `docs/cobranza/oraculo_E2.mjs` con 0 divergencias en 240–1,000 cotizaciones; O1–O6: `GET /cartera/resumen` ligero y refresco de insignia por evento, pagos acotados a clientes con promesa activa, fechas inválidas → `400 fecha_invalida`, revocación de `INSERT` directo en `cobranza_seguimientos`, exclusión de `cliente_id IS NULL` con contador `cotizaciones_sin_cliente`, capturas limpias escritorio/375 px sin tour y `revisar_columnas.py` salida vacía)  
+**Rama:** `cobranza-e2-2026-11-23`  
+**Referencia auditoría:** `COORDINACION/REVISIONES/COBRANZA_E2_REVISION_CLAUDE.md`, `COORDINACION/REPORTES/COBRANZA_E2_REPORTE_ANTY.md`  
+**Archivos tocados:**  
+- `supabase/migrations/20261205_01_cobranza_e2.sql` (renombrada desde `20261124_01_cobranza_e2.sql`), `docs/cobranza/verificacion_E2.sql`, `docs/cobranza/oraculo_E2.mjs` (reemplaza `prueba_diferencial_cartera_E2.mjs`)
+- `supabase/functions/make-server-feea4382/motor/cartera.ts`, `index.ts`, `motor/cartera.test.ts`, `motor/cartera_utils.test.ts`, `motor/rev_promesa.test.ts`, `cartera_rutas.test.ts`
+- `src/app/utils/cartera.ts`, `src/app/components/Cobros/carteraApi.ts`, `src/app/components/Cobros/CarteraVencidaView.tsx`, `src/app/components/Expediente/expedienteApi.ts`, `src/app/components/ModernLayout.tsx`, `src/app/App.tsx`, `src/app/components/Cotizaciones/CotizacionDetalle.tsx`
+- `COORDINACION/EVIDENCIA/cobranza_e2_r2_desktop.png`, `COORDINACION/EVIDENCIA/cobranza_e2_r2_mobile_375.png`, `COORDINACION/REPORTES/COBRANZA_E2_REPORTE_ANTY.md`, `CHANGELOG_ANTIGRAVITY.md`  
+**Acciones manuales pendientes:**  
+- Orden de despliegue al aprobar PR/merge a `main`: 1) Ejecutar `supabase/migrations/20261205_01_cobranza_e2.sql` en SQL Editor de Supabase; 2) Implementar/Rebuild `remolques-api` en EasyPanel; 3) Implementar/Rebuild `remolques-web` en EasyPanel.
+
 ## 2026-12-04 - Kilos de acero por mes: Ronda 2 (D1–D4 y menores)
 **Herramienta:** Antigravity  
 **Tipo:** fix (D1: regla única de unidades en `motor/acero_kilos.ts` con `UNIDADES_SERVICIO_ACERO = {E48, ACT}` antes que piezas y todo lo demás —incl. `MTR`, `LTR`, `XBX`— a `por_revisar` con `motivo: unidad_no_peso | sin_kilos_solo_cargos` mostrado en pantalla y Excel; D2: listas de peso y servicio centralizadas en `src/app/utils/unidadesSat.ts` para que el aviso de `CxpFacturasTab.tsx` no salte con `E48`/`ACT`; D3: `aplicarCalculadoraKilos` llama a `recalcularTotalPartidas(copia)`; D4: eliminada copia muerta de `handleAbrirFacturaDesdeAcero` en `CuentasPorPagarMain.tsx`; menores: excluidos `_piezas`/`_kgPorPieza` de `payloadEnvio.partidas` y comentario de `serviceClient` en `acero_kilos.ts`; `revisar_columnas.py` salida vacía)  

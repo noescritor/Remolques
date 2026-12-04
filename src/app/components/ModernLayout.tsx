@@ -24,7 +24,7 @@ import { Label } from './ui/label';
 import { toast } from 'sonner';
 import { Button } from './ui/button';
 import { supabase } from '../utils/supabase/client';
-import { carteraApi } from './Cobros/carteraApi';
+import { CARTERA_ACTUALIZADA_EVENT, carteraApi } from './Cobros/carteraApi';
 
 interface ModernLayoutProps {
   session?: any;
@@ -76,18 +76,23 @@ function ModernSideNav({ currentPage, onNavigate, session, organizacion, loading
 
   useEffect(() => {
     let activo = true;
-    carteraApi
-      .obtenerCartera({ solo_vencidos: true })
-      .then((res) => {
-        if (!activo) return;
-        const n = Number(res?.resumen?.clientes_con_vencido);
-        if (Number.isFinite(n)) setClientesConVencido(n);
-      })
-      .catch(() => {
-        if (activo) setClientesConVencido(null);
-      });
+    const cargarResumen = () => {
+      carteraApi
+        .obtenerResumen()
+        .then((res) => {
+          if (!activo) return;
+          const n = Number(res?.clientes_con_vencido);
+          if (Number.isFinite(n)) setClientesConVencido(n);
+        })
+        .catch(() => {
+          if (activo) setClientesConVencido(null);
+        });
+    };
+    cargarResumen();
+    window.addEventListener(CARTERA_ACTUALIZADA_EVENT, cargarResumen);
     return () => {
       activo = false;
+      window.removeEventListener(CARTERA_ACTUALIZADA_EVENT, cargarResumen);
     };
   }, []);
 

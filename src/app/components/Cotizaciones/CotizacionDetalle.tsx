@@ -34,7 +34,7 @@ interface CotizacionDetalleProps {
   onExportPDF: (cotizacion: Cotizacion) => void;
   onVerPDF?: (cotizacion: Cotizacion) => void;
   onCambiarEstado: (id: string, estado: EstadoCotizacion) => void;
-  onCrearPago: (pago: Omit<Pago, 'id'>) => void;
+  onCrearPago: (pago: Omit<Pago, 'id'>) => Promise<boolean | void> | boolean | void;
   onGenerarTokenPortal?: (id: string) => Promise<{ token: string; expira: string; portalUrl: string }>;
   proveedores?: any[];
   comprasProveedor?: any[];
@@ -199,7 +199,7 @@ export function CotizacionDetalle({
     setErroresPago([]);
 
     try {
-      await Promise.resolve(
+      const ok = await Promise.resolve(
         onCrearPago({
           cotizacion_id: cotizacion.id,
           tipo_pago: formPago.tipo_pago,
@@ -209,6 +209,10 @@ export function CotizacionDetalle({
           fecha: formPago.fecha,
         }),
       );
+      if (ok === false) {
+        setErroresPago(['No se pudo registrar el pago. Revisa los datos e intenta de nuevo.']);
+        return;
+      }
       setFormPago({
         tipo_pago: '' as any,
         referencia: '',

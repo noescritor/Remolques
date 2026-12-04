@@ -42,6 +42,7 @@ import { PlantillasList } from './components/Plantillas/PlantillasList';
 import { EquipoManager } from './components/Equipo/EquipoManager';
 import { NotasManager } from './components/Notas/NotasManager';
 import { CalidadPage } from './components/Calidad/CalidadPage';
+import { notificarCarteraActualizada } from './components/Cobros/carteraApi';
 import { Toaster } from './components/ui/sonner';
 import { useSupabaseData } from './hooks/useSupabaseData';
 import { useRolOrganizacion } from './hooks/useRolOrganizacion';
@@ -407,7 +408,7 @@ export default function App() {
   };
 
   // Handler para pagos
-  const manejarCrearPago = async (pagoData: Omit<Pago, 'id'>) => {
+  const manejarCrearPago = async (pagoData: Omit<Pago, 'id'>): Promise<boolean> => {
     try {
       await crearPago(pagoData);
       if (pagoData.cotizacion_id) {
@@ -417,10 +418,13 @@ export default function App() {
         , organizacion_id: localStorage.getItem('org_id') || '' });
       }
       toast.success('Pago registrado');
+      notificarCarteraActualizada();
+      return true;
     } catch (error) {
       toast.error('Error al registrar pago', {
         description: error instanceof Error ? error.message : String(error)
       });
+      return false;
     }
   };
 

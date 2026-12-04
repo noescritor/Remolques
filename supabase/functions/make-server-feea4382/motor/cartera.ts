@@ -15,6 +15,24 @@ export type EstadoPromesa = "vigente" | "cumplida" | "incumplida";
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
+const ISO_DATETIME_RE = /^\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}(:\d{2}(\.\d+)?)?(Z|[+-]\d{2}:?\d{2})?$/i;
+
+export function esFechaCalendarioValida(iso: string): boolean {
+  if (!DATE_RE.test(iso)) return false;
+  const [y, m, d] = iso.split("-").map(Number);
+  if (m < 1 || m > 12 || d < 1 || d > 31) return false;
+  const dt = new Date(Date.UTC(y, m - 1, d));
+  return dt.getUTCFullYear() === y && dt.getUTCMonth() === m - 1 && dt.getUTCDate() === d;
+}
+
+export function esFechaContactoValida(raw: string): boolean {
+  const s = raw.trim();
+  if (DATE_RE.test(s)) return esFechaCalendarioValida(s);
+  if (!ISO_DATETIME_RE.test(s)) return false;
+  if (!esFechaCalendarioValida(s.slice(0, 10))) return false;
+  const d = new Date(s);
+  return !Number.isNaN(d.getTime());
+}
 
 export class CarteraError extends Error {
   status: number;
@@ -52,14 +70,6 @@ export function diferenciaDiasIso(fechaMayorIso: string, fechaMenorIso: string):
   const t1 = Date.UTC(y1, (m1 || 1) - 1, d1 || 1);
   const t2 = Date.UTC(y2, (m2 || 1) - 1, d2 || 1);
   return Math.round((t1 - t2) / 86400000);
-}
-
-export function bucketAntiguedad(diasVencido: number): BucketAntiguedad {
-  if (diasVencido <= 0) return "por_vencer";
-  if (diasVencido <= 30) return "1_30";
-  if (diasVencido <= 60) return "31_60";
-  if (diasVencido <= 90) return "61_90";
-  return "91_mas";
 }
 
 export function estadoPromesa(
@@ -116,6 +126,9 @@ export function mapearErrorRpcCobranza(err: unknown): CarteraError {
   ) {
     const codigo = msg.split(":")[0]?.trim() || "validacion_cobranza";
     return new CarteraError(400, codigo, msg);
+  }
+  if (code === "22007" || code === "22008") {
+    return new CarteraError(400, "fecha_invalida", "Una de las fechas enviadas no es válida.");
   }
   if (code === "22P02") {
     return new CarteraError(400, "parametro_invalido", "Uno de los parámetros enviados tiene un formato inválido.");
@@ -213,20 +226,124 @@ async function listarClientesBasicoPaginado(supabase: SupabaseClient, orgId: str
   });
 }
 
-async function listarPagosVigentesPaginado(supabase: SupabaseClient, orgId: string) {
-  return await paginarTabla<{ id: string; cotizacion_id: string; monto: number; fecha: string; estado?: string }>(
-    async (from, to) => {
-      return await supabase
-        .from("pagos")
-        .select("id, cotizacion_id, monto, fecha, estado, created_at")
+async function listarCotizacionesDeClientesPaginado(
+  supabase: SupabaseClient,
+  orgId: string,
+  clienteIds: string[],
+) {
+  const out: Array<{ id: string; cliente_id: string }> = [];
+  const unique = Array.from(new Set(clienteIds.filter(Boolean)));
+  const chunkSize = 200;
+  for (let i = 0; i < unique.length; i += chunkSize) {
+    const slice = unique.slice(i, i + chunkSize);
+    const rows = await paginarTabla<{ id: string; cliente_id: string | null }>(async (from, to) => {
+      let q = supabase
+        .from("cotizaciones")
+        .select("id, cliente_id")
         .eq("organizacion_id", orgId)
-        .neq("estado", "anulado")
-        .order("fecha", { ascending: false })
-        .order("created_at", { ascending: false })
-        .order("id", { ascending: false })
+        .order("id", { ascending: true })
         .range(from, to);
-    },
-  );
+      if (slice.length === 1) {
+        q = q.eq("cliente_id", slice[0]);
+      } else {
+        q = q.in("cliente_id", slice);
+      }
+      return await q;
+    });
+    for (const r of rows) {
+      if (r.id && r.cliente_id) {
+        out.push({ id: String(r.id), cliente_id: String(r.cliente_id) });
+      }
+    }
+  }
+  return out;
+}
+
+async function listarPagosVigentesPorCotizacionesPaginado(
+  supabase: SupabaseClient,
+  orgId: string,
+  cotizacionIds: string[],
+) {
+  const out: Array<{ id: string; cotizacion_id: string; monto: number; fecha: string; estado?: string }> = [];
+  const unique = Array.from(new Set(cotizacionIds.filter(Boolean)));
+  const chunkSize = 200;
+  for (let i = 0; i < unique.length; i += chunkSize) {
+    const slice = unique.slice(i, i + chunkSize);
+    const rows = await paginarTabla<{ id: string; cotizacion_id: string; monto: number; fecha: string; estado?: string }>(
+      async (from, to) => {
+        return await supabase
+          .from("pagos")
+          .select("id, cotizacion_id, monto, fecha, estado, created_at")
+          .eq("organizacion_id", orgId)
+          .neq("estado", "anulado")
+          .in("cotizacion_id", slice)
+          .order("fecha", { ascending: false })
+          .order("created_at", { ascending: false })
+          .order("id", { ascending: false })
+          .range(from, to);
+      },
+    );
+    out.push(...rows);
+  }
+  return out;
+}
+
+async function contarCotizacionesSinCliente(supabase: SupabaseClient, orgId: string): Promise<number> {
+  const rows = await paginarTabla<{ id: string; cliente_id?: string | null }>(async (from, to) => {
+    let q = supabase
+      .from("cotizaciones")
+      .select("id, cliente_id")
+      .eq("organizacion_id", orgId)
+      .eq("estado", "Aprobada")
+      .order("id", { ascending: true })
+      .range(from, to);
+    if (typeof (q as unknown as { is?: unknown }).is === "function") {
+      q = (q as unknown as { is: (col: string, val: null) => typeof q }).is("cliente_id", null);
+    }
+    return await q;
+  });
+  return rows.filter((r) => r.cliente_id === null || r.cliente_id === undefined || r.cliente_id === "").length;
+}
+
+export async function obtenerResumenCartera(supabase: SupabaseClient, orgId: string) {
+  const [filas, cotizacionesSinCliente] = await Promise.all([
+    paginarTabla<{ cotizacion_id: string; cliente_id: string | null; vencido: number; saldo: number }>(
+      async (from, to) => {
+        return await supabase
+          .from("v_cartera_cotizacion")
+          .select("cotizacion_id, cliente_id, vencido, saldo")
+          .eq("organizacion_id", orgId)
+          .order("cotizacion_id", { ascending: true })
+          .range(from, to);
+      },
+    ),
+    contarCotizacionesSinCliente(supabase, orgId),
+  ]);
+
+  const vencidoPorCliente = new Map<string, number>();
+  let totalSaldo = 0;
+  let totalVencido = 0;
+  for (const row of filas) {
+    const saldo = redondear2(Number(row.saldo) || 0);
+    if (saldo <= 0.005 || !row.cliente_id) continue;
+    const cliId = String(row.cliente_id);
+    const v = redondear2(Number(row.vencido) || 0);
+    totalSaldo = redondear2(totalSaldo + saldo);
+    totalVencido = redondear2(totalVencido + v);
+    vencidoPorCliente.set(cliId, redondear2((vencidoPorCliente.get(cliId) || 0) + v));
+  }
+
+  let clientesConVencido = 0;
+  for (const v of vencidoPorCliente.values()) {
+    if (v > 0.005) clientesConVencido += 1;
+  }
+
+  return {
+    clientes_con_vencido: clientesConVencido,
+    total_vencido: totalVencido,
+    total_saldo: totalSaldo,
+    cotizaciones_sin_cliente: cotizacionesSinCliente,
+  };
 }
 
 export async function obtenerCartera(
@@ -236,34 +353,20 @@ export async function obtenerCartera(
   hoyOverride?: string,
 ) {
   const hoy = hoyOverride || hoyMexicoIso();
-  const [filasCot, clientesRows, seguimientosRows, pagosVigentes] = await Promise.all([
+  const [filasCot, clientesRows, seguimientosRows, cotizacionesSinCliente] = await Promise.all([
     listarCarteraCotizacionesPaginado(supabase, orgId),
     listarClientesBasicoPaginado(supabase, orgId),
     listarSeguimientosPaginado(supabase, orgId),
-    listarPagosVigentesPaginado(supabase, orgId),
+    contarCotizacionesSinCliente(supabase, orgId),
   ]);
 
   const clientesInfo = new Map(clientesRows.map((c) => [c.id, c]));
-  const cotToCliente = new Map<string, string>();
-  for (const row of filasCot) {
-    if (row.cotizacion_id && row.cliente_id) {
-      cotToCliente.set(String(row.cotizacion_id), String(row.cliente_id));
-    }
-  }
-
-  const cobrosPorCliente = new Map<string, Array<{ monto: number; fecha: string; estado?: string }>>();
-  for (const p of pagosVigentes) {
-    const cliId = cotToCliente.get(p.cotizacion_id);
-    if (!cliId) continue;
-    const arr = cobrosPorCliente.get(cliId) || [];
-    arr.push(p);
-    cobrosPorCliente.set(cliId, arr);
-  }
 
   const porCliente = new Map<string, Record<string, unknown>>();
   for (const row of filasCot) {
     const saldo = redondear2(Number(row.saldo) || 0);
     if (saldo <= 0.005) continue;
+    if (!row.cliente_id) continue;
     const cliId = String(row.cliente_id);
     let acc = porCliente.get(cliId);
     if (!acc) {
@@ -320,6 +423,43 @@ export async function obtenerCartera(
     const arr = segsPorCliente.get(cliId) || [];
     arr.push(s);
     segsPorCliente.set(cliId, arr);
+  }
+
+  // Solo consultamos cotizaciones (incluyendo ya liquidadas) y pagos para clientes con promesa activa
+  const clientesConPromesa: string[] = [];
+  for (const cliId of porCliente.keys()) {
+    const segs = segsPorCliente.get(cliId) || [];
+    const tienePromesa = segs.some(
+      (s) => s.resultado === "promesa_pago" && s.promesa_fecha && Number(s.promesa_monto) > 0,
+    );
+    if (tienePromesa) clientesConPromesa.push(cliId);
+  }
+
+  const cobrosPorCliente = new Map<string, Array<{ monto: number; fecha: string; estado?: string }>>();
+  if (clientesConPromesa.length > 0) {
+    const clientesConPromesaSet = new Set(clientesConPromesa);
+    const cotToCliente = new Map<string, string>();
+    for (const row of filasCot) {
+      if (row.cotizacion_id && row.cliente_id && clientesConPromesaSet.has(String(row.cliente_id))) {
+        cotToCliente.set(String(row.cotizacion_id), String(row.cliente_id));
+      }
+    }
+    const todasCotsPromesa = await listarCotizacionesDeClientesPaginado(supabase, orgId, clientesConPromesa);
+    for (const c of todasCotsPromesa) {
+      cotToCliente.set(c.id, c.cliente_id);
+    }
+
+    const cotIdsPromesa = Array.from(cotToCliente.keys());
+    if (cotIdsPromesa.length > 0) {
+      const pagosVigentes = await listarPagosVigentesPorCotizacionesPaginado(supabase, orgId, cotIdsPromesa);
+      for (const p of pagosVigentes) {
+        const cliId = cotToCliente.get(p.cotizacion_id);
+        if (!cliId) continue;
+        const arr = cobrosPorCliente.get(cliId) || [];
+        arr.push(p);
+        cobrosPorCliente.set(cliId, arr);
+      }
+    }
   }
 
   let promesasVigentes = 0;
@@ -386,6 +526,7 @@ export async function obtenerCartera(
     clientes_con_vencido: todosClientes.filter((c) => Number(c.vencido) > 0.005).length,
     promesas_vigentes: promesasVigentes,
     promesas_incumplidas: promesasIncumplidas,
+    cotizaciones_sin_cliente: cotizacionesSinCliente,
   };
 
   let filtrados = todosClientes;
@@ -416,12 +557,11 @@ export async function obtenerCarteraCliente(
   hoyOverride?: string,
 ) {
   const hoy = hoyOverride || hoyMexicoIso();
-  const [clientesRows, filasCot, parcialidades, seguimientos, pagosVigentes] = await Promise.all([
+  const [clientesRows, filasCot, parcialidades, seguimientos] = await Promise.all([
     listarClientesBasicoPaginado(supabase, orgId, clienteId),
     listarCarteraCotizacionesPaginado(supabase, orgId, clienteId),
     listarCarteraParcialidadesPaginado(supabase, orgId, clienteId),
     listarSeguimientosPaginado(supabase, orgId, clienteId),
-    listarPagosVigentesPaginado(supabase, orgId),
   ]);
 
   const cliente = clientesRows[0];
@@ -430,16 +570,30 @@ export async function obtenerCarteraCliente(
   }
 
   const cotIds = filasCot.map((c) => String(c.cotizacion_id));
-  const cotSet = new Set(cotIds);
-  const cobrosCli = pagosVigentes.filter((p) => cotSet.has(p.cotizacion_id));
+  const tienePromesaVigente = seguimientos.some(
+    (s) => s.estado !== "anulado" && s.resultado === "promesa_pago" && s.promesa_fecha && Number(s.promesa_monto) > 0,
+  );
+
+  let cobrosCli: Array<{ id: string; cotizacion_id: string; monto: number; fecha: string; estado?: string }> = [];
+  if (tienePromesaVigente) {
+    const todasCotsCli = await listarCotizacionesDeClientesPaginado(supabase, orgId, [clienteId]);
+    const todasCotIds = Array.from(new Set([...cotIds, ...todasCotsCli.map((c) => c.id)]));
+    if (todasCotIds.length > 0) {
+      cobrosCli = await listarPagosVigentesPorCotizacionesPaginado(supabase, orgId, todasCotIds);
+    }
+  }
 
   let ordenesPorCot = new Map<string, Array<{ id: string; nomenclatura_id?: string | null; modelo?: string | null; tipo_equipo?: string | null }>>();
   if (cotIds.length > 0) {
-    const { data: ordenes, error: ordErr } = await supabase
+    let ordQ = supabase
       .from("ordenes_trabajo")
       .select("id, cotizacion_id, nomenclatura_id, modelo, tipo_equipo")
       .eq("organizacion_id", orgId)
       .in("cotizacion_id", cotIds);
+    if (typeof (ordQ as unknown as { is?: unknown }).is === "function") {
+      ordQ = (ordQ as unknown as { is: (col: string, val: null) => typeof ordQ }).is("cancelada_el", null);
+    }
+    const { data: ordenes, error: ordErr } = await ordQ;
     if (ordErr) throw ordErr;
     for (const o of ordenes || []) {
       const k = String(o.cotizacion_id);
@@ -546,25 +700,43 @@ export async function registrarSeguimiento(
     promesaMonto = redondear2(n);
   }
 
-  if (payload.promesa_fecha && !DATE_RE.test(String(payload.promesa_fecha).slice(0, 10))) {
-    throw new CarteraError(400, "fecha_invalida", "La fecha de promesa debe tener formato YYYY-MM-DD.");
+  if (payload.fecha_contacto !== undefined && payload.fecha_contacto !== null && String(payload.fecha_contacto).trim() !== "") {
+    if (!esFechaContactoValida(String(payload.fecha_contacto))) {
+      throw new CarteraError(400, "fecha_invalida", "La fecha de contacto no es válida.");
+    }
   }
-  if (payload.proxima_accion_fecha && !DATE_RE.test(String(payload.proxima_accion_fecha).slice(0, 10))) {
-    throw new CarteraError(400, "fecha_invalida", "La fecha de próxima acción debe tener formato YYYY-MM-DD.");
+
+  if (payload.promesa_fecha !== undefined && payload.promesa_fecha !== null && String(payload.promesa_fecha).trim() !== "") {
+    const pf = String(payload.promesa_fecha).trim();
+    if (!esFechaCalendarioValida(pf)) {
+      throw new CarteraError(400, "fecha_invalida", "La fecha de promesa no es una fecha válida (formato YYYY-MM-DD).");
+    }
+  }
+  if (payload.proxima_accion_fecha !== undefined && payload.proxima_accion_fecha !== null && String(payload.proxima_accion_fecha).trim() !== "") {
+    const paf = String(payload.proxima_accion_fecha).trim();
+    if (!esFechaCalendarioValida(paf)) {
+      throw new CarteraError(400, "fecha_invalida", "La fecha de próxima acción no es una fecha válida (formato YYYY-MM-DD).");
+    }
   }
 
   const { data, error } = await serviceClient.rpc("registrar_seguimiento_cobranza", {
     p_org_id: orgId,
     p_cliente_id: payload.cliente_id,
-    p_fecha_contacto: payload.fecha_contacto || new Date().toISOString(),
+    p_fecha_contacto: payload.fecha_contacto && String(payload.fecha_contacto).trim() !== ""
+      ? String(payload.fecha_contacto).trim()
+      : new Date().toISOString(),
     p_medio: payload.medio,
     p_contacto: payload.contacto ?? null,
     p_resultado: payload.resultado,
     p_nota: payload.nota ?? null,
-    p_promesa_fecha: payload.promesa_fecha ? String(payload.promesa_fecha).slice(0, 10) : null,
+    p_promesa_fecha: payload.promesa_fecha && String(payload.promesa_fecha).trim() !== ""
+      ? String(payload.promesa_fecha).trim()
+      : null,
     p_promesa_monto: promesaMonto,
     p_proxima_accion: payload.proxima_accion ?? null,
-    p_proxima_accion_fecha: payload.proxima_accion_fecha ? String(payload.proxima_accion_fecha).slice(0, 10) : null,
+    p_proxima_accion_fecha: payload.proxima_accion_fecha && String(payload.proxima_accion_fecha).trim() !== ""
+      ? String(payload.proxima_accion_fecha).trim()
+      : null,
     p_cotizacion_id: payload.cotizacion_id ?? null,
     p_orden_trabajo_id: payload.orden_trabajo_id ?? null,
     p_usuario_id: userId ?? null,

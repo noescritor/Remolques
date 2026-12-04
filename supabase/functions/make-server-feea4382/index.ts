@@ -130,6 +130,7 @@ import {
 } from "./motor/cobros.ts";
 import {
   CarteraError,
+  obtenerResumenCartera,
   obtenerCartera,
   obtenerCarteraCliente,
   listarSeguimientosPaginado,
@@ -2689,6 +2690,17 @@ const responderErrorCartera = (c: any, error: unknown, fallback: string) => {
   console.error(`[make-server] ${fallback}:`, error);
   return c.json({ error: fallback }, 500);
 };
+
+app.get("/cartera/resumen", async (c) => {
+  try {
+    const supabase = c.get("supabase") as SupabaseClient;
+    const organizacionId = c.get("organizacionId") as string;
+    const res = await obtenerResumenCartera(supabase, organizacionId);
+    return c.json(res);
+  } catch (error) {
+    return responderErrorCartera(c, error, "Error consultando resumen de cartera");
+  }
+});
 
 app.get("/cartera", async (c) => {
   try {

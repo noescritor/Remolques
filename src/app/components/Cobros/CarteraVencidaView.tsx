@@ -196,6 +196,17 @@ export function CarteraVencidaView() {
         </div>
       )}
 
+      {r && (r.cotizaciones_sin_cliente ?? 0) > 0 && (
+        <div className="rounded-xl border border-amber-500/40 bg-card px-4 py-2.5 flex items-center gap-2 text-xs text-foreground">
+          <AlertTriangle className="w-4 h-4 text-amber-500 shrink-0" />
+          <span>
+            Hay <strong>{r.cotizaciones_sin_cliente}</strong> cotización
+            {r.cotizaciones_sin_cliente === 1 ? '' : 'es'} aprobada
+            {r.cotizaciones_sin_cliente === 1 ? '' : 's'} sin cliente asignado (excluidas de la cartera por cliente).
+          </span>
+        </div>
+      )}
+
       {/* Barra de filtros y acciones */}
       <div className="rounded-xl border border-border bg-card p-3.5 space-y-3">
         <div className="flex flex-wrap items-center gap-2">

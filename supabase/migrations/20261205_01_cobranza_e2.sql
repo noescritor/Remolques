@@ -123,7 +123,7 @@ CREATE TRIGGER trg_validar_cobranza_seguimiento
   BEFORE INSERT ON cobranza_seguimientos
   FOR EACH ROW EXECUTE FUNCTION trg_validar_cobranza_seguimiento_fn();
 
--- RLS por organización (solo lectura/alta para authenticated; sin UPDATE ni DELETE directo)
+-- RLS por organización (solo lectura para authenticated; escritura únicamente vía RPC SECURITY DEFINER)
 ALTER TABLE cobranza_seguimientos ENABLE ROW LEVEL SECURITY;
 
 DROP POLICY IF EXISTS "rls_cobranza_seguimientos_select" ON cobranza_seguimientos;
@@ -131,10 +131,9 @@ CREATE POLICY "rls_cobranza_seguimientos_select" ON cobranza_seguimientos
   FOR SELECT USING (organizacion_id = get_current_org_id());
 
 DROP POLICY IF EXISTS "rls_cobranza_seguimientos_insert" ON cobranza_seguimientos;
-CREATE POLICY "rls_cobranza_seguimientos_insert" ON cobranza_seguimientos
-  FOR INSERT WITH CHECK (organizacion_id = get_current_org_id());
 
-GRANT SELECT, INSERT ON cobranza_seguimientos TO authenticated;
+REVOKE INSERT, UPDATE, DELETE ON cobranza_seguimientos FROM authenticated;
+GRANT SELECT ON cobranza_seguimientos TO authenticated;
 
 -- 2. Vistas de cartera (security_invoker = true, construidas sobre vistas E1 sin recalcular FIFO)
 CREATE OR REPLACE VIEW v_cartera_parcialidades
@@ -163,6 +162,7 @@ WITH base AS (
     ON cc.cotizacion_id = vpe.cotizacion_id
     AND cc.organizacion_id = vpe.organizacion_id
   WHERE cc.saldo > 0.005
+    AND cc.cliente_id IS NOT NULL
     AND vpe.monto_pendiente > 0.005
 )
 SELECT
@@ -202,6 +202,7 @@ WITH cob_cot AS MATERIALIZED (
     cc.saldo
   FROM v_cobranza_cotizacion cc
   WHERE cc.saldo > 0.005
+    AND cc.cliente_id IS NOT NULL
 ),
 parcs_con_recorte AS (
   SELECT

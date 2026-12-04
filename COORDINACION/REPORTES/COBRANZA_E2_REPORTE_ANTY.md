@@ -18,7 +18,7 @@
 
 ## 1. Qué se construyó (archivos y alcance)
 
-### Base de datos (`supabase/migrations/20261124_01_cobranza_e2.sql`)
+### Base de datos (`supabase/migrations/20261205_01_cobranza_e2.sql`, renombrada desde `20261124_01` en Ronda 2)
 - Tabla `cobranza_seguimientos` (solo alta + anulación, sin `UPDATE`/`DELETE` directo por RLS) con CHECKs de `medio`, `resultado`, `estado`, promesa completa (`promesa_fecha` + `promesa_monto > 0`), trigger `trg_validar_cobranza_seguimiento` (valida pertenencia de cliente/cotización/orden a la misma organización y fecha de contacto ≤ hoy + 1 día MX), e índices por `(organizacion_id, cliente_id, fecha_contacto DESC, id DESC)`.
 - Vistas `v_cartera_parcialidades` y `v_cartera_cotizacion` (`security_invoker = true`), construidas sobre `v_plan_parcialidades_estado` y `v_cobranza_cotizacion` sin recalcular FIFO (CTE `cob_cot AS MATERIALIZED` para desempeño óptimo), con `origen = 'cotizacion'` preparado para futuras fuentes (`origen = 'reparacion'` en D2).
 - Funciones atómicas `SECURITY DEFINER` (`GRANT EXECUTE ... TO service_role`): `registrar_seguimiento_cobranza` y `anular_seguimiento_cobranza` (idempotente con `FOR UPDATE` y motivo obligatorio).
@@ -63,9 +63,9 @@
 
 ## 3. Despliegue (orden obligatorio tras aprobación)
 
-1. **SQL Editor de Supabase:** ejecutar `supabase/migrations/20261124_01_cobranza_e2.sql` (idempotente).
-2. **EasyPanel — `remolques-api`:** hacer **Rebuild**.
-3. **EasyPanel — `remolques-web`:** hacer **Rebuild**.
+1. **SQL Editor de Supabase:** ejecutar `supabase/migrations/20261205_01_cobranza_e2.sql` (idempotente).
+2. **EasyPanel — `remolques-api`:** hacer **Implementar / Rebuild**.
+3. **EasyPanel — `remolques-web`:** hacer **Implementar / Rebuild**.
 
 **Qué pasa si falta una pieza:**
 - *API nuevo sin migración:* las rutas `/cartera*` y `/cobranza/seguimientos*` devolverán error 500 por tablas/vistas inexistentes (`v_cartera_cotizacion`, `cobranza_seguimientos`), mientras la pestaña `Por cobrar` y E1 seguirán operando.
@@ -79,3 +79,53 @@
 2. ¿Quién captura los seguimientos (cobranza, ventas, Luis)? ¿Hace falta registrar y filtrar por el usuario que contactó?
 3. ¿Los adeudos actuales de la hoja de Excel (sobre todo reparaciones) se capturan manualmente cuando exista D2 o se importan? E2 cubre equipos nuevos (`origen: 'cotizacion'`); la bitácora ya permite registrar seguimientos para cualquier cliente.
 4. ¿Se necesita enviar recordatorios automáticos por WhatsApp/correo desde el sistema? E2 solo registra, no envía mensajes.
+
+---
+
+## 5. Ronda 2 (sincronización con `main`, D1–D3 y O1–O6)
+
+### 5.1 Sincronización con `main` y compatibilidad SQL
+- **Merge con `main` (`620ab0a`):** integrado en la misma rama `cobranza-e2-2026-11-23` sin rebase (merge commit `88d6432`, único conflicto resuelto en `CHANGELOG_ANTIGRAVITY.md` conservando todas las entradas).
+- **Migración renombrada:** `supabase/migrations/20261124_01_cobranza_e2.sql` → `supabase/migrations/20261205_01_cobranza_e2.sql`.
+- **Revisión de `20261127_01_equipos_gestion.sql` (`v_cobranza_equipo` y `v_plan_parcialidades_estado`):**
+  - `main` actualizó `v_cobranza_equipo` (`WHERE ot.cancelada_el IS NULL` y conteo de equipos activos) y `v_plan_parcialidades_estado` (`WHERE pl.orden_trabajo_id IS NULL OR ot.cancelada_el IS NULL`).
+  - Las columnas y la semántica FIFO de `v_plan_parcialidades_estado` no cambiaron para equipos activos ni para planes por cotización. Como `v_cartera_parcialidades` lee directamente de `v_plan_parcialidades_estado`, hereda automáticamente la exclusión de planes de equipos cancelados y conserva el invariante `vencido + por_vencer + sin_fecha = saldo` (validado también en el oráculo independiente incluyendo ~12 % de equipos cancelados).
+- **Prueba en PostgreSQL 17 local (`rev_e2_r2`, ya eliminada) sobre toda la cadena de `main` hasta `20261204_01_proveedores_acero.sql`:**
+  - `20261205_01_cobranza_e2.sql` ejecutada **2 veces** consecutivas con `ON_ERROR_STOP=1`: `MIGRATION_2X_OK`.
+  - `docs/cobranza/verificacion_E2.sql`: `VERIFICACION_E2_OK` (incluye comprobación de O4 y O5).
+  - `docs/cobranza/contrato_esquema_real_E2.sql`: `CONTRATO_ESQUEMA_REAL_E2_OK`.
+  - `arnes_revision_e2/roles_e2.sql`: P1–P2, E1–E17, F1–F3, V1–V3, U1–U2 OK; D1–D5 (UPDATE, DELETE e INSERT directo de `authenticated` en `cobranza_seguimientos`) rechazados con `permission denied for table cobranza_seguimientos` (O4).
+
+### 5.2 Defectos corregidos (D1–D3)
+- **D1 (`motor/cartera.ts`):** `obtenerCartera` y `obtenerCarteraCliente` ahora consultan las `cotizaciones` del cliente (paginadas, incluyendo las ya liquidadas `Pagada`) y sus `pagos` vigentes para evaluar promesas, en lugar de usar solo las cotizaciones que aún quedan en `v_cartera_cotizacion`. Se integró `motor/rev_promesa.test.ts` (pasa) y se añadieron pruebas de 2 cotizaciones donde liquidar B cumple la promesa mientras A sigue debiendo, pago anulado y pago fuera de ventana.
+- **D2 (`App.tsx` + `CotizacionDetalle.tsx`):** `manejarCrearPago` en `App.tsx` ahora devuelve `Promise<boolean>` (`true` al guardar, `false` tras `toast.error` en fallo) y `CotizacionDetalle.tsx` solo limpia `formPago` cuando el resultado no es `false` y no hubo excepción. Verificado en Chrome headless con error HTTP 500 en `POST /pagos`: monto (`15000`), método (`Transferencia`) y referencia (`SPEI-ERR-99`) se conservan intactos y se muestra el error.
+- **D3 (implementación única, pruebas, mutantes y oráculo):**
+  - **Implementación única:** se eliminaron las funciones puras duplicadas de `src/app/utils/cartera.ts` (se conservaron solo tipos/DTOs y `traducirErrorCobranza`) y se eliminó `bucketAntiguedad` sin uso de `motor/cartera.ts`.
+  - **Pruebas ampliadas:** `motor/cartera.test.ts`, `motor/cartera_utils.test.ts`, `motor/rev_promesa.test.ts` y nueva prueba de rutas reales `cartera_rutas.test.ts` (`app.request(...)` sobre `GET /cartera?solo_vencidos=1&q=&bucket=`, `GET /cartera/resumen`, `GET /cartera/cliente/:clienteId`, `POST /cobranza/seguimientos` incluyendo fechas inválidas → `400`, y `POST /cobranza/seguimientos/:id/anular`) → **15/15 pasan**.
+  - **Mutaciones (`arnes_revision_e2/mutar_e2.cjs` contra `motor/cartera.ts`):** **23/24 mutantes aplicables matados, 1 sobreviviente equivalente explicado, 6 `no_aplica`**:
+    - *Sobreviviente equivalente (1):* `M28 pagos vigentes incluye anulados` (quitar `.neq("estado", "anulado")` en la consulta SQL no altera el resultado porque `estadoPromesa` también filtra `if (c.estado === "anulado") continue;`).
+    - *`no_aplica` (6):* `M1–M4` (`bucketAntiguedad` eliminada por D3.1) y `M26–M27` (líneas reemplazadas por el filtrado por cliente/cotización de D1/O1, cubierto explícitamente en `cartera.test.ts`).
+  - **Oráculo independiente (`docs/cobranza/oraculo_E2.mjs`, reemplaza `prueba_diferencial_cartera_E2.mjs`):** parte de datos crudos (incluyendo equipos cancelados y cotizaciones sin cliente) contra Postgres 17 real: **0 divergencias** en los 4 tamaños probados (`N = 240, 300, 500, 1000`).
+
+### 5.3 Observaciones atendidas (O1–O6) y tiempos
+- **O1 (rendimiento y endpoint ligero):**
+  - Se eligió crear el endpoint ligero **`GET /cartera/resumen`** (`obtenerResumenCartera`, solo consulta `v_cartera_cotizacion` con 4 columnas + conteo `sin_cliente`, sin cargar `clientes`, `seguimientos` ni `pagos`), de modo que el menú ya no dispara `/cartera` completo al abrir la app (verificado en Chrome headless).
+  - En `obtenerCartera` y `obtenerCarteraCliente`, las consultas de `cotizaciones` y `pagos` solo se ejecutan para los clientes que tienen una promesa de pago activa (0 consultas a `pagos` si no hay promesas).
+  - **Tiempos de `v_cartera_cotizacion` en PG17 local (`ANALYZE=1`, cadena `main` + `20261205_01`):**
+    - `N = 240` cotizaciones (`en_cartera=155`, `parcialidades=455`): **`1,452 ms`**, `divergencias = 0`.
+    - `N = 300` cotizaciones (`en_cartera=189`, `parcialidades=559`): **`2,869 ms`**, `divergencias = 0`.
+    - `N = 500` cotizaciones (`en_cartera=303`, `parcialidades=912`): **`1,641 ms`**, `divergencias = 0`.
+    - `N = 1,000` cotizaciones (`en_cartera=592`, `parcialidades=1683`): **`5,417 ms`**, `divergencias = 0`.
+- **O2 (refresco del badge):** `notificarCarteraActualizada()` dispara el evento `remolques:cartera-actualizada` al registrar/anular cobros (`expedienteApi.ts`, `App.tsx`) o seguimientos (`carteraApi.ts`); `ModernLayout.tsx` escucha el evento y recarga `/cartera/resumen` (verificado en navegador: `2 → 1`).
+- **O3 (fechas inválidas → 400):** validación estricta de calendario (`esFechaCalendarioValida` y `esFechaContactoValida`) en `registrarSeguimiento` + mapeo de códigos PG `22007`/`22008` en `mapearErrorRpcCobranza`. `"hola"` y `"2026-02-31"` devuelven `400` con `codigo: "fecha_invalida"` sin llamar a la RPC (verificado en prueba de ruta `cartera_rutas.test.ts`).
+- **O4 (permisos de escritura):** eliminada política `rls_cobranza_seguimientos_insert` y ejecutado `REVOKE INSERT, UPDATE, DELETE ON cobranza_seguimientos FROM authenticated`. Solo se escribe vía RPC `SECURITY DEFINER`.
+- **O5 (`cliente_id IS NULL`):** `v_cartera_parcialidades` y `v_cartera_cotizacion` filtran `cc.cliente_id IS NOT NULL`; `obtenerResumenCartera` y `obtenerCartera` reportan `cotizaciones_sin_cliente` y `CarteraVencidaView.tsx` muestra un aviso cuando es `> 0`.
+- **O6 (capturas limpias sin tour de bienvenida):**
+  - Escritorio (1440×900): `COORDINACION/EVIDENCIA/cobranza_e2_r2_desktop.png`.
+  - Móvil (375×812, `0 px` de scroll horizontal): `COORDINACION/EVIDENCIA/cobranza_e2_r2_mobile_375.png`.
+
+### 5.4 `revisar_columnas.py` sobre `motor/cartera.ts` (salida vacía)
+```text
+$ python -I COORDINACION/HERRAMIENTAS/revisar_columnas.py supabase/functions/make-server-feea4382/motor/cartera.ts rev_e2_r2
+(sin salida, código de salida 0)
+```

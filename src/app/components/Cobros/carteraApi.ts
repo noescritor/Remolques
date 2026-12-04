@@ -1,6 +1,14 @@
 import { BASE_URL } from '../../utils/api';
 import { supabase } from '../../utils/supabase/client';
-import type { CarteraResponseDto, SeguimientoCobranzaDto } from '../../utils/cartera';
+import type { CarteraResponseDto, CarteraResumenLigeroDto, SeguimientoCobranzaDto } from '../../utils/cartera';
+
+export const CARTERA_ACTUALIZADA_EVENT = 'remolques:cartera-actualizada';
+
+export function notificarCarteraActualizada(): void {
+  if (typeof window !== 'undefined') {
+    window.dispatchEvent(new CustomEvent(CARTERA_ACTUALIZADA_EVENT));
+  }
+}
 
 async function authHeaders(): Promise<Record<string, string>> {
   const {
@@ -87,6 +95,7 @@ export interface CarteraClienteDetalleDto {
 }
 
 export const carteraApi = {
+  obtenerResumen: () => fetchJson<CarteraResumenLigeroDto>('/cartera/resumen'),
   obtenerCartera: (params?: { solo_vencidos?: boolean; q?: string; bucket?: string }) => {
     const qs = new URLSearchParams();
     if (params?.solo_vencidos) qs.set('solo_vencidos', '1');
@@ -101,7 +110,7 @@ export const carteraApi = {
     const suffix = clienteId ? `?cliente_id=${encodeURIComponent(clienteId)}` : '';
     return fetchJson<SeguimientoCobranzaDto[]>(`/cobranza/seguimientos${suffix}`);
   },
-  registrarSeguimiento: (payload: {
+  registrarSeguimiento: async (payload: {
     cliente_id: string;
     fecha_contacto?: string;
     medio: string;
@@ -114,17 +123,23 @@ export const carteraApi = {
     proxima_accion_fecha?: string | null;
     cotizacion_id?: string | null;
     orden_trabajo_id?: string | null;
-  }) =>
-    fetchJson<SeguimientoCobranzaDto>('/cobranza/seguimientos', {
+  }) => {
+    const res = await fetchJson<SeguimientoCobranzaDto>('/cobranza/seguimientos', {
       method: 'POST',
       body: JSON.stringify(payload),
-    }),
-  anularSeguimiento: (id: string, motivo: string) =>
-    fetchJson<{ ya_anulado: boolean; seguimiento: SeguimientoCobranzaDto }>(
+    });
+    notificarCarteraActualizada();
+    return res;
+  },
+  anularSeguimiento: async (id: string, motivo: string) => {
+    const res = await fetchJson<{ ya_anulado: boolean; seguimiento: SeguimientoCobranzaDto }>(
       `/cobranza/seguimientos/${encodeURIComponent(id)}/anular`,
       {
         method: 'POST',
         body: JSON.stringify({ motivo }),
       },
-    ),
+    );
+    notificarCarteraActualizada();
+    return res;
+  },
 };
