@@ -54,19 +54,7 @@ export function CuentasPorPagarMain(props: CuentasPorPagarMainProps) {
     const timer = setTimeout(() => {
       setBusquedaFacturasDebounced(busquedaFacturas);
     }, 300);
-    const handleAbrirFacturaDesdeAcero = (pId: string, folio: string) => {
-    setProveedorFiltro(pId);
-    setBusquedaFacturas(folio || '');
-    setBusquedaFacturasDebounced(folio || '');
-    setPageFacturas(1);
-    setActiveTab('facturas');
-    const params = new URLSearchParams(searchParams);
-    params.set('tab', 'facturas');
-    if (pId && pId !== 'todos') params.set('proveedor', pId);
-    setSearchParams(params, { replace: true });
-  };
-
-  return () => clearTimeout(timer);
+    return () => clearTimeout(timer);
   }, [busquedaFacturas]);
 
   // Estados de Resumen y Tipo de Cambio

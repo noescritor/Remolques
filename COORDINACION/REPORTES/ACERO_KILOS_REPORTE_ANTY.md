@@ -82,3 +82,38 @@ Salida (vacía, exit code 0 en ambos archivos):
 
 - `motor/acero_kilos.test.ts` (4/4 OK, con simulador estricto de columnas): ejemplo rieles (`420 kg`, `$17,640`, `$800`, `$42.00` y `$43.90/kg`, factura del 31 de enero en enero), conversiones `TNE`/`GRM`/`LBR`, exclusión de canceladas, exclusión de proveedores sin `es_acero`, nota + respaldo contada una sola vez, Pieza en `por_revisar`, separación MXN/USD y paginación de 1,050 partidas.
 - `acero_kilos_rutas.test.ts` (2/2 OK por rutas reales vía `app.request(...)`): `GET /cxp/acero/kilos?desde=2026-01&hasta=2026-12`, y `POST /proveedores` / `PUT /proveedores/:id` conservando `es_acero: true` hasta la base.
+
+---
+
+## 5. Ronda 2 — Correcciones de revisión (D1–D4 + menores)
+
+### Qué se corrigió
+- **D1 (`motor/acero_kilos.ts` y `CxpAceroKilosTab.tsx`)**:
+  - Se definió `UNIDADES_SERVICIO_ACERO = new Set(["E48", "ACT"])` en `acero_kilos.ts` (evaluada antes que cualquier otra clasificación y sin tocar `UNIDADES_PIEZA` de `acero_cfdi.ts`).
+  - Regla única para conceptos de proveedores de acero: peso (`KGM`, `TNE`, `GRM`, `LBR`) → kilos e importe del acero; servicio (`E48`, `ACT`) → otros cargos; cualquier otra unidad o sin unidad (`H87`, `MTR`, `MTK`, `LTR`, `XBX`, `SET`, `KT`, etc.) → `por_revisar` (no entra a otros cargos ni al precio por kilo).
+  - Se agregó `motivo` (`"unidad_no_peso"` o `"sin_kilos_solo_cargos"`) en cada registro de `por_revisar`, visible como badge en la tabla de la pantalla y como columna `Motivo` en la hoja `Por revisar` del Excel.
+- **D2 (`src/app/utils/unidadesSat.ts` y `CxpFacturasTab.tsx`)**:
+  - Se centralizaron `UNIDADES_PESO_ACERO`, `UNIDADES_SERVICIO_ACERO` y `esUnidadConceptoAceroPorRevisar` en `src/app/utils/unidadesSat.ts`.
+  - `hayConceptoAceroSinPeso` usa `esUnidadConceptoAceroPorRevisar`, de modo que capturar `RIELES` en `KGM` y `FLETE` en `E48` (o `ACT`) ya no dispara el aviso.
+- **D3 (`CxpFacturasTab.tsx`)**:
+  - `aplicarCalculadoraKilos` llama ahora a `recalcularTotalPartidas(copia)` cuando cambia la cantidad, manteniendo el importe total de la factura cuadrado con la suma de las partidas.
+- **D4 (`CuentasPorPagarMain.tsx`)**:
+  - Se eliminó la copia muerta de `handleAbrirFacturaDesdeAcero` dentro del `useEffect` del debounce.
+- **Menores (N1, N4)**:
+  - Se excluyeron `_piezas` y `_kgPorPieza` junto a `_otraUnidad` al armar `payloadEnvio.partidas` en `CxpFacturasTab.tsx`.
+  - Se agregó comentario en `motor/acero_kilos.ts` explicando por qué la lectura de `proveedores` usa `serviceClient` (RLS sin políticas SELECT para `authenticated`, siempre filtrado por `organizacion_id`).
+
+### Pruebas nuevas y `revisar_columnas.py` (Ronda 2)
+- `motor/acero_kilos.test.ts` (5/5 OK): prueba `R2-D1` verificando `RIELES 420 KGM + FLETE 1 E48 + PTR 36 MTR` (`420 kg`, `$17,640`, `$800`, `$42.00` y `$43.90/kg`, y `PTR` en `por_revisar` con `motivo: "unidad_no_peso"`), flete en `ACT` como otros cargos, y factura solo con `FLETE E48` en `por_revisar` con `motivo: "sin_kilos_solo_cargos"`.
+- `revisar_columnas.py` sobre `motor/acero_kilos.ts` contra base Postgres 17 local con la migración aplicada:
+
+```text
+python -I COORDINACION/HERRAMIENTAS/revisar_columnas.py supabase/functions/make-server-feea4382/motor/acero_kilos.ts rev_acero_r2
+```
+
+Salida (vacía, exit code 0):
+
+```text
+
+```
+

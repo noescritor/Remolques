@@ -30,6 +30,11 @@ function formatearKilos(kg: number | null | undefined): string {
   return `${n.toLocaleString('es-MX', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} kg`;
 }
 
+function etiquetaMotivoPorRevisar(motivo?: string | null): string {
+  if (motivo === 'sin_kilos_solo_cargos') return 'Sin kilos (solo cargos)';
+  return 'Unidad no es de peso';
+}
+
 export function CxpAceroKilosTab({ onAbrirFactura }: CxpAceroKilosTabProps) {
   const hoy = fechaHoyMexicoISO();
   const rangoInicial = rangoDePeriodo('1a', hoy);
@@ -170,6 +175,7 @@ export function CxpAceroKilosTab({ onAbrirFactura }: CxpAceroKilosTabProps) {
       Fecha: r.fecha_emision,
       Folio: r.folio,
       Proveedor: r.proveedor_nombre,
+      Motivo: etiquetaMotivoPorRevisar(r.motivo),
       Moneda: r.moneda,
       'Importe factura': r.importe_factura,
       'Conceptos sin peso': (r.partidas_sin_peso || [])
@@ -554,6 +560,7 @@ export function CxpAceroKilosTab({ onAbrirFactura }: CxpAceroKilosTabProps) {
                     <th className="py-2 px-3 text-left">Mes / Fecha</th>
                     <th className="py-2 px-2 text-left">Folio</th>
                     <th className="py-2 px-2 text-left">Proveedor</th>
+                    <th className="py-2 px-2 text-left">Motivo</th>
                     <th className="py-2 px-2 text-left">Conceptos sin unidad de peso</th>
                     <th className="py-2 px-2 text-right">Importe factura</th>
                     <th className="py-2 px-3 text-right">Acción</th>
@@ -565,6 +572,18 @@ export function CxpAceroKilosTab({ onAbrirFactura }: CxpAceroKilosTabProps) {
                       <td className="py-2 px-3 font-mono">{formatearFechaCortaCxp(r.fecha_emision)}</td>
                       <td className="py-2 px-2 font-mono font-medium text-foreground">{r.folio}</td>
                       <td className="py-2 px-2 text-foreground">{r.proveedor_nombre}</td>
+                      <td className="py-2 px-2">
+                        <Badge
+                          variant="outline"
+                          className={
+                            r.motivo === 'sin_kilos_solo_cargos'
+                              ? 'bg-muted text-muted-foreground border-border'
+                              : 'bg-amber-500/15 text-amber-700 dark:text-amber-400 border-amber-500/30'
+                          }
+                        >
+                          {etiquetaMotivoPorRevisar(r.motivo)}
+                        </Badge>
+                      </td>
                       <td className="py-2 px-2 text-muted-foreground space-y-0.5">
                         {(r.partidas_sin_peso || []).map((p: any, idx: number) => (
                           <div key={idx}>

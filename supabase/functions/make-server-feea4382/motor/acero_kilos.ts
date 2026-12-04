@@ -1,10 +1,15 @@
-import { UNIDADES_PESO, UNIDADES_PIEZA, clasificarUnidadCfdi } from "./acero_cfdi.ts";
+import { UNIDADES_PESO, clasificarUnidadCfdi } from "./acero_cfdi.ts";
 import {
   cargarTodosEnLotes,
   fechaHoyMexicoISO,
   rangoDePeriodo,
   redondear2,
 } from "./conciliacion_cxp.ts";
+
+/** Unidades SAT de servicio cuyos conceptos entran a "otros cargos" (flete, maniobras) en compras de acero. */
+export const UNIDADES_SERVICIO_ACERO = new Set(["E48", "ACT"]);
+
+export type MotivoPorRevisarAcero = "unidad_no_peso" | "sin_kilos_solo_cargos";
 
 export class AceroKilosError extends Error {
   status: number;
@@ -142,6 +147,7 @@ export async function obtenerReporteKilosAceroMotor(
 
   const fechaDesde = `${desdeMes}-01`;
   const fechaHasta = ultimoDiaDelMesISO(hastaMes);
+  // La tabla proveedores tiene RLS activa sin políticas SELECT para authenticated; se lee con serviceClient filtrando siempre por organizacion_id.
   const clientProv = filtros.serviceClient || supabase;
 
   // 1. Cargar proveedores marcados como es_acero = true en lotes de 1,000
@@ -278,7 +284,7 @@ export async function obtenerReporteKilosAceroMotor(
     let importeAceroFac = 0;
     let otrosCargosFac = 0;
     let descuentosFac = 0;
-    const conceptosNoPeso: any[] = [];
+    const conceptosServicio: any[] = [];
     const conceptosNoPesoRevision: any[] = [];
 
     for (const part of parts) {
@@ -297,31 +303,29 @@ export async function obtenerReporteKilosAceroMotor(
         continue;
       }
       if (tipo === "concepto") {
-        const kilosPartida = convertirCantidadAKilos(Number(part.cantidad || 0), part.clave_unidad);
+        const claveNorm = String(part.clave_unidad || "").trim().toUpperCase();
+        // 1) Unidad de peso (KGM, TNE, GRM, LBR) -> kilos e importe del acero
+        const kilosPartida = convertirCantidadAKilos(Number(part.cantidad || 0), claveNorm);
         if (kilosPartida !== null) {
           kilosFac = redondear4(kilosFac + kilosPartida);
           importeAceroFac = redondear2(importeAceroFac + importe);
+        } else if (UNIDADES_SERVICIO_ACERO.has(claveNorm)) {
+          // 2) Unidad de servicio (E48, ACT) -> otros cargos (evaluado antes que UNIDADES_PIEZA)
+          otrosCargosFac = redondear2(otrosCargosFac + importe);
+          conceptosServicio.push({
+            descripcion: part.descripcion,
+            cantidad: Number(part.cantidad || 0),
+            clave_unidad: claveNorm,
+            importe,
+          });
         } else {
-          const claveNorm = String(part.clave_unidad || "").trim().toUpperCase();
-          conceptosNoPeso.push({
+          // 3) Cualquier otra unidad o sin unidad (H87, MTR, MTK, LTR, XBX, SET, KT, etc.) -> por revisar (NO entra a otros cargos ni al precio/kg)
+          conceptosNoPesoRevision.push({
             descripcion: part.descripcion,
             cantidad: Number(part.cantidad || 0),
             clave_unidad: claveNorm || null,
             importe,
           });
-          // Unidades de pieza (H87, PZA, etc.) o sin unidad son material mal capturado (por revisar);
-          // unidades de servicio (ej. E48 para flete/maniobra) en una factura con acero van a otros cargos.
-          const esUnidadPiezaOSinUnidad = !claveNorm || UNIDADES_PIEZA.has(claveNorm);
-          if (esUnidadPiezaOSinUnidad) {
-            conceptosNoPesoRevision.push({
-              descripcion: part.descripcion,
-              cantidad: Number(part.cantidad || 0),
-              clave_unidad: claveNorm || null,
-              importe,
-            });
-          } else {
-            otrosCargosFac = redondear2(otrosCargosFac + importe);
-          }
         }
       }
     }
@@ -330,7 +334,10 @@ export async function obtenerReporteKilosAceroMotor(
 
     // Si la factura NO tiene ninguna partida en unidad de peso, va a "Por revisar" y sus importes NO entran al precio/kg
     if (kilosFac <= 0) {
-      if (conceptosNoPeso.length > 0 || parts.length === 0) {
+      const soloCargos =
+        conceptosNoPesoRevision.length === 0 && (conceptosServicio.length > 0 || otrosCargosFac > 0);
+      if (conceptosNoPesoRevision.length > 0 || soloCargos || parts.length === 0) {
+        const motivo: MotivoPorRevisarAcero = soloCargos ? "sin_kilos_solo_cargos" : "unidad_no_peso";
         mesBucket.num_por_revisar++;
         porRevisar.push({
           id: fac.id,
@@ -341,13 +348,14 @@ export async function obtenerReporteKilosAceroMotor(
           mes,
           moneda: mon,
           importe_factura: redondear2(Number(fac.importe || 0)),
-          partidas_sin_peso: conceptosNoPeso,
+          motivo,
+          partidas_sin_peso: soloCargos ? conceptosServicio : conceptosNoPesoRevision,
         });
       }
       continue;
     }
 
-    // Si la factura SÍ tiene acero en peso pero también trae conceptos en pieza, reportar en "Por revisar" sin meter esas piezas al precio/kg
+    // Si la factura SÍ tiene acero en peso pero también trae conceptos en unidad no-peso/no-servicio, reportar en "Por revisar" sin meterlas al precio/kg
     if (conceptosNoPesoRevision.length > 0) {
       mesBucket.num_por_revisar++;
       porRevisar.push({
@@ -359,6 +367,7 @@ export async function obtenerReporteKilosAceroMotor(
         mes,
         moneda: mon,
         importe_factura: redondear2(Number(fac.importe || 0)),
+        motivo: "unidad_no_peso" as MotivoPorRevisarAcero,
         partidas_sin_peso: conceptosNoPesoRevision,
       });
     }

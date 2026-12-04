@@ -35,6 +35,7 @@ import {
   UNIDADES_SAT,
   UNIDAD_SAT_DEFAULT,
   esClaveUnidadSatValida,
+  esUnidadConceptoAceroPorRevisar,
   esUnidadSatConocida,
   etiquetaUnidadSat,
   normalizarClaveUnidadSat,
@@ -376,8 +377,6 @@ export function CxpFacturasTab({
     recalcularTotalPartidas(copia);
   };
 
-  const UNIDADES_PESO_SET = new Set(['KGM', 'GRM', 'TNE', 'LBR']);
-
   const proveedorSeleccionadoEsAcero = useMemo(() => {
     if (!formFactura.proveedor_id) return false;
     const prov = proveedores.find((pr) => pr.id === formFactura.proveedor_id);
@@ -386,11 +385,9 @@ export function CxpFacturasTab({
 
   const hayConceptoAceroSinPeso = useMemo(() => {
     if (!proveedorSeleccionadoEsAcero) return false;
-    return partidas.some((p) => {
-      if (p.tipo !== 'concepto') return false;
-      const clave = normalizarClaveUnidadSat(p.clave_unidad);
-      return !clave || !UNIDADES_PESO_SET.has(clave);
-    });
+    return partidas.some(
+      (p) => p.tipo === 'concepto' && esUnidadConceptoAceroPorRevisar(p.clave_unidad)
+    );
   }, [proveedorSeleccionadoEsAcero, partidas]);
 
   const aplicarCalculadoraKilos = (
@@ -404,6 +401,7 @@ export function CxpFacturasTab({
     const clave = normalizarClaveUnidadSat(claveForzada !== undefined ? claveForzada : actual.clave_unidad);
     const piezas = Number(actual._piezas);
     const kgPorPieza = Number(actual._kgPorPieza);
+    let cambioCantidad = false;
     if (
       (clave === 'KGM' || clave === 'TNE') &&
       Number.isFinite(piezas) &&
@@ -419,6 +417,7 @@ export function CxpFacturasTab({
       actual.cantidad = nuevaCant;
       const pu = Number(actual.precio_unitario) || 0;
       actual.importe = Math.round(nuevaCant * pu * 100) / 100;
+      cambioCantidad = true;
 
       const etiquetaCalc = `(${actual._piezas.trim()} pzas × ${actual._kgPorPieza.trim()} kg)`;
       const descActual = String(actual.descripcion || '').trim();
@@ -431,6 +430,9 @@ export function CxpFacturasTab({
     }
     copia[index] = actual;
     setPartidas(copia);
+    if (cambioCantidad) {
+      recalcularTotalPartidas(copia);
+    }
   };
 
   const eliminarPartida = (index: number) => {
@@ -545,7 +547,7 @@ export function CxpFacturasTab({
         }
       }
 
-      payloadEnvio.partidas = partidas.map(({ _otraUnidad, ...p }) => ({
+      payloadEnvio.partidas = partidas.map(({ _otraUnidad, _piezas, _kgPorPieza, ...p }) => ({
         ...p,
         clave_unidad: tipoPartidaLlevaUnidad(p.tipo)
           ? normalizarClaveUnidadSat(p.clave_unidad)

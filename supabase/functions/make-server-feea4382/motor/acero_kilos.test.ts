@@ -210,3 +210,60 @@ Deno.test("acero_kilos: mas de 1,000 partidas se cargan completas en bloques de 
   assertEquals(res.totales.por_moneda.MXN.importe_acero, 420000);
   assertEquals(res.totales.por_moneda.MXN.precio_sin_cargos, 40);
 });
+
+Deno.test("acero_kilos (R2-D1): MTR va a por_revisar (unidad_no_peso), ACT entra a otros cargos, y solo E48 da sin_kilos_solo_cargos", async () => {
+  const mock = crearMockEstrictoAcero({
+    proveedores: [
+      { id: "p-acero", organizacion_id: ORG, nombre: "Aceros del Golfo", rfc: "ADG010101AAA", es_acero: true },
+    ],
+    facturas_proveedor: [
+      // 1) Rieles 420 KGM a 42 + FLETE 1 E48 a 800 + PTR 2x2 36 MTR a 250
+      { id: "f-mix", organizacion_id: ORG, proveedor_id: "p-acero", folio: "MIX-1", fecha_emision: "2026-05-10", moneda: "MXN", importe: 27440, estado: "abierta", tipo_documento: "factura", nota_remision_id: null },
+      // 2) Placa 100 KGM a 40 + FLETE en ACT a 500
+      { id: "f-act", organizacion_id: ORG, proveedor_id: "p-acero", folio: "ACT-1", fecha_emision: "2026-06-10", moneda: "MXN", importe: 4500, estado: "abierta", tipo_documento: "factura", nota_remision_id: null },
+      // 3) Solo FLETE E48 sin kilos
+      { id: "f-flete", organizacion_id: ORG, proveedor_id: "p-acero", folio: "FLT-1", fecha_emision: "2026-06-15", moneda: "MXN", importe: 1200, estado: "abierta", tipo_documento: "factura", nota_remision_id: null },
+    ],
+    factura_proveedor_partidas: [
+      { id: "m1", organizacion_id: ORG, factura_id: "f-mix", tipo: "concepto", descripcion: "RIELES", cantidad: 420, precio_unitario: 42, importe: 17640, clave_unidad: "KGM", orden: 1 },
+      { id: "m2", organizacion_id: ORG, factura_id: "f-mix", tipo: "concepto", descripcion: "FLETE", cantidad: 1, precio_unitario: 800, importe: 800, clave_unidad: "E48", orden: 2 },
+      { id: "m3", organizacion_id: ORG, factura_id: "f-mix", tipo: "concepto", descripcion: "PTR 2x2", cantidad: 36, precio_unitario: 250, importe: 9000, clave_unidad: "MTR", orden: 3 },
+      { id: "a1", organizacion_id: ORG, factura_id: "f-act", tipo: "concepto", descripcion: "Placa", cantidad: 100, precio_unitario: 40, importe: 4000, clave_unidad: "KGM", orden: 1 },
+      { id: "a2", organizacion_id: ORG, factura_id: "f-act", tipo: "concepto", descripcion: "Flete maniobra", cantidad: 1, precio_unitario: 500, importe: 500, clave_unidad: "ACT", orden: 2 },
+      { id: "fl1", organizacion_id: ORG, factura_id: "f-flete", tipo: "concepto", descripcion: "FLETE", cantidad: 1, precio_unitario: 1200, importe: 1200, clave_unidad: "E48", orden: 1 },
+    ],
+  });
+
+  const res = await obtenerReporteKilosAceroMotor(mock, ORG, {
+    desde: "2026-05",
+    hasta: "2026-06",
+  });
+
+  // Mes 2026-05 (f-mix): kilos 420, acero 17640, otros cargos 800, 42.00 y 43.90 (el PTR en MTR NO entra a otros cargos)
+  const mayo = res.meses.find((m: any) => m.mes === "2026-05")!;
+  assertEquals(mayo.kilos_totales, 420);
+  assertEquals(mayo.por_moneda.MXN.importe_acero, 17640);
+  assertEquals(mayo.por_moneda.MXN.otros_cargos, 800);
+  assertEquals(mayo.por_moneda.MXN.precio_sin_cargos, 42);
+  assertEquals(mayo.por_moneda.MXN.precio_con_cargos, 43.9);
+
+  // Mes 2026-06 (f-act): flete en ACT entra a otros cargos (500) -> 40.00 y 45.00
+  const junio = res.meses.find((m: any) => m.mes === "2026-06")!;
+  assertEquals(junio.kilos_totales, 100);
+  assertEquals(junio.por_moneda.MXN.importe_acero, 4000);
+  assertEquals(junio.por_moneda.MXN.otros_cargos, 500);
+  assertEquals(junio.por_moneda.MXN.precio_sin_cargos, 40);
+  assertEquals(junio.por_moneda.MXN.precio_con_cargos, 45);
+
+  // Por revisar: f-mix con PTR (unidad_no_peso) y f-flete con solo E48 (sin_kilos_solo_cargos)
+  assertEquals(res.por_revisar.length, 2);
+  const revMix = res.por_revisar.find((r: any) => r.folio === "MIX-1");
+  assertEquals(revMix.motivo, "unidad_no_peso");
+  assertEquals(revMix.partidas_sin_peso.length, 1);
+  assertEquals(revMix.partidas_sin_peso[0].descripcion, "PTR 2x2");
+  assertEquals(revMix.partidas_sin_peso[0].clave_unidad, "MTR");
+
+  const revFlt = res.por_revisar.find((r: any) => r.folio === "FLT-1");
+  assertEquals(revFlt.motivo, "sin_kilos_solo_cargos");
+  assertEquals(revFlt.partidas_sin_peso[0].clave_unidad, "E48");
+});
