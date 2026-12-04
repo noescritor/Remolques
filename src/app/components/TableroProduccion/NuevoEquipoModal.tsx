@@ -2,6 +2,7 @@ import React, { useState, useEffect, useMemo } from 'react';
 import { supabase } from '../../utils/supabase/client';
 import { crearOrdenProduccion } from '../../utils/tableroApi';
 import { normalizarTextoBusqueda } from '../../utils/tableroProduccion';
+import { ProyectoSelectorBuscable } from '../Proyectos/ProyectoSelectorBuscable';
 import {
   Dialog,
   DialogContent,
@@ -81,7 +82,9 @@ export function NuevoEquipoModal({
   const [modeloSeleccionado, setModeloSeleccionado] = useState<string>('');
   const [modeloPersonalizado, setModeloPersonalizado] = useState<string>('');
   const [clienteId, setClienteId] = useState<string>('ninguno');
+  const [proyectoId, setProyectoId] = useState<string | null>(null);
   const [etiqueta, setEtiqueta] = useState<string>('');
+  const [fechaPedido, setFechaPedido] = useState<string>('');
   const [fechaCompromiso, setFechaCompromiso] = useState<string>('');
   const [observaciones, setObservaciones] = useState<string>('');
   const [guardando, setGuardando] = useState<boolean>(false);
@@ -134,7 +137,9 @@ export function NuevoEquipoModal({
       setModeloSeleccionado(opciones[0]?.modelo || 'otro');
       setModeloPersonalizado('');
       setClienteId('ninguno');
+      setProyectoId(null);
       setEtiqueta('');
+      setFechaPedido('');
       setFechaCompromiso('');
       setObservaciones('');
       setBusquedaCliente('');
@@ -203,6 +208,8 @@ export function NuevoEquipoModal({
           modelo: modeloFinal,
           etiqueta: etiquetaFinal || undefined,
           cliente_id: clienteId !== 'ninguno' ? clienteId : null,
+          proyecto_id: proyectoId || null,
+          fecha_pedido: fechaPedido || null,
           fecha_compromiso: fechaCompromiso || null,
           caracteristicas: observaciones.trim()
             ? { observaciones: observaciones.trim() }
@@ -430,14 +437,36 @@ export function NuevoEquipoModal({
             />
           </div>
 
-          {/* Fecha compromiso */}
+          {/* Fechas de pedido y compromiso */}
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div className="space-y-1">
+              <Label className="text-xs text-muted-foreground">Fecha de pedido (opcional)</Label>
+              <Input
+                type="date"
+                value={fechaPedido}
+                onChange={(e) => setFechaPedido(e.target.value)}
+                className="h-8 text-xs"
+              />
+            </div>
+            <div className="space-y-1">
+              <Label className="text-xs text-muted-foreground">Fecha de compromiso (opcional)</Label>
+              <Input
+                type="date"
+                value={fechaCompromiso}
+                onChange={(e) => setFechaCompromiso(e.target.value)}
+                className="h-8 text-xs"
+              />
+            </div>
+          </div>
+
+          {/* Proyecto (opcional) */}
           <div className="space-y-1">
-            <Label className="text-xs text-muted-foreground">Fecha de compromiso (opcional)</Label>
-            <Input
-              type="date"
-              value={fechaCompromiso}
-              onChange={(e) => setFechaCompromiso(e.target.value)}
-              className="h-8 text-xs"
+            <Label className="text-xs text-muted-foreground">Proyecto (opcional)</Label>
+            <ProyectoSelectorBuscable
+              value={proyectoId}
+              onChange={(pid) => setProyectoId(pid)}
+              placeholder="Crear proyecto nuevo automáticamente"
+              etiquetaNinguno="Crear proyecto nuevo automáticamente"
             />
           </div>
 

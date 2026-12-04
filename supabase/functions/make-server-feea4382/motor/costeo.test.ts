@@ -1,5 +1,7 @@
 import { assertEquals, assert } from "https://deno.land/std@0.192.0/testing/asserts.ts";
 import { costear, validarAjustes } from "./costeo.ts";
+import { resolverReceta } from "./resolver_receta.ts";
+import { generarEspecificacion } from "./texto_especificacion.ts";
 import * as fixtureData from "./fixtures/datos_costeo_plataforma_40x2.json" with { type: "json" };
 import * as fixtureDolly from "./fixtures/datos_costeo_dolly.json" with { type: "json" };
 import * as fixtureGondola from "./fixtures/datos_costeo_gondola.json" with { type: "json" };
@@ -43,13 +45,20 @@ Deno.test("Prueba dorada: Plataforma 40 ft 2 ejes - costeo exacto contra Excel L
   assertEquals(res.secciones.mano_obra.total, 22930.00);
   assertEquals(res.secciones.ajustes.total, 31485.00);
   assertEquals(res.costo, 397713.63);
-  assertEquals(res.ganancia, 110000.00);
-  assertEquals(res.precio_sugerido, 507713.63);
+  assertEquals(res.indirectos_pct, 0.025);
+  assertEquals(res.indirectos, 9942.84);
+  assertEquals(res.costo_con_indirectos, 407656.47);
+  assertEquals(res.utilidad_pct, 0.22);
+  assertEquals(res.ganancia, 89684.42);
+  assertEquals(res.precio_sugerido, 497340.89);
 
-  // Margen sobre precio ≈ 0.2166 (110,000 / 507,713.63)
+  // Margen sobre precio = utilidad / precio_sugerido
   assert(res.margen_sobre_precio !== null);
-  const diffMargen = Math.abs(res.margen_sobre_precio - (110000 / 507713.63));
+  const diffMargen = Math.abs(res.margen_sobre_precio - (89684.42 / 497340.89));
   assert(diffMargen < 0.0001);
+  assert(res.margen_sobre_costo !== null);
+  const diffMargenCosto = Math.abs(res.margen_sobre_costo - (89684.42 / 407656.47));
+  assert(diffMargenCosto < 0.0001);
 
   // Confianza y pendientes
   assertEquals(res.confianza, "estimada");
@@ -124,16 +133,28 @@ Deno.test("Adicional 3: modelo sin acero o procesos → confianza incompleta y p
   assert(resSinProcesos.pendientes.some(p => p.tipo === "modelo_sin_costos"));
 });
 
-Deno.test("Adicional 4: ganancia nula → precio_sugerido null y pendiente ganancia_no_definida", () => {
-  const datosSinGanancia: DatosCosteo = {
+Deno.test("Adicional 4: utilidad_pct o indirectos_pct nulo → precio_sugerido null y pendiente", () => {
+  const datosSinUtilidad: DatosCosteo = {
     ...datosBase,
-    ganancia: null
+    utilidad_pct: null
   };
 
-  const res = costear(datosSinGanancia, { grupos: {} });
-  assertEquals(res.precio_sugerido, null);
-  assertEquals(res.margen_sobre_precio, null);
-  assert(res.pendientes.some(p => p.tipo === "ganancia_no_definida"));
+  const resSinUtil = costear(datosSinUtilidad, { grupos: {} });
+  assertEquals(resSinUtil.precio_sugerido, null);
+  assertEquals(resSinUtil.margen_sobre_precio, null);
+  assert(resSinUtil.pendientes.some(p => p.tipo === "ganancia_no_definida"));
+
+  const datosSinIndirectos: DatosCosteo = {
+    ...datosBase,
+    indirectos_pct: null
+  };
+
+  const resSinInd = costear(datosSinIndirectos, { grupos: {} });
+  assertEquals(resSinInd.precio_sugerido, null);
+  assertEquals(resSinInd.indirectos, null);
+  assertEquals(resSinInd.costo_con_indirectos, null);
+  assertEquals(resSinInd.margen_sobre_precio, null);
+  assert(resSinInd.pendientes.some(p => p.tipo === "indirectos_no_definidos"));
 });
 
 Deno.test("Adicional 5: ajustes con descuento negativo resta del costo", () => {
@@ -298,12 +319,14 @@ Deno.test("Prueba dorada: Dolly 2 ejes - costeo exacto contra Excel Leolca", () 
   assertEquals(res.secciones.ajustes.total, 5176.00);
   assertEquals(res.secciones.mano_obra.total, 11249.90);
   assertEquals(res.costo, 110908.84);
-  assertEquals(res.ganancia, 65000.00);
-  assertEquals(res.precio_sugerido, 175908.84);
+  assertEquals(res.indirectos, 2772.72);
+  assertEquals(res.costo_con_indirectos, 113681.56);
+  assertEquals(res.ganancia, 25009.94);
+  assertEquals(res.precio_sugerido, 138691.50);
 
-  // Margen sobre precio ≈ 0.3695 (65,000 / 175,908.84)
+  // Margen sobre precio = utilidad / precio_sugerido
   assert(res.margen_sobre_precio !== null);
-  const diffMargen = Math.abs(res.margen_sobre_precio - (65000 / 175908.84));
+  const diffMargen = Math.abs(res.margen_sobre_precio - (25009.94 / 138691.50));
   assert(diffMargen < 0.0001);
 
   // Confianza: completa si no hay pendientes
@@ -347,28 +370,20 @@ Deno.test("Prueba dorada: Góndola A-36, 2 ejes - costeo exacto contra Excel Leo
   assertEquals(res.secciones.mano_obra.total, 0.00);
   assertEquals(res.secciones.ajustes.total, 65000.00);
   assertEquals(res.costo, 561537.66);
-  assertEquals(res.ganancia, 100000.00);
-  assertEquals(res.precio_sugerido, 661537.66);
+  assertEquals(res.indirectos, 14038.44);
+  assertEquals(res.costo_con_indirectos, 575576.10);
+  assertEquals(res.ganancia, 126626.74);
+  assertEquals(res.precio_sugerido, 702202.84);
 
-  // Margen sobre precio (100,000 / 661,537.66)
+  // Margen sobre precio = utilidad / precio_sugerido
   assert(res.margen_sobre_precio !== null);
-  const diffMargen = Math.abs(res.margen_sobre_precio - (100000 / 661537.66));
+  const diffMargen = Math.abs(res.margen_sobre_precio - (126626.74 / 702202.84));
   assert(diffMargen < 0.0001);
 
-  // Verificación de IVA 16% sobre chasis + tina (43,430.84)
-  // Total con IVA = 661,537.66 + 43,430.84 = 704,968.50
-  const chasis = res.secciones.acero.total;
-  const tina = res.secciones.opciones.lineas.find(l => l.concepto.includes("tina_material: a36"))?.importe || 0;
-  assertEquals(tina, 167505.76);
-  const ivaChasisTina = Math.round((chasis + tina) * 0.16 * 100) / 100;
-  assertEquals(ivaChasisTina, 43430.84);
-  assertEquals(Math.round((res.precio_sugerido! + ivaChasisTina) * 100) / 100, 704968.50);
-
-  // Confianza estimada debido a iva_gondola
-  assertEquals(res.confianza, "estimada");
-  assertEquals(res.pendientes.length, 1);
-  assertEquals(res.pendientes[0].tipo, "iva_gondola");
-  assert(res.pendientes[0].detalle.includes("El IVA de la góndola está por confirmar"));
+  // Sin pendiente iva_gondola: la góndola paga IVA igual que los demás
+  assertEquals(res.confianza, "completa");
+  assertEquals(res.pendientes.length, 0);
+  assert(!res.pendientes.some(p => (p.tipo as string) === "iva_gondola"));
 });
 
 Deno.test("Prueba dorada: Góndola Hardox 450, 3 ejes - costeo exacto contra Excel Leolca", () => {
@@ -401,28 +416,20 @@ Deno.test("Prueba dorada: Góndola Hardox 450, 3 ejes - costeo exacto contra Exc
   assertEquals(res.secciones.mano_obra.total, 0.00);
   assertEquals(res.secciones.ajustes.total, 15000.00);
   assertEquals(res.costo, 782350.36);
-  assertEquals(res.ganancia, 100000.00);
-  assertEquals(res.precio_sugerido, 882350.36);
+  assertEquals(res.indirectos, 19558.76);
+  assertEquals(res.costo_con_indirectos, 801909.12);
+  assertEquals(res.ganancia, 176420.01);
+  assertEquals(res.precio_sugerido, 978329.13);
 
-  // Margen sobre precio (100,000 / 882,350.36)
+  // Margen sobre precio = utilidad / precio_sugerido
   assert(res.margen_sobre_precio !== null);
-  const diffMargen = Math.abs(res.margen_sobre_precio - (100000 / 882350.36));
+  const diffMargen = Math.abs(res.margen_sobre_precio - (176420.01 / 978329.13));
   assert(diffMargen < 0.0001);
 
-  // Verificación de IVA 16% sobre chasis + tina (62,509.66)
-  // Total con IVA = 882,350.36 + 62,509.66 = 944,860.02
-  const chasis = res.secciones.acero.total;
-  const tina = res.secciones.opciones.lineas.find(l => l.concepto.includes("tina_material: hardox_450"))?.importe || 0;
-  assertEquals(tina, 286748.42);
-  const ivaChasisTina = Math.round((chasis + tina) * 0.16 * 100) / 100;
-  assertEquals(ivaChasisTina, 62509.66);
-  assertEquals(Math.round((res.precio_sugerido! + ivaChasisTina) * 100) / 100, 944860.02);
-
-  // Confianza estimada debido a iva_gondola
-  assertEquals(res.confianza, "estimada");
-  assertEquals(res.pendientes.length, 1);
-  assertEquals(res.pendientes[0].tipo, "iva_gondola");
-  assert(res.pendientes[0].detalle.includes("El IVA de la góndola está por confirmar"));
+  // Sin pendiente iva_gondola
+  assertEquals(res.confianza, "completa");
+  assertEquals(res.pendientes.length, 0);
+  assert(!res.pendientes.some(p => (p.tipo as string) === "iva_gondola"));
 });
 
 // ==========================================
@@ -948,10 +955,13 @@ Deno.test("Plataforma 3 ejes 43 ft: costos derivados con 41 cargadores, escala p
   assertEquals(lineaPiso45.importe, 58567.50); // 45/40 * 52060
 
   // 3. Totales de costos y precios sugeridos monotónicamente crecientes entre 42/3 y 45/3
-  assertEquals(res42.precio_sugerido, 562993.87);
+  assertEquals(res42.costo, 452993.87);
   assertEquals(res43.costo, 454872.19);
-  assertEquals(res43.precio_sugerido, 564872.19);
-  assertEquals(res45.precio_sugerido, 568628.83);
+  assertEquals(res45.costo, 458628.83);
+  assertEquals(res43.indirectos, 11371.80);
+  assertEquals(res43.costo_con_indirectos, 466243.99);
+  assertEquals(res43.ganancia, 102573.68);
+  assertEquals(res43.precio_sugerido, 568817.67);
 
   assert(res43.precio_sugerido !== null);
   assert(res43.precio_sugerido > res42.precio_sugerido!, "Precio de 43/3 debe ser mayor que el de 42/3");
@@ -967,6 +977,221 @@ Deno.test("Plataforma 3 ejes 43 ft: costos derivados con 41 cargadores, escala p
   // Pendiente sin_precio presente (puentes de suspensión) como en las otras variantes
   const pendSinPrecio = res43.pendientes.find(p => p.tipo === "sin_precio");
   assert(pendSinPrecio !== undefined, "Debe mantener sin_precio para materiales sin costo como en otras variantes");
+});
+
+// ==========================================
+// Decisiones de costeo Leolca (2026-12-01)
+// ==========================================
+
+Deno.test("Decisiones costeo 1: cálculo exacto 500,000 -> indirectos 12,500 -> 512,500 -> utilidad 112,750 -> precio 625,250", () => {
+  const datosExactos: DatosCosteo = {
+    modelo: { id: "m-exact", tipo: "plataforma", largo_ft: 40, num_ejes: 2, nombre: "Plataforma Test" },
+    receta_acero: [{ material_id: "a1", nombre: "Acero base", cantidad: 1, escala: "fija", costo: 300000, descripcion: null }],
+    costos_modelo: [{ seccion: "otros", concepto: "Kit base", cantidad: 1, costo_unitario: 150000, escala: "fija" }],
+    procesos: [{ orden: 1, proceso: "Armado", subproceso: null, minutos: 600, tarifa_hora: 5000 }], // 10h * 5000 = 50,000
+    opcion_costos: [],
+    grupos: [],
+    indirectos_pct: 0.025,
+    utilidad_pct: 0.22
+  };
+
+  const res = costear(datosExactos, { grupos: {} });
+  assertEquals(res.costo, 500000);
+  assertEquals(res.indirectos_pct, 0.025);
+  assertEquals(res.indirectos, 12500);
+  assertEquals(res.costo_con_indirectos, 512500);
+  assertEquals(res.utilidad_pct, 0.22);
+  assertEquals(res.ganancia, 112750);
+  assertEquals(res.precio_sugerido, 625250);
+  assertEquals(res.margen_sobre_precio, 112750 / 625250);
+  assertEquals(res.margen_sobre_costo, 112750 / 512500);
+  assertEquals(res.confianza, "completa");
+  assertEquals(res.pendientes.length, 0);
+});
+
+Deno.test("Decisiones costeo 2: caso con decimales prueba redondeo a 2 decimales en cada paso", () => {
+  // costo = 333,333.33
+  // indirectos = round2(333333.33 * 0.025) = round2(8333.33325) = 8333.33
+  // costo_con_indirectos = round2(333333.33 + 8333.33) = 341666.66
+  // utilidad = round2(341666.66 * 0.22) = round2(75166.6652) = 75166.67
+  // precio_sugerido = round2(341666.66 + 75166.67) = 416833.33
+  const datosDec: DatosCosteo = {
+    modelo: { id: "m-dec", tipo: "plataforma", largo_ft: 40, num_ejes: 2, nombre: "Plataforma Dec" },
+    receta_acero: [{ material_id: "a1", nombre: "Acero", cantidad: 1, escala: "fija", costo: 300000.11, descripcion: null }],
+    costos_modelo: [{ seccion: "otros", concepto: "Kit", cantidad: 1, costo_unitario: 33333.22, escala: "fija" }],
+    procesos: [{ orden: 1, proceso: "Armado", subproceso: null, minutos: 0, tarifa_hora: 100 }],
+    opcion_costos: [],
+    grupos: [],
+    indirectos_pct: 0.025,
+    utilidad_pct: 0.22
+  };
+
+  const res = costear(datosDec, { grupos: {} });
+  assertEquals(res.costo, 333333.33);
+  assertEquals(res.indirectos, 8333.33);
+  assertEquals(res.costo_con_indirectos, 341666.66);
+  assertEquals(res.ganancia, 75166.67);
+  assertEquals(res.precio_sugerido, 416833.33);
+});
+
+Deno.test("Decisiones costeo 3: frentes por medida (concha 1.50/1.5/1.50 m, medida inexistente, concha_madera y precedencia de opcion_costos)", () => {
+  const datosConFrentes: DatosCosteo = {
+    ...datosBase,
+    grupos: [
+      ...(datosBase.grupos || []),
+      { id: "g-frente", clave: "frente", nombre: "Frente", seleccion: "unica_con_medida", regla: null }
+    ],
+    opciones_medidas: [
+      { grupo_clave: "frente", opcion_clave: "concha", medidas: { "1.20": 6800, "1.50": 7680, "1.80": 8900 } },
+      { grupo_clave: "frente", opcion_clave: "concha_madera", medidas: null }
+    ]
+  };
+
+  // 1) concha 1.50 -> 7,680 + pendiente costo_no_factura (Tarifario)
+  const r150 = costear(datosConFrentes, { grupos: { frente: { opcion: "concha", medida: "1.50" } } });
+  const l150 = r150.secciones.opciones.lineas.find(l => l.origen === "opcion:frente/concha");
+  assert(l150 !== undefined);
+  assertEquals(l150.costo_unitario, 7680);
+  assertEquals(l150.importe, 7680);
+  assert(r150.pendientes.some(p => p.tipo === "costo_no_factura" && p.detalle.includes("Tarifario") && p.detalle.includes("frente/concha")));
+  assert(!r150.pendientes.some(p => p.tipo === "opcion_sin_costo"));
+
+  // 2) concha 1.5 y "1.50 m" dan exactamente lo mismo
+  const r15 = costear(datosConFrentes, { grupos: { frente: { opcion: "concha", medida: "1.5" } } });
+  const r150m = costear(datosConFrentes, { grupos: { frente: { opcion: "concha", medida: "1.50 m" } } });
+  assertEquals(r15.secciones.opciones.total, 7680);
+  assertEquals(r150m.secciones.opciones.total, 7680);
+
+  // 3) medida inexistente -> pendiente opcion_sin_costo mencionando la medida
+  const rInex = costear(datosConFrentes, { grupos: { frente: { opcion: "concha", medida: "2.10" } } });
+  assertEquals(rInex.secciones.opciones.total, 0);
+  const pInex = rInex.pendientes.find(p => p.tipo === "opcion_sin_costo");
+  assert(pInex !== undefined);
+  assert(pInex.detalle.includes("2.10"), `El pendiente debe mencionar la medida: ${pInex.detalle}`);
+
+  // 4) concha_madera (sin medidas) -> pendiente opcion_sin_costo mencionando la medida
+  const rMadera = costear(datosConFrentes, { grupos: { frente: { opcion: "concha_madera", medida: "1.50" } } });
+  assertEquals(rMadera.secciones.opciones.total, 0);
+  const pMadera = rMadera.pendientes.find(p => p.tipo === "opcion_sin_costo");
+  assert(pMadera !== undefined);
+  assert(pMadera.detalle.includes("concha_madera") && pMadera.detalle.includes("1.50"));
+
+  // 5) Si existe fila en opcion_costos, gana sobre medidas
+  const datosConOverride: DatosCosteo = {
+    ...datosConFrentes,
+    opcion_costos: [
+      ...datosConFrentes.opcion_costos,
+      { grupo_clave: "frente", opcion_clave: "concha", cantidad_base: 1, escala: "fija", costo_unitario: 9500, fuente: "Factura Leolca" }
+    ]
+  };
+  const rOverride = costear(datosConOverride, { grupos: { frente: { opcion: "concha", medida: "1.50" } } });
+  assertEquals(rOverride.secciones.opciones.total, 9500);
+  assert(!rOverride.pendientes.some(p => p.tipo === "costo_no_factura"));
+});
+
+Deno.test("Decisiones costeo 4: portal y PDF del cliente nunca exponen indirectos ni utilidad del costeo", () => {
+  const portalSrc = Deno.readTextFileSync("src/app/components/Portal/PortalCliente.tsx");
+  const pdfSrc = Deno.readTextFileSync("src/app/components/Cotizaciones/PDFTemplateMoodboard.tsx");
+  const portalPdfSrc = Deno.readTextFileSync("src/app/components/Portal/PortalPDF.tsx");
+
+  for (const [nombre, src] of [
+    ["PortalCliente.tsx", portalSrc],
+    ["PDFTemplateMoodboard.tsx", pdfSrc],
+    ["PortalPDF.tsx", portalPdfSrc]
+  ]) {
+    assert(!src.includes("costo_con_indirectos"), `${nombre} no debe referenciar costo_con_indirectos`);
+    assert(!src.includes("indirectos_pct"), `${nombre} no debe referenciar indirectos_pct`);
+    assert(!src.includes("utilidad_pct"), `${nombre} no debe referenciar utilidad_pct`);
+    assert(!src.includes("costeo.indirectos"), `${nombre} no debe mostrar costeo.indirectos`);
+  }
+});
+
+Deno.test("Decisiones costeo 5: eje/cliente y suspension/usado ($0, costo_manual, sin pedir en surtido, ajuste $15,000 y texto PDF)", () => {
+  const datosLimpios: DatosCosteo = {
+    modelo: { id: "m-cli", tipo: "plataforma", largo_ft: 40, num_ejes: 2, nombre: "Plataforma 40 ft" },
+    receta_acero: [{ material_id: "a1", nombre: "Acero base", cantidad: 1, escala: "fija", costo: 100000, descripcion: null }],
+    costos_modelo: [{ seccion: "otros", concepto: "Kit base", cantidad: 1, costo_unitario: 50000, escala: "fija" }],
+    procesos: [{ orden: 1, proceso: "Armado", subproceso: null, minutos: 600, tarifa_hora: 5000 }], // 50,000 -> costo base 200,000
+    opcion_costos: [],
+    grupos: [],
+    indirectos_pct: 0.025,
+    utilidad_pct: 0.22
+  };
+
+  // Datos de modelo para resolverReceta (despiece/surtido) y generarEspecificacion (PDF/cotización)
+  const grupos = [
+    { id: "g-eje", clave: "eje", nombre: "Ejes", seleccion: "unica", regla: null, aplica_a: ["plataforma"] },
+    { id: "g-susp", clave: "suspension", nombre: "Suspensión", seleccion: "unica", regla: null, aplica_a: ["plataforma"] }
+  ];
+  const opciones = [
+    { id: "o-eje-fm", grupo_id: "g-eje", clave: "fleet_master", nombre: "Fleet Master", precio_venta: 0, clase: "eje", activo: true },
+    { id: "o-eje-cli", grupo_id: "g-eje", clave: "cliente", nombre: "Los proporciona el cliente", precio_venta: 0, clase: "eje", activo: true },
+    { id: "o-eje-usa", grupo_id: "g-eje", clave: "usado", nombre: "Usado", precio_venta: 0, clase: "eje", activo: true },
+    { id: "o-susp-fm", grupo_id: "g-susp", clave: "fleet_master", nombre: "Fleet Master", precio_venta: 0, clase: "suspension", activo: true },
+    { id: "o-susp-cli", grupo_id: "g-susp", clave: "cliente", nombre: "Los proporciona el cliente", precio_venta: 0, clase: "suspension", activo: true },
+    { id: "o-susp-usa", grupo_id: "g-susp", clave: "usado", nombre: "Usado", precio_venta: 0, clase: "suspension", activo: true }
+  ];
+  const opcion_componentes = [
+    { opcion_id: "o-eje-fm", grupo_clave: "eje", opcion_clave: "fleet_master", material_id: "mat-eje", nombre: "EJE FLEET MASTER", unidad: "PZA", costo: 19905, descripcion: null, cantidad: 1, escala: "por_eje", paso: "P1", rol: "componente", uso: "EJES" },
+    { opcion_id: "o-susp-fm", grupo_clave: "suspension", opcion_clave: "fleet_master", material_id: "mat-susp", nombre: "SUSPENSION FLEET MASTER", unidad: "JGO", costo: 23118, descripcion: null, cantidad: 1, escala: "por_eje", paso: "P1", rol: "componente", uso: "SUSPENSION" }
+  ];
+  const datosModelo = {
+    modelo: datosLimpios.modelo,
+    receta_base: [{ material_id: "a1", nombre: "Acero base", unidad: "PZA", costo: 100000, descripcion: null, cantidad: 1, escala: "fija", paso: "P1", uso: "CHASIS", seccion: "acero" }],
+    grupos,
+    opciones,
+    opcion_componentes
+  };
+
+  // 1) eje/cliente -> $0, sin pendiente, y NO se piden ejes en el surtido
+  const rCli = costear(datosLimpios, { grupos: { eje: "cliente" } });
+  assertEquals(rCli.secciones.opciones.total, 0);
+  assertEquals(rCli.pendientes.length, 0);
+  assertEquals(rCli.confianza, "completa");
+
+  const bomCli = resolverReceta(datosModelo, { grupos: { eje: "cliente", suspension: "cliente" } });
+  assertEquals(bomCli.errores.length, 0);
+  assertEquals(bomCli.advertencias.length, 0);
+  assert(!bomCli.lineas.some(l => l.material_id === "mat-eje" || l.material_id === "mat-susp"));
+
+  // 2) suspension/usado -> $0, pendiente costo_manual (sin opcion_sin_costo), y NO se piden suspensiones en el surtido
+  const rUsa = costear(datosLimpios, { grupos: { suspension: "usado" } });
+  assertEquals(rUsa.secciones.opciones.total, 0);
+  assert(!rUsa.pendientes.some(p => p.tipo === "opcion_sin_costo"));
+  assert(rUsa.pendientes.some(p => p.tipo === "costo_manual" && p.detalle.toLowerCase().includes("ajustes manuales")));
+
+  const bomUsa = resolverReceta(datosModelo, { grupos: { eje: "usado", suspension: "usado" } });
+  assertEquals(bomUsa.errores.length, 0);
+  assertEquals(bomUsa.advertencias.length, 0);
+  assert(!bomUsa.lineas.some(l => l.material_id === "mat-eje" || l.material_id === "mat-susp"));
+
+  // 3) usado con ajuste manual de $15,000 -> costo sube $15,000 e indirectos + utilidad se calculan sobre él
+  // Base 200,000 + 15,000 = 215,000
+  // Indirectos = 215,000 * 0.025 = 5,375
+  // Costo con indirectos = 220,375
+  // Utilidad = 220,375 * 0.22 = 48,482.50
+  // Precio = 268,857.50
+  const rUsaAj = costear(datosLimpios, { grupos: { eje: "usado" } }, [
+    { concepto: "Ejes usados", cantidad: 1, costo_unitario: 15000 }
+  ]);
+  assertEquals(rUsaAj.costo, 215000);
+  assertEquals(rUsaAj.indirectos, 5375);
+  assertEquals(rUsaAj.costo_con_indirectos, 220375);
+  assertEquals(rUsaAj.ganancia, 48482.5);
+  assertEquals(rUsaAj.precio_sugerido, 268857.5);
+
+  // 4) Texto en cotización y PDF del cliente (resumen_lineas): "Proporcionados por el cliente" y "Usados", nunca vacío
+  const espCli = generarEspecificacion(datosLimpios.modelo, { grupos: { eje: "cliente", suspension: "cliente" } }, grupos, opciones);
+  const linEjeCli = espCli.resumen_lineas.find(l => l.etiqueta === "Ejes");
+  const linSuspCli = espCli.resumen_lineas.find(l => l.etiqueta === "Suspensión");
+  assertEquals(linEjeCli?.valor, "Proporcionados por el cliente");
+  assertEquals(linSuspCli?.valor, "Proporcionados por el cliente");
+
+  const espUsa = generarEspecificacion(datosLimpios.modelo, { grupos: { eje: "usado", suspension: "usado" } }, grupos, opciones);
+  const linEjeUsa = espUsa.resumen_lineas.find(l => l.etiqueta === "Ejes");
+  const linSuspUsa = espUsa.resumen_lineas.find(l => l.etiqueta === "Suspensión");
+  assertEquals(linEjeUsa?.valor, "Usados");
+  assertEquals(linSuspUsa?.valor, "Usados");
 });
 
 

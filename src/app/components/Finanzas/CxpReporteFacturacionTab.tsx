@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo } from 'react';
+import React, { useState, useEffect, useMemo, useRef } from 'react';
 import { Card, CardContent, CardHeader, CardTitle } from '../ui/card';
 import { Button } from '../ui/button';
 import { Input } from '../ui/input';
@@ -36,120 +36,172 @@ export function CxpReporteFacturacionTab({
   const [moneda, setMoneda] = useState('todas');
   const [estado, setEstado] = useState('todas');
   const [busqueda, setBusqueda] = useState('');
+  const [busquedaDebounced, setBusquedaDebounced] = useState('');
 
-  // Datos del reporte
+  // Datos del reporte y paginación
   const [cargando, setCargando] = useState(false);
+  const [exportando, setExportando] = useState(false);
+  const [page, setPage] = useState(1);
+  const pageSize = 50;
   const [reporteData, setReporteData] = useState<any>(null);
+  const abortRef = useRef<AbortController | null>(null);
+  const reqIdRef = useRef<number>(0);
+
+  useEffect(() => {
+    const timer = setTimeout(() => {
+      setBusquedaDebounced(busqueda);
+    }, 300);
+    return () => clearTimeout(timer);
+  }, [busqueda]);
+
+  const buildQueryParams = (opts?: { exportar?: boolean; pagina?: number }) => {
+    const params = new URLSearchParams();
+    if (desde) params.append('desde', desde);
+    if (hasta) params.append('hasta', hasta);
+    params.append('filtro_fecha_tipo', filtroFechaTipo);
+    if (proveedorId && proveedorId !== 'todos') params.append('proveedor_id', proveedorId);
+    if (moneda && moneda !== 'todas') params.append('moneda', moneda);
+    if (estado && estado !== 'todas') params.append('estado', estado);
+    const term = opts?.exportar ? busqueda.trim() : busquedaDebounced.trim();
+    if (term) params.append('busqueda', term);
+    if (opts?.exportar) {
+      params.append('exportar', '1');
+    } else {
+      params.append('page', String(opts?.pagina ?? page));
+      params.append('page_size', String(pageSize));
+    }
+    return params;
+  };
 
   const cargarReporte = async () => {
+    if (abortRef.current) abortRef.current.abort();
+    const controller = new AbortController();
+    abortRef.current = controller;
+    const reqId = ++reqIdRef.current;
+
     setCargando(true);
     try {
       const token = await getAuthToken();
-      const params = new URLSearchParams();
-      if (desde) params.append('desde', desde);
-      if (hasta) params.append('hasta', hasta);
-      params.append('filtro_fecha_tipo', filtroFechaTipo);
-      if (proveedorId && proveedorId !== 'todos') params.append('proveedor_id', proveedorId);
-      if (moneda && moneda !== 'todas') params.append('moneda', moneda);
-      if (estado && estado !== 'todas') params.append('estado', estado);
+      const params = buildQueryParams();
 
       const res = await fetch(`${BASE_URL}/cxp/reportes/facturacion?${params.toString()}`, {
         headers: { Authorization: `Bearer ${token}` },
+        signal: controller.signal,
       });
 
+      if (reqId !== reqIdRef.current) return;
+
       if (!res.ok) {
-        throw new Error(`Error ${res.status}: ${res.statusText}`);
+        const errData = await res.json().catch(() => ({}));
+        throw new Error(errData.error || `Error ${res.status}: ${res.statusText}`);
       }
 
       const data = await res.json();
+      if (reqId !== reqIdRef.current) return;
+
       setReporteData(data);
     } catch (err: any) {
+      if (err?.name === 'AbortError' || reqId !== reqIdRef.current) return;
       console.error('Error cargando reporte de facturación:', err);
       toast.error('Error al cargar reporte de facturación', { description: err.message });
     } finally {
-      setCargando(false);
+      if (reqId === reqIdRef.current) {
+        setCargando(false);
+      }
     }
   };
 
   useEffect(() => {
+    setPage(1);
+  }, [desde, hasta, filtroFechaTipo, proveedorId, moneda, estado, busquedaDebounced]);
+
+  useEffect(() => {
     cargarReporte();
-  }, [desde, hasta, filtroFechaTipo, proveedorId, moneda, estado]);
+  }, [desde, hasta, filtroFechaTipo, proveedorId, moneda, estado, busquedaDebounced, page]);
 
-  // Filtrado local por término de búsqueda (folio, RFC, proveedor, UUID)
-  const itemsFiltrados = useMemo(() => {
-    if (!reporteData?.items) return [];
-    if (!busqueda.trim()) return reporteData.items;
+  const itemsFiltrados = useMemo(() => reporteData?.items || [], [reporteData]);
+  const totalReporte = typeof reporteData?.total === 'number' ? reporteData.total : itemsFiltrados.length;
+  const totalPagesReporte = typeof reporteData?.total_pages === 'number' ? reporteData.total_pages : 1;
 
-    const q = busqueda.toLowerCase();
-    return reporteData.items.filter((it: any) => {
-      const prov = (it.proveedor_nombre || '').toLowerCase();
-      const rfc = (it.proveedor_rfc || '').toLowerCase();
-      const fol = (it.folio || '').toLowerCase();
-      const uuid = (it.uuid_fiscal || '').toLowerCase();
-      return prov.includes(q) || rfc.includes(q) || fol.includes(q) || uuid.includes(q);
-    });
-  }, [reporteData, busqueda]);
+  // Exportar a CSV COMPLETO (todos los registros coincidentes, sin truncar) con BOM UTF-8 (\uFEFF)
+  const exportarCSV = async () => {
+    if (exportando) return;
+    setExportando(true);
+    try {
+      const token = await getAuthToken();
+      const params = buildQueryParams({ exportar: true });
+      const res = await fetch(`${BASE_URL}/cxp/reportes/facturacion?${params.toString()}`, {
+        headers: { Authorization: `Bearer ${token}` },
+      });
+      if (!res.ok) {
+        const errData = await res.json().catch(() => ({}));
+        throw new Error(errData.error || `Error ${res.status}`);
+      }
+      const dataCompleta = await res.json();
+      const itemsCompletos = dataCompleta?.items || [];
+      if (itemsCompletos.length === 0) {
+        toast.warning('No hay datos para exportar');
+        return;
+      }
 
-  // Exportar a CSV con BOM UTF-8 (\uFEFF)
-  const exportarCSV = () => {
-    if (!itemsFiltrados || itemsFiltrados.length === 0) {
-      toast.warning('No hay datos para exportar');
-      return;
+      const headers = [
+        'Proveedor',
+        'RFC',
+        'Folio / Serie',
+        'UUID Fiscal',
+        'Fecha Emisión',
+        'Fecha Vencimiento',
+        'Moneda',
+        'Subtotal',
+        'Impuestos Trasladados',
+        'Impuestos Retenidos',
+        'Total Facturado',
+        'Monto Pagado',
+        'Saldo Pendiente',
+        'Días Atraso',
+        'Estado',
+      ];
+
+      const escapeCSV = (val: any) => {
+        if (val === null || val === undefined) return '""';
+        const str = String(val).replace(/"/g, '""');
+        return `"${str}"`;
+      };
+
+      const rows = itemsCompletos.map((it: any) => [
+        escapeCSV(it.proveedor_nombre),
+        escapeCSV(it.proveedor_rfc),
+        escapeCSV(`${it.sucursal ? it.sucursal + ' ' : ''}${it.folio}`),
+        escapeCSV(it.uuid_fiscal || 'Sin UUID'),
+        escapeCSV(it.fecha_emision),
+        escapeCSV(it.fecha_vencimiento),
+        escapeCSV(it.moneda),
+        escapeCSV((it.subtotal !== undefined && it.subtotal !== null ? it.subtotal : it.importe).toFixed(2)),
+        escapeCSV((it.impuestos_trasladados ?? 0).toFixed(2)),
+        escapeCSV((it.impuestos_retenidos ?? 0).toFixed(2)),
+        escapeCSV(it.importe.toFixed(2)),
+        escapeCSV(it.pagado.toFixed(2)),
+        escapeCSV(it.saldo.toFixed(2)),
+        escapeCSV(it.dias_atraso),
+        escapeCSV(it.estado),
+      ]);
+
+      const csvContent = '\uFEFF' + [headers.join(','), ...rows.map((r: string[]) => r.join(','))].join('\r\n');
+      const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement('a');
+      link.setAttribute('href', url);
+      link.setAttribute('download', `reporte_facturacion_proveedores_${fechaLocalISO()}.csv`);
+      document.body.appendChild(link);
+      link.click();
+      document.body.removeChild(link);
+      URL.revokeObjectURL(url);
+      toast.success(`CSV descargado con ${itemsCompletos.length} registros`);
+    } catch (err: any) {
+      toast.error('Error al exportar CSV', { description: err.message });
+    } finally {
+      setExportando(false);
     }
-
-    const headers = [
-      'Proveedor',
-      'RFC',
-      'Folio / Serie',
-      'UUID Fiscal',
-      'Fecha Emisión',
-      'Fecha Vencimiento',
-      'Moneda',
-      'Subtotal',
-      'Impuestos Trasladados',
-      'Impuestos Retenidos',
-      'Total Facturado',
-      'Monto Pagado',
-      'Saldo Pendiente',
-      'Días Atraso',
-      'Estado',
-    ];
-
-    const escapeCSV = (val: any) => {
-      if (val === null || val === undefined) return '""';
-      const str = String(val).replace(/"/g, '""');
-      return `"${str}"`;
-    };
-
-    const rows = itemsFiltrados.map((it: any) => [
-      escapeCSV(it.proveedor_nombre),
-      escapeCSV(it.proveedor_rfc),
-      escapeCSV(`${it.sucursal ? it.sucursal + ' ' : ''}${it.folio}`),
-      escapeCSV(it.uuid_fiscal || 'Sin UUID'),
-      escapeCSV(it.fecha_emision),
-      escapeCSV(it.fecha_vencimiento),
-      escapeCSV(it.moneda),
-      escapeCSV((it.subtotal !== undefined && it.subtotal !== null ? it.subtotal : it.importe).toFixed(2)),
-      escapeCSV((it.impuestos_trasladados ?? 0).toFixed(2)),
-      escapeCSV((it.impuestos_retenidos ?? 0).toFixed(2)),
-      escapeCSV(it.importe.toFixed(2)),
-      escapeCSV(it.pagado.toFixed(2)),
-      escapeCSV(it.saldo.toFixed(2)),
-      escapeCSV(it.dias_atraso),
-      escapeCSV(it.estado),
-    ]);
-
-    const csvContent = '\uFEFF' + [headers.join(','), ...rows.map((r: string[]) => r.join(','))].join('\r\n');
-    const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
-    const url = URL.createObjectURL(blob);
-    const link = document.createElement('a');
-    link.setAttribute('href', url);
-    link.setAttribute('download', `reporte_facturacion_proveedores_${fechaLocalISO()}.csv`);
-    document.body.appendChild(link);
-    link.click();
-    document.body.removeChild(link);
-    URL.revokeObjectURL(url);
-    toast.success('Archivo CSV descargado con éxito');
   };
 
   const handleImprimir = () => {
@@ -158,17 +210,6 @@ export function CxpReporteFacturacionTab({
 
   return (
     <div className="space-y-6">
-      {/* Banner de advertencia si la consulta fue truncada */}
-      {reporteData?.truncado && (
-        <div className="p-3.5 rounded-xl border border-amber-500/30 bg-amber-500/10 text-amber-800 dark:text-amber-300 text-xs flex items-center gap-2.5">
-          <AlertTriangle className="h-4 w-4 shrink-0 text-amber-500" />
-          <span>
-            <strong>Consulta truncada a 500 registros:</strong> Existen más facturas que coinciden con los filtros aplicados.
-            Para ver resultados específicos, acota el rango de fechas o filtra por un proveedor en particular.
-          </span>
-        </div>
-      )}
-
       {/* Barra de Filtros y Acciones */}
       <Card className="bg-card text-foreground border-border print:hidden">
         <CardHeader className="pb-3">
@@ -367,7 +408,7 @@ export function CxpReporteFacturacionTab({
                       (TC estimado / sin registro a la fecha)
                     </span>
                   )}
-                  <span>TC: ${reporteData.tc_vigente.valor.toFixed(4)}</span>
+                  <span>TC: {reporteData.tc_vigente?.valor != null ? `$${Number(reporteData.tc_vigente.valor).toFixed(4)}` : 'N/D'}</span>
                 </span>
               </div>
               <div className="text-xl font-bold font-mono mt-1 text-primary">
@@ -400,12 +441,43 @@ export function CxpReporteFacturacionTab({
       {/* Tabla del Reporte */}
       <Card className="bg-card text-foreground border-border overflow-hidden">
         <CardHeader className="py-3 px-4 bg-muted/40 border-b border-border">
-          <div className="flex items-center justify-between">
+          <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="text-sm font-semibold">
-              Mostrando {itemsFiltrados.length} facturas
+              {totalReporte > 0
+                ? `Mostrando ${(page - 1) * pageSize + 1}-${Math.min(page * pageSize, totalReporte)} de ${totalReporte} facturas`
+                : 'Mostrando 0 facturas'}
             </div>
-            <div className="text-xs text-muted-foreground">
-              Al corte de: {reporteData?.corte || fechaLocalISO()}
+            <div className="flex items-center gap-3">
+              {totalPagesReporte > 1 && (
+                <div className="flex items-center gap-1.5 print:hidden">
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    className="h-7 px-2 text-xs"
+                    disabled={page <= 1 || cargando}
+                    onClick={() => setPage((p) => Math.max(1, p - 1))}
+                  >
+                    Anterior
+                  </Button>
+                  <span className="text-xs font-mono text-foreground px-1">
+                    {page} / {totalPagesReporte}
+                  </span>
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    className="h-7 px-2 text-xs"
+                    disabled={page >= totalPagesReporte || cargando}
+                    onClick={() => setPage((p) => Math.min(totalPagesReporte, p + 1))}
+                  >
+                    Siguiente
+                  </Button>
+                </div>
+              )}
+              <div className="text-xs text-muted-foreground">
+                Al corte de: {reporteData?.corte || fechaLocalISO()}
+              </div>
             </div>
           </div>
         </CardHeader>

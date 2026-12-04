@@ -138,7 +138,7 @@ export function GenerarRequisicionModal({
                 <SelectValue placeholder="Seleccionar proveedor..." />
               </SelectTrigger>
               <SelectContent>
-                {proveedores.map(p => (
+                {proveedores.filter(p => p.activo !== false).map(p => (
                   <SelectItem key={p.id} value={p.id}>{p.nombre}</SelectItem>
                 ))}
               </SelectContent>

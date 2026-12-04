@@ -126,15 +126,50 @@ else {
 // ---------- 6. Pruebas Deno ----------
 function pruebasDeno(dir) {
   const objetivos = [];
-  const motor = join(dir, 'supabase', 'functions', 'make-server-feea4382', 'motor');
+  const fnDir = join(dir, 'supabase', 'functions', 'make-server-feea4382');
+  const motor = join(fnDir, 'motor');
   if (existsSync(motor)) objetivos.push(motor);
   const util = join(dir, 'src', 'app', 'utils');
   if (existsSync(util)) for (const f of readdirSync(util)) if (/\.test\.ts$/.test(f)) objetivos.push(join(util, f));
-  if (!objetivos.length) return { ok: true, txt: 'sin pruebas' };
-  const r = sh(deno, ['test', '--allow-read', '--no-check', ...objetivos], { cwd: dir });
-  const s = (r.stdout || '') + (r.stderr || '');
-  const m = s.replace(/\x1b\[[0-9;]*m/g, '').match(/(ok|FAILED) \| (\d+) passed \| (\d+) failed/);
-  return { ok: r.status === 0 && !!m, txt: m ? `${m[2]} pasan, ${m[3]} fallan` : s.slice(-400) };
+
+  const rutasTests = [];
+  if (existsSync(fnDir)) {
+    for (const f of readdirSync(fnDir)) {
+      if (/\.test\.ts$/.test(f)) rutasTests.push(join(fnDir, f));
+    }
+  }
+
+  if (!objetivos.length && !rutasTests.length) return { ok: true, txt: 'sin pruebas' };
+
+  let totalPasan = 0;
+  let totalFallan = 0;
+  let rutasPasan = 0;
+
+  if (objetivos.length) {
+    const r = sh(deno, ['test', '--allow-read', '--no-check', ...objetivos], { cwd: dir });
+    const s = (r.stdout || '') + (r.stderr || '');
+    const m = s.replace(/\x1b\[[0-9;]*m/g, '').match(/(ok|FAILED) \| (\d+) passed \| (\d+) failed/);
+    if (r.status !== 0 || !m) {
+      return { ok: false, txt: m ? `${m[2]} pasan, ${m[3]} fallan` : s.slice(-400) };
+    }
+    totalPasan += Number(m[2]);
+    totalFallan += Number(m[3]);
+  }
+
+  if (rutasTests.length) {
+    const rr = sh(deno, ['test', '--allow-read', '--allow-env', '--allow-net', '--no-check', ...rutasTests], { cwd: dir });
+    const sr = (rr.stdout || '') + (rr.stderr || '');
+    const mr = sr.replace(/\x1b\[[0-9;]*m/g, '').match(/(ok|FAILED) \| (\d+) passed \| (\d+) failed/);
+    if (rr.status !== 0 || !mr) {
+      return { ok: false, txt: mr ? `rutas: ${mr[2]} pasan, ${mr[3]} fallan` : sr.slice(-400) };
+    }
+    rutasPasan = Number(mr[2]);
+    totalPasan += rutasPasan;
+    totalFallan += Number(mr[3]);
+  }
+
+  const sufijo = rutasTests.length ? ` (incl. ${rutasPasan} rutas)` : '';
+  return { ok: totalFallan === 0, txt: `${totalPasan} pasan, ${totalFallan} fallan${sufijo}` };
 }
 titulo('6. Pruebas Deno');
 if (!deno) fallo('Pruebas Deno', 'No encuentro deno (define DENO_BIN o instala Deno)');

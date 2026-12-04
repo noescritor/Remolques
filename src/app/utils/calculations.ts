@@ -1,4 +1,4 @@
-import { ItemCotizacion, Cotizacion, Producto, ServicioPlan } from '../types';
+import type { ItemCotizacion, Cotizacion, Producto, ServicioPlan } from '../types';
 
 export function calcularItemCotizacion(
   cantidad: number,

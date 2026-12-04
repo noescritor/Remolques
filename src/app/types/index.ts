@@ -76,6 +76,9 @@ export interface Producto {
   stock_actual?: number;
   stock_minimo?: number;
   stock_reservado?: number;
+  ultimo_costo_compra?: number | null;
+  ultimo_costo_compra_fecha?: string | null;
+  ultimo_costo_compra_factura_id?: string | null;
   categoria_id?: string;
   imagen_url?: string;
 }
@@ -158,6 +161,8 @@ export interface Proveedor {
   telefono?: string;
   tiempo_entrega_dias?: number;
   condiciones_pago?: string;
+  activo?: boolean;
+  es_acero?: boolean;
   materiales?: ProveedorMaterial[];
 }
 
@@ -264,12 +269,14 @@ export interface Ajustes {
   offset_folio: number;
   // Información de la empresa
   nombre_empresa?: string;
+  rfc?: string;
   tagline?: string;
   direccion?: string;
   telefono?: string;
   email?: string;
   sitio_web?: string;
   cuenta_bancaria?: string;
+  cuentas_propias?: string[];
   // Logo de la empresa (Sub-bloque 2R-9)
   logo?: string; // data URL PNG para fondo oscuro (o logo general)
   logo_claro?: string; // data URL PNG opcional para fondo claro
@@ -411,6 +418,11 @@ export interface OrdenTrabajo {
   fecha_inicio: string | null;
   fecha_fin: string | null;
   fecha_compromiso?: string | null;
+  fecha_pedido?: string | null;
+  cancelada_el?: string | null;
+  cancelada_por?: string | null;
+  cancelada_por_nombre?: string | null;
+  motivo_cancelacion?: string | null;
   created_at: string;
   
   // Kanban extra fields

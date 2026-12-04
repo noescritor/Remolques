@@ -10,13 +10,18 @@ import { toast } from 'sonner';
 import { BASE_URL } from '../../utils/api';
 import { supabase } from '../../utils/supabase/client';
 import { formatearMonedaDe, fechaLocalISO } from '../../utils/cuentasPorPagar';
+import { CxpConciliacionContablePanel } from './CxpConciliacionContablePanel';
 
 interface CxpConciliacionTabProps {
   proveedores: any[];
   proveedorInicial?: string;
 }
 
-export function CxpConciliacionTab({ proveedores, proveedorInicial }: CxpConciliacionTabProps) {
+export function CxpConciliacionTab({ proveedores, proveedorInicial: proveedorInicialRaw }: CxpConciliacionTabProps) {
+  // El filtro de CxP usa 'todos' como "sin proveedor"; no es un id válido para las rutas por proveedor (daba 404).
+  const proveedorInicial =
+    proveedorInicialRaw && proveedorInicialRaw !== 'todos' ? proveedorInicialRaw : undefined;
+  const [modoVista, setModoVista] = useState<'contable' | 'estado_cuenta'>('contable');
   const [proveedorId, setProveedorId] = useState<string>(proveedorInicial || '');
   const [fechaCorte, setFechaCorte] = useState<string>(() => fechaLocalISO());
 
@@ -203,6 +208,27 @@ export function CxpConciliacionTab({ proveedores, proveedorInicial }: CxpConcili
 
   return (
     <div className="space-y-6">
+      <div className="flex flex-wrap items-center gap-2 border-b border-border pb-3">
+        <Button
+          size="sm"
+          variant={modoVista === 'contable' ? 'default' : 'outline'}
+          onClick={() => setModoVista('contable')}
+        >
+          <Receipt className="h-4 w-4 mr-1.5" /> Conciliación Enero a la Fecha y REP
+        </Button>
+        <Button
+          size="sm"
+          variant={modoVista === 'estado_cuenta' ? 'default' : 'outline'}
+          onClick={() => setModoVista('estado_cuenta')}
+        >
+          <CreditCard className="h-4 w-4 mr-1.5" /> Estado de Cuenta y Crédito
+        </Button>
+      </div>
+
+      {modoVista === 'contable' ? (
+        <CxpConciliacionContablePanel proveedores={proveedores} />
+      ) : (
+        <>
       {/* Selector de Proveedor y Fecha de Corte */}
       <Card className="bg-card border-border">
         <CardContent className="pt-6">
@@ -217,7 +243,7 @@ export function CxpConciliacionTab({ proveedores, proveedorInicial }: CxpConcili
                     <SelectValue placeholder="Seleccione un proveedor" />
                   </SelectTrigger>
                   <SelectContent className="bg-card border-border text-foreground">
-                    {proveedores.map((p) => (
+                    {proveedores.filter((p) => p.activo !== false).map((p) => (
                       <SelectItem key={p.id} value={p.id}>
                         {p.nombre} {p.razon_social ? `(${p.razon_social})` : ''}
                       </SelectItem>
@@ -656,6 +682,8 @@ export function CxpConciliacionTab({ proveedores, proveedorInicial }: CxpConcili
           </Card>
         </div>
       </div>
+        </>
+      )}
     </div>
   );
 }

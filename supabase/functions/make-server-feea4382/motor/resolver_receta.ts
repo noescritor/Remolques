@@ -183,7 +183,7 @@ export function resolverReceta(datos: DatosModelo, configuracion: Configuracion)
       const componentes = datos.opcion_componentes.filter(c => c.opcion_id === opcion.id);
       
       if (componentes.length === 0) {
-        if (!opcion.clave.startsWith('sin_') && opcion.clave !== 'paleta' && opcion.clave !== 'grande' && opcion.clave !== 'cliente' && opcion.clave !== 'personalizado') {
+        if (!opcion.clave.startsWith('sin_') && opcion.clave !== 'paleta' && opcion.clave !== 'grande' && opcion.clave !== 'cliente' && opcion.clave !== 'usado' && opcion.clave !== 'personalizado') {
           advertencias.push(`La opción ${opcion.nombre} no tiene receta configurada.`);
           completo = false;
         }

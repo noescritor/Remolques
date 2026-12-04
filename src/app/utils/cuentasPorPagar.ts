@@ -57,19 +57,24 @@ function deCentavos(centavos: number): number {
 
 export function saldoFactura(
   importe: number,
-  pagos?: Array<{ monto: number; anulado?: boolean }>
+  pagos?: Array<{ monto: number; anulado?: boolean }>,
+  notasCredito?: Array<{ monto: number; anulada?: boolean }>
 ): number {
-  let centavosImporte = aCentavos(importe);
-  if (!pagos || pagos.length === 0) return deCentavos(centavosImporte);
-
+  const centavosImporte = aCentavos(importe);
   let centavosPagados = 0;
-  for (const p of pagos) {
+  for (const p of pagos || []) {
     if (p.anulado !== true) {
       centavosPagados += aCentavos(p.monto);
     }
   }
+  let centavosNotas = 0;
+  for (const n of notasCredito || []) {
+    if (n.anulada !== true) {
+      centavosNotas += aCentavos(n.monto);
+    }
+  }
 
-  const saldo = Math.max(0, centavosImporte - centavosPagados);
+  const saldo = Math.max(0, centavosImporte - centavosPagados - centavosNotas);
   return deCentavos(saldo);
 }
 
@@ -239,7 +244,8 @@ export function resumenCuenta(
 export function saldoAFecha(
   facturas: FacturaRef[],
   pagos: PagoRef[],
-  fechaCorte: string
+  fechaCorte: string,
+  notasCredito?: Array<{ factura_id: string; fecha: string; monto: number; anulada?: boolean }>
 ): { saldoUSD: number; saldoMXN: number } {
   let centavosUSD = 0;
   let centavosMXN = 0;
@@ -257,10 +263,19 @@ export function saldoAFecha(
     }
   }
 
+  // Mapear notas de crédito aplicadas <= fechaCorte agrupadas por factura_id
+  const notasPorFactura: Record<string, number> = {};
+  for (const n of notasCredito || []) {
+    if (n.anulada !== true && n.fecha <= fechaCorte) {
+      notasPorFactura[n.factura_id] = (notasPorFactura[n.factura_id] || 0) + aCentavos(n.monto);
+    }
+  }
+
   for (const f of facturasValidas) {
     const impCentavos = aCentavos(f.importe);
     const pagadoCentavos = pagosPorFactura[f.id] || 0;
-    const rem = Math.max(0, impCentavos - pagadoCentavos);
+    const notasCentavos = notasPorFactura[f.id] || 0;
+    const rem = Math.max(0, impCentavos - pagadoCentavos - notasCentavos);
 
     if (f.moneda === 'USD') {
       centavosUSD += rem;

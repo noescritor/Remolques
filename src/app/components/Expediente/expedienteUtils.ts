@@ -237,18 +237,4 @@ export function estadoVacioPestana(
   return { vacio: false, titulo: '', mensaje: '' };
 }
 
-export function resolverPresupuestoDeOrden(
-  orden: { cotizacion_id?: string | null; cotizacion?: { folio?: string | null } | null } | null | undefined,
-  presupuestos: Array<{ id: string; folio?: string | null; cotizacion_id?: string | null }>
-) {
-  if (!orden?.cotizacion_id || !Array.isArray(presupuestos)) return null;
-  const porCotizacion = presupuestos.find((p) => p.cotizacion_id === orden.cotizacion_id);
-  if (porCotizacion) return porCotizacion;
-
-  const folioCot = orden.cotizacion?.folio;
-  if (folioCot) {
-    const folioEsperado = `PRE-${folioCot}`;
-    return presupuestos.find((p) => p.folio === folioEsperado) || null;
-  }
-  return null;
-}
+export { resolverPresupuestoDeOrden } from '../../utils/presupuestoProyecto.ts';

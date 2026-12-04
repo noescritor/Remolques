@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect, useCallback, useRef } from 'react';
 import { Card, CardContent, CardHeader, CardTitle } from '../ui/card';
 import { Button } from '../ui/button';
 import { Input } from '../ui/input';
@@ -14,9 +14,22 @@ import { formatearMonedaDe } from '../../utils/cuentasPorPagar';
 export function CxpPagosTab() {
   const [pagos, setPagos] = useState<any[]>([]);
   const [cargando, setCargando] = useState(true);
-  const [truncado, setTruncado] = useState(false);
+  const [totalPagos, setTotalPagos] = useState(0);
+  const [page, setPage] = useState(1);
+  const [totalPages, setTotalPages] = useState(1);
+  const pageSize = 50;
   const [busqueda, setBusqueda] = useState('');
+  const [busquedaDebounced, setBusquedaDebounced] = useState('');
   const [filtroSoloValidos, setFiltroSoloValidos] = useState(false);
+  const abortRef = useRef<AbortController | null>(null);
+  const reqIdRef = useRef<number>(0);
+
+  useEffect(() => {
+    const timer = setTimeout(() => {
+      setBusquedaDebounced(busqueda);
+    }, 300);
+    return () => clearTimeout(timer);
+  }, [busqueda]);
 
   // Modal Anular
   const [modalAnular, setModalAnular] = useState(false);
@@ -25,31 +38,52 @@ export function CxpPagosTab() {
   const [guardandoAnulacion, setGuardandoAnulacion] = useState(false);
 
   const fetchPagos = useCallback(async () => {
+    if (abortRef.current) abortRef.current.abort();
+    const controller = new AbortController();
+    abortRef.current = controller;
+    const reqId = ++reqIdRef.current;
+
     setCargando(true);
     try {
       const { data: { session } } = await supabase.auth.getSession();
       const token = session?.access_token || '';
 
-      const res = await fetch(`${BASE_URL}/cxp/pagos`, {
+      const params = new URLSearchParams();
+      params.set('page', String(page));
+      params.set('page_size', String(pageSize));
+      if (filtroSoloValidos) params.set('solo_validos', '1');
+      if (busquedaDebounced.trim()) params.set('busqueda', busquedaDebounced.trim());
+
+      const res = await fetch(`${BASE_URL}/cxp/pagos?${params.toString()}`, {
         headers: {
           Authorization: `Bearer ${token}`,
         },
+        signal: controller.signal,
       });
 
+      if (reqId !== reqIdRef.current) return;
+
       if (!res.ok) {
-        throw new Error(`Error ${res.status}: ${res.statusText}`);
+        const errData = await res.json().catch(() => ({}));
+        throw new Error(errData.error || `Error ${res.status}: ${res.statusText}`);
       }
 
       const data = await res.json();
+      if (reqId !== reqIdRef.current) return;
+
       setPagos(data.pagos || []);
-      setTruncado(!!data.truncado);
+      setTotalPagos(typeof data.total === 'number' ? data.total : (data.pagos || []).length);
+      setTotalPages(typeof data.total_pages === 'number' ? data.total_pages : 1);
     } catch (err: any) {
+      if (err?.name === 'AbortError' || reqId !== reqIdRef.current) return;
       console.error('Error al cargar pagos:', err);
       toast.error(`Error al cargar pagos: ${err.message}`);
     } finally {
-      setCargando(false);
+      if (reqId === reqIdRef.current) {
+        setCargando(false);
+      }
     }
-  }, []);
+  }, [page, pageSize, filtroSoloValidos, busquedaDebounced]);
 
   useEffect(() => {
     fetchPagos();
@@ -107,7 +141,8 @@ export function CxpPagosTab() {
     const folio = p.factura?.folio?.toLowerCase() || '';
     const ref = p.referencia?.toLowerCase() || '';
     const rep = p.complemento_pago?.toLowerCase() || '';
-    return provNombre.includes(term) || provRazon.includes(term) || folio.includes(term) || ref.includes(term) || rep.includes(term);
+    const recibio = p.recibido_por?.toLowerCase() || '';
+    return provNombre.includes(term) || provRazon.includes(term) || folio.includes(term) || ref.includes(term) || rep.includes(term) || recibio.includes(term);
   });
 
   return (
@@ -121,7 +156,10 @@ export function CxpPagosTab() {
               <Input
                 placeholder="Buscar por proveedor, folio, referencia, REP..."
                 value={busqueda}
-                onChange={(e) => setBusqueda(e.target.value)}
+                onChange={(e) => {
+                  setBusqueda(e.target.value);
+                  setPage(1);
+                }}
                 className="pl-9 bg-background text-foreground border-border text-sm"
               />
             </div>
@@ -131,7 +169,10 @@ export function CxpPagosTab() {
                 <input
                   type="checkbox"
                   checked={filtroSoloValidos}
-                  onChange={(e) => setFiltroSoloValidos(e.target.checked)}
+                  onChange={(e) => {
+                    setFiltroSoloValidos(e.target.checked);
+                    setPage(1);
+                  }}
                   className="rounded border-border"
                 />
                 Ocultar pagos anulados
@@ -152,22 +193,47 @@ export function CxpPagosTab() {
         </CardContent>
       </Card>
 
-      {/* Aviso de truncado a 200 registros */}
-      {truncado && (
-        <div className="p-3 rounded-md bg-amber-500/10 border border-amber-500/30 text-amber-600 text-xs flex items-center gap-2">
-          <AlertCircle className="h-4 w-4 shrink-0" />
-          <span>Mostrando los 200 abonos más recientes. Utilice el buscador para localizar abonos específicos.</span>
-        </div>
-      )}
-
       {/* Tabla de Pagos */}
       <Card className="bg-card border-border">
         <CardHeader className="pb-3">
-          <CardTitle className="text-base font-semibold text-foreground flex items-center justify-between">
-            <span>Historial Cronológico de Abonos ({pagosFiltrados.length})</span>
-            <span className="text-xs font-normal text-muted-foreground">
-              Los pagos nunca se eliminan; anular restaura el saldo de la factura
+          <CardTitle className="text-base font-semibold text-foreground flex flex-wrap items-center justify-between gap-2">
+            <span>
+              {totalPagos > 0
+                ? `Abonos: ${(page - 1) * pageSize + 1}-${Math.min(page * pageSize, totalPagos)} de ${totalPagos}`
+                : 'Historial Cronológico de Abonos (0)'}
             </span>
+            <div className="flex items-center gap-3">
+              {totalPages > 1 && (
+                <div className="flex items-center gap-1.5">
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    className="h-7 px-2 text-xs"
+                    disabled={page <= 1 || cargando}
+                    onClick={() => setPage((p) => Math.max(1, p - 1))}
+                  >
+                    Anterior
+                  </Button>
+                  <span className="text-xs font-mono text-foreground px-1">
+                    {page} / {totalPages}
+                  </span>
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    className="h-7 px-2 text-xs"
+                    disabled={page >= totalPages || cargando}
+                    onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
+                  >
+                    Siguiente
+                  </Button>
+                </div>
+              )}
+              <span className="text-xs font-normal text-muted-foreground">
+                Los pagos nunca se eliminan; anular restaura el saldo de la factura
+              </span>
+            </div>
           </CardTitle>
         </CardHeader>
         <CardContent>
@@ -219,6 +285,11 @@ export function CxpPagosTab() {
                         <td className="py-3 px-3 text-xs">
                           <div>{p.metodo_pago}</div>
                           {p.referencia && <div className="text-muted-foreground text-[11px]">Ref: {p.referencia}</div>}
+                          {p.recibido_por && (
+                            <div className="text-muted-foreground text-[11px]">
+                              Recibió: <span className="text-foreground font-medium">{p.recibido_por}</span>
+                            </div>
+                          )}
                         </td>
                         <td className="py-3 px-3 font-mono text-xs text-muted-foreground">
                           {p.complemento_pago || '—'}

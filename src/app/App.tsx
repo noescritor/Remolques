@@ -1,4 +1,6 @@
 import { useState, useEffect } from 'react';
+import { AlertCircle, RefreshCw } from 'lucide-react';
+import { Button } from './components/ui/button';
 import { ModernLayout } from './components/ModernLayout';
 import { DashboardMain } from './components/Dashboard/DashboardMain';
 import { CotizacionesList } from './components/Cotizaciones/CotizacionesList';
@@ -17,7 +19,10 @@ import { ComprasProveedorList } from './components/ComprasProveedor/ComprasProve
 import { CuentasPorCobrar } from './components/Finanzas/CuentasPorCobrar';
 import { CuentasPorPagarMain } from './components/Finanzas/CuentasPorPagarMain';
 import { TableroProduccionPage } from './components/TableroProduccion/TableroProduccionPage';
+import { PendientesCompletarPage } from './components/Pendientes/PendientesCompletarPage';
 import { ExpedienteEquipoPage } from './components/Expediente/ExpedienteEquipoPage';
+import { ProyectosPage } from './components/Proyectos/ProyectosPage';
+import { ProyectoDetallePage } from './components/Proyectos/ProyectoDetallePage';
 
 function ExpedienteEquipoRoute(props: { ordenesTrabajo: any[]; cotizaciones: any[]; ajustes: any }) {
   const { ordenId } = useParams<{ ordenId: string }>();
@@ -39,6 +44,7 @@ import { NotasManager } from './components/Notas/NotasManager';
 import { CalidadPage } from './components/Calidad/CalidadPage';
 import { Toaster } from './components/ui/sonner';
 import { useSupabaseData } from './hooks/useSupabaseData';
+import { useRolOrganizacion } from './hooks/useRolOrganizacion';
 import { toast } from "sonner";
 import { supabase } from './utils/supabase/client';
 import { Session } from '@supabase/supabase-js';
@@ -146,7 +152,34 @@ export default function App() {
     crearNota,
     actualizarNota,
     eliminarNota,
+    erroresCarga,
+    reintentandoCarga,
+    reintentarRecursosFallidos,
+    loadData,
   } = useSupabaseData(session?.access_token);
+
+  // Fuente única de rol real del usuario desde perfiles_organizacion (sin user_metadata)
+  const {
+    rolActual,
+    errorRol,
+    reintentarRol,
+  } = useRolOrganizacion(session, organizacion?.id);
+
+  // Mostrar aviso con botón Reintentar si falló la lectura del rol real desde perfiles_organizacion
+  useEffect(() => {
+    if (errorRol) {
+      toast.error('No se pudo verificar tu rol', {
+        description: `${errorRol} Se aplica acceso de usuario estándar temporalmente.`,
+        action: {
+          label: 'Reintentar',
+          onClick: () => {
+            reintentarRol();
+          },
+        },
+        duration: 10000,
+      });
+    }
+  }, [errorRol, reintentarRol]);
 
   // Mostrar error del servidor o notificación de modo local
   useEffect(() => {
@@ -320,9 +353,9 @@ export default function App() {
     try {
       await eliminarCliente(id);
       toast.success('Cliente eliminado');
-    } catch (error) {
-      toast.error('Error al eliminar cliente', {
-        description: error instanceof Error ? error.message : String(error)
+    } catch (error: any) {
+      toast.error('No se pudo eliminar el cliente', {
+        description: error?.detalle || (error instanceof Error ? error.message : String(error))
       });
     }
   };
@@ -444,6 +477,7 @@ export default function App() {
   const getCurrentPage = () => {
     const path = location.pathname;
     if (path === '/') return 'dashboard';
+    if (path.startsWith('/proyectos')) return 'proyectos';
     if (path.startsWith('/cotizaciones')) return 'cotizaciones';
     if (path.startsWith('/clientes')) return 'clientes';
 
@@ -454,6 +488,7 @@ export default function App() {
     if (path.startsWith('/cxp')) return 'cxp';
     if (path.startsWith('/produccion') || path.startsWith('/ordenes-trabajo')) return 'produccion';
     if (path.startsWith('/tablero-produccion')) return 'tablero-produccion';
+    if (path.startsWith('/pendientes-completar')) return 'pendientes-completar';
     if (path.startsWith('/calidad')) return 'calidad';
     if (path.startsWith('/plan-semanal')) return 'plan-semanal';
     if (path.startsWith('/presupuestos')) return 'presupuestos';
@@ -601,6 +636,7 @@ export default function App() {
             loading={loading}
             obtenerMovimientosInventario={obtenerMovimientosInventario}
             registrarMovimientoInventario={registrarMovimientoInventario}
+            onRecargarProductos={loadData}
           />
         } />
 
@@ -622,8 +658,14 @@ export default function App() {
             proveedores={proveedores}
             productos={productos}
             loading={loading}
-            onRecibirCompra={(id) => actualizarCompraProveedor(id, { estado: 'Recibida' })}
-            rolActual={session?.user?.user_metadata?.rol || 'usuario'}
+            onCrearCompraProveedor={crearCompraProveedor}
+            onRecibirCompra={(id, opts) =>
+              actualizarCompraProveedor(id, {
+                estado: 'Recibida',
+                ...(opts?.confirmo_doble ? { confirmo_doble: true } : {}),
+              } as any)
+            }
+            rolActual={rolActual}
           />
         } />
 
@@ -647,6 +689,7 @@ export default function App() {
             loading={loading}
             onCrearPago={crearPagoProveedor}
             session={session}
+            onRecargarProductos={loadData}
           />
         } />
         
@@ -668,6 +711,8 @@ export default function App() {
             clientes={clientes}
             loading={loading}
             onActualizarOrden={actualizarOrdenTrabajo}
+            onRecargarOrdenes={loadData}
+            session={session}
             ajustes={ajustes}
           />
         } />
@@ -678,6 +723,8 @@ export default function App() {
             clientes={clientes}
             loading={loading}
             onActualizarOrden={actualizarOrdenTrabajo}
+            onRecargarOrdenes={loadData}
+            session={session}
             ajustes={ajustes}
           />
         } />
@@ -687,12 +734,24 @@ export default function App() {
               ajustes={ajustes}
             />
           } />
+          <Route path="/pendientes-completar" element={
+            <PendientesCompletarPage
+              session={session}
+              onRecargarOrdenes={loadData}
+            />
+          } />
           <Route path="/expediente/:ordenId" element={
             <ExpedienteEquipoRoute
               ordenesTrabajo={ordenesTrabajo}
               cotizaciones={cotizaciones}
               ajustes={ajustes}
             />
+          } />
+          <Route path="/proyectos" element={
+            <ProyectosPage clientes={clientes} />
+          } />
+          <Route path="/proyectos/:id" element={
+            <ProyectoDetallePage clientes={clientes} />
           } />
           <Route path="/calidad" element={
             <CalidadPage
@@ -739,7 +798,13 @@ export default function App() {
         } />
 
         <Route path="/catalogo-costos" element={
-          <CatalogoCostosMain session={session} organizacion={organizacion} />
+          <CatalogoCostosMain
+            session={session}
+            organizacion={organizacion}
+            rolActual={rolActual}
+            errorRol={errorRol}
+            onReintentarRol={reintentarRol}
+          />
         } />
 
         <Route path="/calculadora" element={<CalculadoraPage />} />
@@ -765,7 +830,12 @@ export default function App() {
         } />
 
         <Route path="/equipo" element={
-          <EquipoManager token={session?.access_token || ''} />
+          <EquipoManager
+            token={session?.access_token || ''}
+            rolActual={rolActual}
+            errorRol={errorRol}
+            onReintentarRol={reintentarRol}
+          />
         } />
         
         <Route path="*" element={<Navigate to="/" replace />} />
@@ -844,6 +914,35 @@ export default function App() {
         organizacion={organizacion}
         loading={loading}
       >
+        {erroresCarga.length > 0 && (
+          <div
+            role="alert"
+            className="mx-4 mt-4 sm:mx-6 rounded-lg border border-destructive/30 bg-destructive/10 px-4 py-3 text-sm text-destructive flex flex-wrap items-center justify-between gap-3"
+          >
+            <div className="flex items-start gap-2.5 min-w-0">
+              <AlertCircle className="h-4 w-4 shrink-0 mt-0.5" />
+              <div className="min-w-0">
+                <p className="font-medium">
+                  No se pudieron cargar algunos datos: {erroresCarga.map((e) => e.etiqueta).join(', ')}.
+                </p>
+                <p className="text-xs opacity-90 mt-0.5">
+                  El resto del sistema sigue disponible y no se borraron datos ya cargados.
+                </p>
+              </div>
+            </div>
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              onClick={reintentarRecursosFallidos}
+              disabled={reintentandoCarga}
+              className="border-destructive/40 text-destructive hover:bg-destructive/15 shrink-0"
+            >
+              <RefreshCw className={`h-3.5 w-3.5 mr-1.5 ${reintentandoCarga ? 'animate-spin' : ''}`} />
+              {reintentandoCarga ? 'Reintentando…' : 'Reintentar'}
+            </Button>
+          </div>
+        )}
         {renderizarContenido()}
       </ModernLayout>
       <Toaster />

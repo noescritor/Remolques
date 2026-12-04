@@ -17,6 +17,41 @@ import {
   VOLUMEN_BASE_GONDOLA_M3
 } from "./escalas.ts";
 
+function round2(n: number): number {
+  return Math.round((n + Number.EPSILON) * 100) / 100;
+}
+
+/**
+ * Normaliza una medida de frente ("1.5", "1.50", "1.50 m", "1,50m", 1.5)
+ * a texto numérico con 2 decimales ("1.50"). Devuelve null si no es una medida válida.
+ */
+export function normalizarMedidaFrente(raw: unknown): string | null {
+  if (raw === null || raw === undefined) return null;
+  if (typeof raw === "number") {
+    return Number.isFinite(raw) && raw > 0 ? raw.toFixed(2) : null;
+  }
+  const s = String(raw).trim().toLowerCase();
+  if (!s) return null;
+  const match = s.match(/^(\d+(?:[.,]\d+)?)\s*(?:m|mts?|metros?)?$/i);
+  if (!match) return null;
+  const num = Number(match[1].replace(",", "."));
+  return Number.isFinite(num) && num > 0 ? num.toFixed(2) : null;
+}
+
+function buscarPrecioEnMapaMedidas(
+  medidas: Record<string, number> | null | undefined,
+  medidaNorm: string
+): number | null {
+  if (!medidas || typeof medidas !== "object" || Array.isArray(medidas)) return null;
+  for (const [k, v] of Object.entries(medidas)) {
+    if (normalizarMedidaFrente(k) === medidaNorm) {
+      const num = typeof v === "number" ? v : Number(v);
+      if (Number.isFinite(num)) return num;
+    }
+  }
+  return null;
+}
+
 export function validarAjustes(ajustes: any): { valido: boolean; error?: string } {
   if (ajustes === undefined || ajustes === null) {
     return { valido: true };
@@ -94,11 +129,6 @@ export function costear(
   }
 
   if (modelo.tipo === "gondola") {
-    pendientes.push({
-      tipo: "iva_gondola",
-      detalle: "El IVA de la góndola está por confirmar con el dueño: en el Excel es 16% solo sobre chasis + tina; el precio sugerido no lo incluye"
-    });
-
     if (!resVol.esReconocido && resVol.advertencia) {
       pendientes.push({
         tipo: "variante_supuesta",
@@ -270,7 +300,74 @@ export function costear(
           oClaveNorm === "cliente" ||
           oClaveNorm === "personalizado";
 
-        if (!esExenta) {
+        const grupoDef = (datos.grupos || []).find((g) => g.clave === grupoClave);
+        const esGrupoConMedida =
+          grupoClave === "frente" || grupoDef?.seleccion === "unica_con_medida";
+        const medidaRaw = typeof valConfig === "object" ? (valConfig as any).medida : undefined;
+
+        if (!esExenta && esGrupoConMedida) {
+          const medidaNorm = normalizarMedidaFrente(medidaRaw);
+          const optMed = (datos.opciones_medidas || []).find(
+            (om) => om.grupo_clave === grupoClave && (om.opcion_clave === oClaveNorm || om.opcion_clave === oClave)
+          );
+          const precioMedida = medidaNorm ? buscarPrecioEnMapaMedidas(optMed?.medidas, medidaNorm) : null;
+
+          if (precioMedida !== null) {
+            const confCant = typeof valConfig === "object" ? (valConfig as any).cantidad : undefined;
+            const qty = confCant !== undefined && confCant !== null && !isNaN(confCant) ? confCant : 1;
+            const imp = qty * precioMedida;
+            sumOpciones += imp;
+
+            const lista = noFacturaPorFuente.get("Tarifario") || [];
+            const optStr = `${grupoClave}/${oClave}`;
+            if (!lista.includes(optStr)) {
+              lista.push(optStr);
+            }
+            noFacturaPorFuente.set("Tarifario", lista);
+
+            lineasOpciones.push({
+              concepto: `${grupoClave}: ${oClave} (${medidaNorm} m)`,
+              cantidad: qty,
+              costo_unitario: precioMedida,
+              importe: round2(imp),
+              origen: `opcion:${grupoClave}/${oClave}`
+            });
+            continue;
+          }
+
+          const sufijoMedida = medidaNorm
+            ? ` (medida ${medidaNorm} m)`
+            : medidaRaw !== undefined && String(medidaRaw).trim() !== ""
+              ? ` (medida ${String(medidaRaw).trim()})`
+              : " (sin medida)";
+
+          pendientes.push({
+            tipo: "opcion_sin_costo",
+            detalle: `Opción sin costo configurado: ${grupoClave}/${oClave}${sufijoMedida}`
+          });
+
+          lineasOpciones.push({
+            concepto: `${grupoClave}: ${oClave}${sufijoMedida}`,
+            cantidad: 1,
+            costo_unitario: 0,
+            importe: 0,
+            origen: `opcion:${grupoClave}/${oClave}`
+          });
+          continue;
+        }
+
+        if (oClaveNorm === "usado") {
+          const detalleUsado =
+            grupoClave === "eje"
+              ? "Ejes usados: captura su costo en ajustes manuales"
+              : grupoClave === "suspension"
+                ? "Suspensiones usadas: captura su costo en ajustes manuales"
+                : `${grupoClave} usado: captura su costo en ajustes manuales`;
+          pendientes.push({
+            tipo: "costo_manual",
+            detalle: detalleUsado
+          });
+        } else if (!esExenta) {
           pendientes.push({
             tipo: "opcion_sin_costo",
             detalle: `Opción sin costo configurado: ${grupoClave}/${oClave}`
@@ -335,24 +432,46 @@ export function costear(
   }
 
   // 7. Redondeo sección por sección a 2 decimales
-  const totalAcero = Math.round(sumAcero * 100) / 100;
-  const totalKits = Math.round(sumKits * 100) / 100;
-  const totalOpciones = Math.round(sumOpciones * 100) / 100;
-  const totalManoObra = Math.round(sumManoObra * 100) / 100;
-  const totalAjustes = Math.round(sumAjustes * 100) / 100;
+  const totalAcero = round2(sumAcero);
+  const totalKits = round2(sumKits);
+  const totalOpciones = round2(sumOpciones);
+  const totalManoObra = round2(sumManoObra);
+  const totalAjustes = round2(sumAjustes);
 
-  const costo = Math.round((totalAcero + totalKits + totalOpciones + totalManoObra + totalAjustes) * 100) / 100;
+  const costo = round2(totalAcero + totalKits + totalOpciones + totalManoObra + totalAjustes);
 
-  // 8. Ganancia y precio sugerido
-  const ganancia =
-    datos.ganancia !== null && datos.ganancia !== undefined ? datos.ganancia : null;
+  // 8. Indirectos, utilidad y precio sugerido (redondeando cada paso a 2 decimales)
+  const indirectos_pct =
+    typeof datos.indirectos_pct === "number" && Number.isFinite(datos.indirectos_pct)
+      ? datos.indirectos_pct
+      : null;
 
-  if (ganancia === null) {
+  const utilidad_pct =
+    typeof datos.utilidad_pct === "number" && Number.isFinite(datos.utilidad_pct)
+      ? datos.utilidad_pct
+      : null;
+
+  if (indirectos_pct === null) {
     pendientes.push({
-      tipo: "ganancia_no_definida",
-      detalle: `Ganancia no definida para el tipo de modelo: ${modelo.tipo}`
+      tipo: "indirectos_no_definidos",
+      detalle: `Porcentaje de indirectos no definido para el tipo de modelo: ${modelo.tipo}`
     });
   }
+
+  if (utilidad_pct === null) {
+    pendientes.push({
+      tipo: "ganancia_no_definida",
+      detalle: `Porcentaje de utilidad no definido para el tipo de modelo: ${modelo.tipo}`
+    });
+  }
+
+  const indirectos = indirectos_pct !== null ? round2(costo * indirectos_pct) : null;
+  const costo_con_indirectos = indirectos !== null ? round2(costo + indirectos) : null;
+  const utilidad =
+    costo_con_indirectos !== null && utilidad_pct !== null
+      ? round2(costo_con_indirectos * utilidad_pct)
+      : null;
+  const ganancia = utilidad;
 
   // Confianza
   let confianza: "completa" | "estimada" | "incompleta";
@@ -361,21 +480,23 @@ export function costear(
   if (!tieneAcero || !tieneKits || !tieneProcesos) {
     confianza = "incompleta";
     precio_sugerido = null;
-  } else if (pendientes.length === 0) {
-    confianza = "completa";
-    precio_sugerido = ganancia !== null ? Math.round((costo + ganancia) * 100) / 100 : null;
   } else {
-    confianza = "estimada";
-    precio_sugerido = ganancia !== null ? Math.round((costo + ganancia) * 100) / 100 : null;
+    confianza = pendientes.length === 0 ? "completa" : "estimada";
+    precio_sugerido =
+      costo_con_indirectos !== null && utilidad !== null
+        ? round2(costo_con_indirectos + utilidad)
+        : null;
   }
 
   const margen_sobre_precio =
-    precio_sugerido !== null && precio_sugerido > 0 && ganancia !== null
-      ? ganancia / precio_sugerido
+    precio_sugerido !== null && precio_sugerido > 0 && utilidad !== null
+      ? utilidad / precio_sugerido
       : null;
 
   const margen_sobre_costo =
-    costo > 0 && ganancia !== null ? ganancia / costo : null;
+    costo_con_indirectos !== null && costo_con_indirectos > 0 && utilidad !== null
+      ? utilidad / costo_con_indirectos
+      : null;
 
   return {
     moneda: "MXN",
@@ -387,6 +508,10 @@ export function costear(
       ajustes: { total: totalAjustes, lineas: lineasAjustes }
     },
     costo,
+    indirectos_pct,
+    indirectos,
+    costo_con_indirectos,
+    utilidad_pct,
     ganancia,
     precio_sugerido,
     margen_sobre_precio,

@@ -120,7 +120,7 @@ export interface SeccionCosteo {
 }
 
 export interface PendienteCosteo {
-  tipo: 'sin_precio' | 'opcion_sin_costo' | 'modelo_sin_costos' | 'ganancia_no_definida' | 'variante_supuesta' | 'iva_gondola' | 'costo_no_factura';
+  tipo: 'sin_precio' | 'opcion_sin_costo' | 'modelo_sin_costos' | 'ganancia_no_definida' | 'indirectos_no_definidos' | 'variante_supuesta' | 'costo_no_factura' | 'costo_manual';
   detalle: string;
 }
 
@@ -134,6 +134,10 @@ export interface ResultadoCosteo {
     ajustes: SeccionCosteo;
   };
   costo: number;
+  indirectos_pct: number | null;
+  indirectos: number | null;
+  costo_con_indirectos: number | null;
+  utilidad_pct: number | null;
   ganancia: number | null;
   precio_sugerido: number | null;
   margen_sobre_precio: number | null;
@@ -141,6 +145,12 @@ export interface ResultadoCosteo {
   confianza: 'completa' | 'estimada' | 'incompleta';
   pendientes: PendienteCosteo[];
   secciones_faltantes?: ('acero' | 'kits' | 'mano_obra')[];
+}
+
+export interface OpcionMedidaCosteo {
+  grupo_clave: string;
+  opcion_clave: string;
+  medidas: Record<string, number> | null;
 }
 
 export interface DatosCosteo {
@@ -179,7 +189,11 @@ export interface DatosCosteo {
     costo_desde_producto?: boolean;
     producto_costo?: number | null;
   }[];
+  opciones_medidas?: OpcionMedidaCosteo[];
   grupos: GrupoOpcion[];
-  ganancia: number | null;
+  indirectos_pct?: number | null;
+  utilidad_pct?: number | null;
+  /** @deprecated Conservado solo por compatibilidad de tipo; el motor usa indirectos_pct y utilidad_pct */
+  ganancia?: number | null;
 }
 

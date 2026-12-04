@@ -758,6 +758,8 @@
         "regla": null
       }
     ],
+    "indirectos_pct": 0.025,
+    "utilidad_pct": 0.22,
     "ganancia": 100000
   },
   "gondola_hardox450": {
@@ -1512,6 +1514,8 @@
         "regla": null
       }
     ],
+    "indirectos_pct": 0.025,
+    "utilidad_pct": 0.22,
     "ganancia": 100000
   }
 }

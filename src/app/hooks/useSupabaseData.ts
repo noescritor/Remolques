@@ -5,6 +5,13 @@ import { toast } from 'sonner';
 // Remueve la barra final para evitar URLs duplicadas como //clientes
 import { BASE_URL } from '../utils/api';
 import { normalizarAjustes } from '../utils/ajustes';
+import {
+  cargarRecursosIndependientes,
+  actualizarErrorRecurso,
+  combinarErroresTrasReintento,
+  type ErrorCargaRecurso,
+  type RecursoCargable,
+} from '../utils/cargaDatosResiliente';
 
 const getHeaders = (token?: string) => ({
   'Content-Type': 'application/json',
@@ -20,7 +27,12 @@ const parseResponse = async (label: string, response: Response) => {
     throw new Error(`${label}: respuesta no JSON (${text.slice(0, 120) || 'vacía'})`);
   }
   if (!response.ok) {
-    throw new Error(`${label}: ${data?.error || data?.message || `Error ${response.status}`}`);
+    const detalle = data?.error || data?.message || `Error ${response.status}`;
+    const err: any = new Error(`${label}: ${detalle}`);
+    err.status = response.status;
+    err.codigo = data?.codigo;
+    err.detalle = detalle;
+    throw err;
   }
   return data;
 };
@@ -40,6 +52,33 @@ const sendJson = async (label: string, url: string, token: string | undefined, i
   });
   return parseResponse(label, response);
 };
+
+/**
+ * Normaliza los campos NUMERIC de Postgres (que PostgREST/pg puede serializar como string)
+ * a number en un solo lugar para toda la app.
+ */
+function normalizarProductoNumerico(p: any): Producto {
+  if (!p || typeof p !== 'object') return p;
+  const toNum = (v: unknown, fallback = 0): number => {
+    if (v === null || v === undefined || v === '') return fallback;
+    const n = Number(v);
+    return Number.isFinite(n) ? n : fallback;
+  };
+  const toOptNum = (v: unknown): number | null => {
+    if (v === null || v === undefined || v === '') return null;
+    const n = Number(v);
+    return Number.isFinite(n) ? n : null;
+  };
+  return {
+    ...p,
+    precio_unitario: toNum(p.precio_unitario, 0),
+    costo: p.costo === null || p.costo === undefined ? p.costo : toNum(p.costo, 0),
+    stock_actual: toNum(p.stock_actual, 0),
+    stock_reservado: toNum(p.stock_reservado, 0),
+    stock_minimo: toNum(p.stock_minimo, 0),
+    ultimo_costo_compra: toOptNum(p.ultimo_costo_compra),
+  };
+}
 
 export function useSupabaseData(token?: string) {
   const [organizacion, setOrganizacion] = useState<any>(null);
@@ -97,6 +136,8 @@ export function useSupabaseData(token?: string) {
   });
   const [loading, setLoading] = useState(true);
   const [serverError, setServerError] = useState<string | null>(null);
+  const [erroresCarga, setErroresCarga] = useState<ErrorCargaRecurso[]>([]);
+  const [reintentandoCarga, setReintentandoCarga] = useState(false);
   const [useLocalData, setUseLocalData] = useState(false);
   
 
@@ -254,7 +295,7 @@ export function useSupabaseData(token?: string) {
         const localNotas = localStorage.getItem('notas_simples');
         
         setClientes(localClientes ? JSON.parse(localClientes) : []);
-        setProductos(localProductos ? JSON.parse(localProductos) : []);
+        setProductos(localProductos ? JSON.parse(localProductos).map(normalizarProductoNumerico) : []);
         setCotizaciones(localCotizaciones ? JSON.parse(localCotizaciones) : []);
         setPagos(localPagos ? JSON.parse(localPagos) : []);
         const localProveedores = localStorage.getItem('proveedores');
@@ -296,13 +337,65 @@ export function useSupabaseData(token?: string) {
       const productosData = await fetchJson('productos', `${BASE_URL}/productos`, token);
       const cotizacionesData = await fetchJson('cotizaciones', `${BASE_URL}/cotizaciones`, token);
       const pagosData = await fetchJson('pagos', `${BASE_URL}/pagos`, token);
-        const ordenesData = await fetchJson('ordenes', `${BASE_URL}/ordenes-trabajo`, token).catch(() => []);
-        const lineasData = await fetchJson('lineas', `${BASE_URL}/produccion/lineas`, token).catch(() => []);
-        const fasesData = await fetchJson('fases', `${BASE_URL}/produccion/fases`, token).catch(() => []);
-        const presupuestosData = await fetchJson('presupuestos', `${BASE_URL}/presupuestos`, token).catch(() => []);
-      const proveedoresData = await fetchJson('proveedores', `${BASE_URL}/proveedores`, token).catch(() => []);
-      const comprasProveedorData = await fetchJson('compras-proveedor', `${BASE_URL}/compras-proveedor`, token).catch(() => []);
-      const eventosData = await fetchJson('cotizacion-eventos', `${BASE_URL}/cotizacion-eventos`, token).catch(() => []);
+
+      const recursosSecundarios: RecursoCargable<any>[] = [
+        {
+          clave: 'ordenes',
+          etiqueta: 'Órdenes de trabajo',
+          cargar: () => fetchJson('ordenes', `${BASE_URL}/ordenes-trabajo`, token),
+          onExito: (data) => setOrdenesTrabajo(Array.isArray(data) ? data : []),
+        },
+        {
+          clave: 'lineas',
+          etiqueta: 'Líneas de producción',
+          cargar: () => fetchJson('lineas', `${BASE_URL}/produccion/lineas`, token),
+          onExito: (data) => setLineasProducto(Array.isArray(data) ? data : []),
+        },
+        {
+          clave: 'fases',
+          etiqueta: 'Fases de producción',
+          cargar: () => fetchJson('fases', `${BASE_URL}/produccion/fases`, token),
+          onExito: (data) => setFasesProduccion(Array.isArray(data) ? data : []),
+        },
+        {
+          clave: 'presupuestos',
+          etiqueta: 'Presupuestos',
+          cargar: () => fetchJson('presupuestos', `${BASE_URL}/presupuestos`, token),
+          onExito: (data) => setPresupuestos(Array.isArray(data) ? data : []),
+        },
+        {
+          clave: 'proveedores',
+          etiqueta: 'Proveedores',
+          cargar: () => fetchJson('proveedores', `${BASE_URL}/proveedores`, token),
+          onExito: (data) => {
+            const arr = Array.isArray(data) ? data : [];
+            setProveedores(arr);
+            saveToLocalStorage('proveedores', arr);
+          },
+        },
+        {
+          clave: 'compras-proveedor',
+          etiqueta: 'Compras a proveedor',
+          cargar: () => fetchJson('compras-proveedor', `${BASE_URL}/compras-proveedor`, token),
+          onExito: (data) => {
+            const arr = Array.isArray(data) ? data : [];
+            setComprasProveedor(arr);
+            saveToLocalStorage('compras_proveedor', arr);
+          },
+        },
+        {
+          clave: 'cotizacion-eventos',
+          etiqueta: 'Eventos de cotizaciones',
+          cargar: () => fetchJson('cotizacion-eventos', `${BASE_URL}/cotizacion-eventos`, token),
+          onExito: (data) => {
+            const arr = Array.isArray(data) ? data : [];
+            setCotizacionEventos(arr);
+            saveToLocalStorage('cotizacion_eventos', arr);
+          },
+        },
+      ];
+      const erroresSecundarios = await cargarRecursosIndependientes(recursosSecundarios);
+      setErroresCarga(erroresSecundarios);
 
 
       const catProdRes = await fetch(`${import.meta.env.VITE_SUPABASE_URL}/rest/v1/categorias_producto?select=*&order=orden.asc`, { headers: { apikey: import.meta.env.VITE_SUPABASE_ANON_KEY, Authorization: `Bearer ${token}` }});
@@ -336,16 +429,9 @@ export function useSupabaseData(token?: string) {
 
       setOrganizacion(organizacionData);
       setClientes(Array.isArray(clientesData) ? clientesData : []);
-      setProductos(Array.isArray(productosData) ? productosData : []);
+      setProductos(Array.isArray(productosData) ? productosData.map(normalizarProductoNumerico) : []);
       setCotizaciones(Array.isArray(cotizacionesData) ? cotizacionesData : []);
       setPagos(Array.isArray(pagosData) ? pagosData : []);
-        setOrdenesTrabajo(Array.isArray(ordenesData) ? ordenesData : []);
-        setLineasProducto(Array.isArray(lineasData) ? lineasData : []);
-        setFasesProduccion(Array.isArray(fasesData) ? fasesData : []);
-        setPresupuestos(Array.isArray(presupuestosData) ? presupuestosData : []);
-      setProveedores(Array.isArray(proveedoresData) ? proveedoresData : []);
-      setComprasProveedor(Array.isArray(comprasProveedorData) ? comprasProveedorData : []);
-      setCotizacionEventos(Array.isArray(eventosData) ? eventosData : []);
 
       setAjustes(normalizarAjustes(ajustesData?.error ? ajustes : (ajustesData || ajustes)));
       setPlantillas(Array.isArray(plantillasData) ? plantillasData : []);
@@ -360,9 +446,6 @@ export function useSupabaseData(token?: string) {
       saveToLocalStorage('productos', productosData);
       saveToLocalStorage('cotizaciones', cotizacionesData);
       saveToLocalStorage('pagos', pagosData);
-      saveToLocalStorage('proveedores', proveedoresData);
-      saveToLocalStorage('compras_proveedor', comprasProveedorData);
-      saveToLocalStorage('cotizacion_eventos', eventosData);
 
       saveToLocalStorage('ajustes', ajustesData);
       saveToLocalStorage('notas_simples', notasData);
@@ -382,7 +465,7 @@ export function useSupabaseData(token?: string) {
         const localNotas = localStorage.getItem('notas_simples');
         
         setClientes(localClientes ? JSON.parse(localClientes) : []);
-        setProductos(localProductos ? JSON.parse(localProductos) : []);
+        setProductos(localProductos ? JSON.parse(localProductos).map(normalizarProductoNumerico) : []);
         setCotizaciones(localCotizaciones ? JSON.parse(localCotizaciones) : []);
         setPagos(localPagos ? JSON.parse(localPagos) : []);
         const localProveedores = localStorage.getItem('proveedores');
@@ -411,28 +494,114 @@ export function useSupabaseData(token?: string) {
 
   const ultimoRefrescoRef = useRef<number>(0);
 
+  const reintentarRecursosFallidos = useCallback(async () => {
+    if (!token || reintentandoCarga) return;
+    const claves = erroresCarga.map((e) => e.clave);
+    if (claves.length === 0) return;
+
+    setReintentandoCarga(true);
+    try {
+      const catalogo: Record<string, RecursoCargable<any>> = {
+        ordenes: {
+          clave: 'ordenes',
+          etiqueta: 'Órdenes de trabajo',
+          cargar: () => fetchJson('ordenes', `${BASE_URL}/ordenes-trabajo`, token),
+          onExito: (data) => setOrdenesTrabajo(Array.isArray(data) ? data : []),
+        },
+        lineas: {
+          clave: 'lineas',
+          etiqueta: 'Líneas de producción',
+          cargar: () => fetchJson('lineas', `${BASE_URL}/produccion/lineas`, token),
+          onExito: (data) => setLineasProducto(Array.isArray(data) ? data : []),
+        },
+        fases: {
+          clave: 'fases',
+          etiqueta: 'Fases de producción',
+          cargar: () => fetchJson('fases', `${BASE_URL}/produccion/fases`, token),
+          onExito: (data) => setFasesProduccion(Array.isArray(data) ? data : []),
+        },
+        presupuestos: {
+          clave: 'presupuestos',
+          etiqueta: 'Presupuestos',
+          cargar: () => fetchJson('presupuestos', `${BASE_URL}/presupuestos`, token),
+          onExito: (data) => setPresupuestos(Array.isArray(data) ? data : []),
+        },
+        proveedores: {
+          clave: 'proveedores',
+          etiqueta: 'Proveedores',
+          cargar: () => fetchJson('proveedores', `${BASE_URL}/proveedores`, token),
+          onExito: (data) => {
+            const arr = Array.isArray(data) ? data : [];
+            setProveedores(arr);
+            saveToLocalStorage('proveedores', arr);
+          },
+        },
+        'compras-proveedor': {
+          clave: 'compras-proveedor',
+          etiqueta: 'Compras a proveedor',
+          cargar: () => fetchJson('compras-proveedor', `${BASE_URL}/compras-proveedor`, token),
+          onExito: (data) => {
+            const arr = Array.isArray(data) ? data : [];
+            setComprasProveedor(arr);
+            saveToLocalStorage('compras_proveedor', arr);
+          },
+        },
+        'cotizacion-eventos': {
+          clave: 'cotizacion-eventos',
+          etiqueta: 'Eventos de cotizaciones',
+          cargar: () => fetchJson('cotizacion-eventos', `${BASE_URL}/cotizacion-eventos`, token),
+          onExito: (data) => {
+            const arr = Array.isArray(data) ? data : [];
+            setCotizacionEventos(arr);
+            saveToLocalStorage('cotizacion_eventos', arr);
+          },
+        },
+      };
+
+      const porReintentar = claves
+        .map((c) => catalogo[c])
+        .filter((r): r is RecursoCargable<any> => Boolean(r));
+
+      const nuevosErrores = await cargarRecursosIndependientes(porReintentar);
+      setErroresCarga((prev) => combinarErroresTrasReintento(prev, claves, nuevosErrores));
+    } finally {
+      setReintentandoCarga(false);
+    }
+  }, [token, erroresCarga, reintentandoCarga]);
+
   const refrescarCotizaciones = useCallback(async (forzar = false) => {
     if (!token || useLocalData) return;
     const ahora = Date.now();
     if (!forzar && ahora - ultimoRefrescoRef.current < 3000) return;
     ultimoRefrescoRef.current = ahora;
 
-    try {
-      const [cotizacionesData, eventosData] = await Promise.all([
-        fetchJson('cotizaciones', `${BASE_URL}/cotizaciones`, token),
-        fetchJson('cotizacion-eventos', `${BASE_URL}/cotizacion-eventos`, token).catch(() => null),
-      ]);
-      if (Array.isArray(cotizacionesData)) {
-        setCotizaciones(cotizacionesData);
-        saveToLocalStorage('cotizaciones', cotizacionesData);
-      }
-      if (Array.isArray(eventosData)) {
-        setCotizacionEventos(eventosData);
-        saveToLocalStorage('cotizacion_eventos', eventosData);
-      }
-    } catch (_error) {
-      // Refresco silencioso en segundo plano; no interrumpir la vista actual
-    }
+    const errores = await cargarRecursosIndependientes([
+      {
+        clave: 'cotizaciones',
+        etiqueta: 'Cotizaciones',
+        cargar: () => fetchJson('cotizaciones', `${BASE_URL}/cotizaciones`, token),
+        onExito: (cotizacionesData) => {
+          if (Array.isArray(cotizacionesData)) {
+            setCotizaciones(cotizacionesData);
+            saveToLocalStorage('cotizaciones', cotizacionesData);
+          }
+        },
+      },
+      {
+        clave: 'cotizacion-eventos',
+        etiqueta: 'Eventos de cotizaciones',
+        cargar: () => fetchJson('cotizacion-eventos', `${BASE_URL}/cotizacion-eventos`, token),
+        onExito: (eventosData) => {
+          if (Array.isArray(eventosData)) {
+            setCotizacionEventos(eventosData);
+            saveToLocalStorage('cotizacion_eventos', eventosData);
+          }
+        },
+      },
+    ]);
+
+    const errEventos = errores.find((e) => e.clave === 'cotizacion-eventos') || null;
+    setErroresCarga((prev) => actualizarErrorRecurso(prev, 'cotizacion-eventos', errEventos));
   }, [token, useLocalData]);
 
   useEffect(() => {
@@ -520,7 +689,20 @@ export function useSupabaseData(token?: string) {
         method: 'PUT',
         body: JSON.stringify(compra)
       });
-      setComprasProveedor(prev => prev.map(c => c.id === id ? resultado : c));
+      setComprasProveedor(prev =>
+        prev.map(c => (c.id === id ? { ...c, ...resultado, items: resultado?.items ?? c.items } : c))
+      );
+      if (compra.estado === 'Recibida') {
+        try {
+          const productosActualizados = await fetchJson('productos', `${BASE_URL}/productos`, token);
+          if (Array.isArray(productosActualizados)) {
+            setProductos(productosActualizados.map(normalizarProductoNumerico));
+            saveToLocalStorage('productos', productosActualizados);
+          }
+        } catch (refreshErr) {
+          console.warn('No se pudo refrescar productos tras recibir compra:', refreshErr);
+        }
+      }
       return resultado;
     } catch (error) {
       console.error('Error updating compra_proveedor:', error);
@@ -728,8 +910,9 @@ export function useSupabaseData(token?: string) {
         method: 'POST',
         body: JSON.stringify(producto)
       });
-      setProductos(prev => [...prev, resultado]);
-      return resultado;
+      const normalizado = normalizarProductoNumerico(resultado);
+      setProductos(prev => [...prev, normalizado]);
+      return normalizado;
     } catch (error) {
       console.error('Error creating producto:', error);
       throw error;
@@ -764,8 +947,9 @@ export function useSupabaseData(token?: string) {
         method: 'PUT',
         body: JSON.stringify(producto)
       });
-      setProductos(prev => prev.map(p => p.id === id ? resultado : p));
-      return resultado;
+      const normalizado = normalizarProductoNumerico(resultado);
+      setProductos(prev => prev.map(p => p.id === id ? normalizado : p));
+      return normalizado;
     } catch (error) {
       console.error('Error updating producto:', error);
       throw error;
@@ -1150,7 +1334,9 @@ export function useSupabaseData(token?: string) {
   const obtenerMovimientosInventario = async (): Promise<MovimientoInventario[]> => {
     try {
       const data = await fetchJson('obtener movimientos inventario', `${BASE_URL}/inventario/movimientos`, token);
-      return data;
+      return Array.isArray(data)
+        ? data.map((m: any) => ({ ...m, cantidad: Number(m.cantidad ?? 0) }))
+        : [];
     } catch (error) {
       console.error('Error fetching movimientos:', error);
       throw error;
@@ -1235,9 +1421,26 @@ export function useSupabaseData(token?: string) {
           method: 'POST',
           body: JSON.stringify({ force })
         });
-      // Volver a cargar para traer las relaciones (cliente, cotizacion)
-      const ordenesReq = await fetchJson('ordenes', `${BASE_URL}/ordenes-trabajo`, token).catch(() => []);
-      setOrdenesTrabajo(Array.isArray(ordenesReq) ? ordenesReq : []);
+      // Volver a cargar para traer las relaciones (cliente, cotizacion) sin borrar datos previos si falla
+      try {
+        const ordenesReq = await fetchJson('ordenes', `${BASE_URL}/ordenes-trabajo`, token);
+        if (Array.isArray(ordenesReq)) {
+          setOrdenesTrabajo(ordenesReq);
+        }
+        setErroresCarga((prev) => actualizarErrorRecurso(prev, 'ordenes', null));
+      } catch (refetchErr: any) {
+        const mensaje = refetchErr instanceof Error ? refetchErr.message : 'No se pudieron actualizar las órdenes de trabajo';
+        setErroresCarga((prev) =>
+          actualizarErrorRecurso(prev, 'ordenes', {
+            clave: 'ordenes',
+            etiqueta: 'Órdenes de trabajo',
+            mensaje,
+          })
+        );
+        toast.warning('Órdenes generadas, pero no se pudo refrescar la lista', {
+          description: mensaje,
+        });
+      }
       return results;
     } catch (error) {
       console.error('Error generating ordenes:', error);
@@ -1384,6 +1587,9 @@ export function useSupabaseData(token?: string) {
     eliminarPresupuesto,
 
     // Utilities
+    erroresCarga,
+    reintentandoCarga,
+    reintentarRecursosFallidos,
     loadData
   };
 }

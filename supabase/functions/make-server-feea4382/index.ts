@@ -13,6 +13,7 @@ import { costear, validarAjustes } from "./motor/costeo.ts";
 import { generarPresupuestoDesdeCosteo } from "./motor/presupuesto_desde_costeo.ts";
 import { generarPresupuestoDeCotizacion, ejecutarAprobacionCotizacion, generarPresupuestoAlAprobar } from "./motor/generar_presupuesto_cotizacion.ts";
 import { aprobarPorPortal, rechazarPorPortal, solicitarCambiosPorPortal } from "./motor/portal_aprobacion.ts";
+import { construirRespuestaPortalPublico, esRutaPublicaPortalOHealth } from "./motor/portal_publico.ts";
 import {
   generarOrdenesDeCotizacion,
   actualizarOrdenTrabajoSegura,
@@ -40,6 +41,21 @@ import {
   obtenerHistorialAcero
 } from "./motor/acero.ts";
 import {
+  obtenerPropuestaAceroCfdi,
+  aplicarPreciosAceroCfdi,
+  renombrarProveedorAcero,
+  listarCatalogoAlias,
+  eliminarCatalogoAlias,
+  AceroCfdiError
+} from "./motor/acero_cfdi.ts";
+import {
+  obtenerPropuestaRecepcionAlmacen,
+  recibirFacturaAlmacen,
+  listarRecepcionesAlmacen,
+  anularRecepcionAlmacen,
+  AlmacenRecepcionError
+} from "./motor/almacen_recepcion.ts";
+import {
   obtenerMatrizProduccion,
   actualizarFaseMotor,
   actualizarPlaneacionMotor,
@@ -48,6 +64,39 @@ import {
   crearOrdenManualMotor,
   sembrarTableroMotor,
 } from "./motor/tablero_produccion.ts";
+import {
+  CuentasPermisosError,
+  exigirSuperAdminOrgPrincipal,
+  crearInvitacionSegura,
+  eliminarInvitacionSegura,
+  listarEquipoOrganizacion,
+  eliminarClienteSeguro,
+} from "./motor/cuentas_permisos.ts";
+import {
+  EquiposGestionError,
+  cancelarOrdenTrabajoMotor,
+  reactivarOrdenTrabajoMotor,
+  cambiarClienteOrdenTrabajoMotor,
+  listarOrdenesTrabajoMotor,
+  listarCambiosOrdenMotor,
+} from "./motor/equipos_gestion.ts";
+import {
+  AceroKilosError,
+  obtenerReporteKilosAceroMotor,
+} from "./motor/acero_kilos.ts";
+import {
+  PendientesCompletarError,
+  obtenerPendientesCompletar,
+} from "./motor/pendientes_completar.ts";
+import {
+  ProveedoresPagosError,
+  listarProveedoresMotor,
+  crearProveedorMotor,
+  actualizarProveedorMotor,
+  eliminarProveedorMotor,
+  listarPagosProveedorMotor,
+  crearPagoProveedorMotor,
+} from "./motor/proveedores_pagos.ts";
 import {
   CalidadError,
   listarPlantillasCalidad,
@@ -134,6 +183,51 @@ import {
   obtenerReporteFacturacion,
 } from "./motor/cuentas_por_pagar.ts";
 import {
+  registrarPagoProveedorMotor,
+  reaplicarPagoProveedorMotor,
+  anularPagoProveedorMotor,
+  previsualizarImportacionPagosMotor,
+  importarPagosProveedorMotor,
+  importarComplementosPagoMotor,
+  obtenerConciliacionGeneralMotor,
+  obtenerDetalleConciliacionProveedorMotor,
+  marcarMetodoPagoFacturaMotor,
+} from "./motor/conciliacion_cxp.ts";
+import {
+  registrarNotaCreditoMotor,
+  aplicarNotaCreditoMotor,
+  cancelarNotaCreditoMotor,
+  importarNotasCreditoXMLMotor,
+  listarNotasCreditoMotor,
+  listarCuentasBancariasProveedorMotor,
+  guardarCuentaBancariaProveedorMotor,
+  eliminarCuentaBancariaProveedorMotor,
+  obtenerMapeosBancoMotor,
+  guardarMapeoBancoMotor,
+  importarMovimientosBancariosMotor,
+  listarMovimientosBancariosMotor,
+  asignarMovimientoBancarioMotor,
+  descartarMovimientoBancarioMotor,
+  sugerirNotasRemisionParaXmlMotor,
+  convertirNotaRemisionAFacturaMotor,
+  obtenerComplementosPorPedirMotor,
+} from "./motor/conciliacion_cxp_bloque2.ts";
+import {
+  crearRespaldoNotaMotor,
+  vincularFacturaComoRespaldoMotor,
+  desvincularRespaldoNotaMotor,
+  obtenerPosiblesDuplicadosNotasMotor,
+  obtenerFacturasPorPedirMotor,
+  obtenerSaldoAFavorProveedorMotor,
+  aplicarSaldoAFavorADocumentoMotor,
+  dejarPagoComoAnticipoMotor,
+  listarDevolucionesProveedorMotor,
+  crearDevolucionProveedorMotor,
+  marcarDevolucionRepuestaMotor,
+  descontarDevolucionProveedorMotor,
+  religarComplementosHuerfanosMotor,
+} from "./motor/conciliacion_cxp_bloque3.ts";
+import {
   listarDespieceOT,
   generarDespieceOT,
   registrarEntrega,
@@ -154,6 +248,27 @@ import {
   listarProductosPaginados,
   obtenerCatalogoCotizador,
 } from "./motor/catalogo_productos.ts";
+import {
+  ComprasRecepcionError,
+  crearCompraProveedorMotor,
+  actualizarCompraProveedorMotor,
+} from "./motor/compras_recepcion.ts";
+import {
+  ProyectosError,
+  listarProyectosMotor,
+  obtenerDetalleProyectoMotor,
+  obtenerBitacoraProyectoMotor,
+  crearProyectoMotor,
+  actualizarProyectoMotor,
+  cambiarEstadoProyectoMotor,
+  moverEquipoProyectoMotor,
+  fusionarProyectosMotor,
+  asociarCotizacionProyectoMotor,
+  asociarCompraProyectoMotor,
+  asociarFacturaProveedorProyectoMotor,
+  registrarFacturaClienteMotor,
+  cancelarFacturaClienteMotor,
+} from "./motor/proyectos.ts";
 
 import { Cliente, Cotizacion, ItemCotizacion, Producto, EstadoCotizacion, Ajustes, Pago, Plantilla } from "../../../src/app/types/index.ts";
 
@@ -345,25 +460,39 @@ app.get("/portal/:token", async (c) => {
     const supabase = getServiceClient();
     const { data, error } = await supabase
       .from("cotizaciones")
-      .select("*, items:items_cotizacion(*), cliente:clientes(*)")
+      .select(
+        "organizacion_id, folio, fecha, estado, validez_dias, descripcion, nota, con_factura, subtotal, iva, total, token_expira_en, items:items_cotizacion(id, producto_id, posicion, cantidad, unidad, descripcion, precio_unitario, total_item, iva_item, numero_proyecto, incluir_setup, meses_cobrados, asientos_extra, metadata), cliente:clientes(nombre_razon_social, nombre_contacto, correo, telefono, ciudad, estado)"
+      )
       .eq("token_publico", token)
       .single();
     if (error || !data) return c.json({ error: "Cotización no encontrada o token inválido." }, 404);
     if (data.token_expira_en && new Date(data.token_expira_en) < new Date()) {
       return c.json({ error: "Este link ha expirado." }, 410);
     }
-    // Incluir ajustes de empresa para el PDF público
+    // Incluir ajustes públicos de empresa para el PDF del portal
     const { data: ajustesRow } = await supabase
       .from("ajustes")
       .select("data")
       .eq("id", data.organizacion_id)
       .single();
-    // Incluir productos de la organización para el template Moodboard
-    const { data: productosData } = await supabase
-      .from("productos")
-      .select("*")
-      .eq("organizacion_id", data.organizacion_id);
-    return c.json({ ...data, ajustes: ajustesRow?.data || {}, productos: productosData || [] });
+    // Incluir solo los productos usados en las partidas de esta cotización
+    const productoIds = Array.from(
+      new Set(
+        (Array.isArray(data.items) ? data.items : [])
+          .map((it: any) => it?.producto_id)
+          .filter((id: any): id is string => typeof id === "string" && id.trim().length > 0),
+      ),
+    );
+    let productosData: any[] = [];
+    if (productoIds.length > 0) {
+      const { data: prods } = await supabase
+        .from("productos")
+        .select("id, nombre, tipo, descripcion, servicio")
+        .eq("organizacion_id", data.organizacion_id)
+        .in("id", productoIds);
+      productosData = prods || [];
+    }
+    return c.json(construirRespuestaPortalPublico(data, ajustesRow?.data, productosData));
   } catch (e) {
     return c.json({ error: "Error interno" }, 500);
   }
@@ -473,7 +602,7 @@ app.post("/cotizaciones/:id/generar-token-portal", async (c) => {
 });
 
 const authMiddleware = async (c: any, next: any) => {
-  if (c.req.path.endsWith("/health") || c.req.path.includes("/portal/")) {
+  if (esRutaPublicaPortalOHealth(c.req.method, c.req.path)) {
     return next();
   }
 
@@ -854,6 +983,145 @@ app.get("/acero/historial", async (c) => {
     return c.json(data);
   } catch (error: any) {
     return c.json({ error: error.message }, 500);
+  }
+});
+
+// --- ACERO DESDE XML CFDI, RENOMBRE DE PROVEEDORES Y ALIAS (Bloque F) ---
+
+app.get("/acero/cfdi/:facturaId/propuesta", async (c) => {
+  try {
+    const supabase = c.get("supabase") as any;
+    const orgId = c.get("organizacionId");
+    const facturaId = c.req.param("facturaId");
+    const proveedorQuery = c.req.query("proveedor") || undefined;
+    const data = await obtenerPropuestaAceroCfdi(supabase, orgId, facturaId, proveedorQuery);
+    return c.json(data);
+  } catch (error: any) {
+    const status = error instanceof AceroCfdiError ? error.status : (error.status || 500);
+    return c.json({ error: error.message || "Error al generar propuesta", codigo: error.codigo }, status);
+  }
+});
+
+app.post("/acero/cfdi/:facturaId/aplicar", async (c) => {
+  try {
+    const orgId = c.get("organizacionId");
+    const user = c.get("user");
+    const adminClient = getServiceClient();
+    const facturaId = c.req.param("facturaId");
+    const payload = await c.req.json().catch(() => ({}));
+    const lineas = Array.isArray(payload?.lineas) ? payload.lineas : [];
+    const data = await aplicarPreciosAceroCfdi(adminClient, orgId, user?.id || null, facturaId, lineas);
+    return c.json(data);
+  } catch (error: any) {
+    const status = error instanceof AceroCfdiError ? error.status : (error.status || 400);
+    return c.json({ error: error.message || "Error al aplicar precios", codigo: error.codigo }, status);
+  }
+});
+
+app.post("/acero/proveedores/renombrar", async (c) => {
+  try {
+    const orgId = c.get("organizacionId");
+    const adminClient = getServiceClient();
+    const payload = await c.req.json().catch(() => ({}));
+    const de = payload?.de ?? payload?.nombre_actual;
+    const a = payload?.a ?? payload?.nombre_nuevo;
+    const data = await renombrarProveedorAcero(adminClient, orgId, de, a);
+    return c.json(data);
+  } catch (error: any) {
+    const status = error instanceof AceroCfdiError ? error.status : (error.status || 400);
+    return c.json({ error: error.message || "Error al renombrar proveedor", codigo: error.codigo }, status);
+  }
+});
+
+app.get("/catalogo-alias", async (c) => {
+  try {
+    const supabase = c.get("supabase") as any;
+    const orgId = c.get("organizacionId");
+    const destinoTipo = c.req.query("destino_tipo") || undefined;
+    const data = await listarCatalogoAlias(supabase, orgId, destinoTipo);
+    return c.json(data);
+  } catch (error: any) {
+    const status = error instanceof AceroCfdiError ? error.status : (error.status || 500);
+    return c.json({ error: error.message || "Error al consultar alias" }, status);
+  }
+});
+
+app.delete("/catalogo-alias/:id", async (c) => {
+  try {
+    const orgId = c.get("organizacionId");
+    const adminClient = getServiceClient();
+    const id = c.req.param("id");
+    const data = await eliminarCatalogoAlias(adminClient, orgId, id);
+    return c.json(data);
+  } catch (error: any) {
+    const status = error instanceof AceroCfdiError ? error.status : (error.status || 400);
+    return c.json({ error: error.message || "Error al eliminar alias" }, status);
+  }
+});
+
+// --- RECEPCIÓN DE FACTURA EN ALMACÉN (Bloque G) ---
+
+app.get("/almacen/facturas/:facturaId/propuesta", async (c) => {
+  try {
+    const supabase = c.get("supabase") as any;
+    const orgId = c.get("organizacionId");
+    const facturaId = c.req.param("facturaId");
+    const data = await obtenerPropuestaRecepcionAlmacen(supabase, orgId, facturaId);
+    return c.json(data);
+  } catch (error: any) {
+    const status = error instanceof AlmacenRecepcionError ? error.status : (error.status || 500);
+    return c.json({ error: error.message || "Error al generar propuesta de almacén", codigo: error.codigo }, status);
+  }
+});
+
+app.post("/almacen/facturas/:facturaId/recibir", async (c) => {
+  try {
+    const orgId = c.get("organizacionId");
+    const user = c.get("user");
+    const adminClient = getServiceClient();
+    const facturaId = c.req.param("facturaId");
+    const payload = await c.req.json().catch(() => ({}));
+    const lineas = Array.isArray(payload?.lineas) ? payload.lineas : [];
+    const confirmoDoble = Boolean(payload?.confirmo_doble);
+    const notas = payload?.notas ?? null;
+    const data = await recibirFacturaAlmacen(adminClient, orgId, user?.id || null, facturaId, lineas, confirmoDoble, notas);
+    return c.json(data, 201);
+  } catch (error: any) {
+    const status = error instanceof AlmacenRecepcionError ? error.status : (error.status || 400);
+    return c.json({ error: error.message || "Error al recibir factura en almacén", codigo: error.codigo }, status);
+  }
+});
+
+app.get("/almacen/recepciones", async (c) => {
+  try {
+    const supabase = c.get("supabase") as any;
+    const orgId = c.get("organizacionId");
+    const data = await listarRecepcionesAlmacen(supabase, orgId, {
+      facturaId: c.req.query("factura_id") || undefined,
+      productoId: c.req.query("producto_id") || undefined,
+      estado: c.req.query("estado") || undefined,
+      limite: c.req.query("limite") ? Number(c.req.query("limite")) : undefined,
+      offset: c.req.query("offset") ? Number(c.req.query("offset")) : undefined,
+    });
+    return c.json(data);
+  } catch (error: any) {
+    const status = error instanceof AlmacenRecepcionError ? error.status : (error.status || 500);
+    return c.json({ error: error.message || "Error al listar recepciones de almacén" }, status);
+  }
+});
+
+app.post("/almacen/recepciones/:id/anular", async (c) => {
+  try {
+    const orgId = c.get("organizacionId");
+    const user = c.get("user");
+    const adminClient = getServiceClient();
+    const id = c.req.param("id");
+    const payload = await c.req.json().catch(() => ({}));
+    const data = await anularRecepcionAlmacen(adminClient, orgId, user?.id || null, id, payload?.motivo || "");
+    return c.json(data);
+  } catch (error: any) {
+    const status = error instanceof AlmacenRecepcionError ? error.status : (error.status || 400);
+    return c.json({ error: error.message || "Error al anular recepción de almacén", codigo: error.codigo }, status);
   }
 });
 
@@ -1815,13 +2083,19 @@ app.put("/clientes/:id", async (c) => {
 
 app.delete("/clientes/:id", async (c) => {
   try {
-    const supabase = c.get("supabase") as SupabaseClient;
+    const supabase = c.get("supabase") as any;
+    const orgId = (c as any).get("organizacionId") as string;
     const id = c.req.param('id');
 
-    const { error } = await supabase.from('clientes').delete().eq('id', id);
-    if (error) throw error;
-    return c.json({ success: true });
-  } catch (error) {
+    const resultado = await eliminarClienteSeguro(supabase, {
+      orgId,
+      clienteId: id,
+    });
+    return c.json(resultado);
+  } catch (error: any) {
+    if (error instanceof CuentasPermisosError) {
+      return c.json({ error: error.message, codigo: error.codigo }, error.status as any);
+    }
     console.error('[make-server] Error deleting cliente:', error);
     return c.json({ error: 'Error deleting cliente' }, 500);
   }
@@ -2926,34 +3200,15 @@ app.get("/productos/:id/historial-precios", async (c) => {
 app.get("/equipo", async (c) => {
   try {
     const supabase = c.get("supabase") as SupabaseClient;
+    void supabase;
     const orgId = c.get("organizacionId");
-
-    // Obtenemos los perfiles
-    const { data: perfiles, error } = await supabase
-      .from('perfiles_organizacion')
-      .select('*')
-      .eq('organizacion_id', orgId);
-    
-    if (error) throw error;
-
-    // Necesitamos los emails, que están en auth.users (solo accesible con service role)
     const adminSupabase = getServiceClient();
-    
-    // Obtenemos todos los usuarios para mapear el email
-    const { data: authUsers, error: authError } = await adminSupabase.auth.admin.listUsers();
-    
-    if (authError) throw authError;
-
-    const equipoConEmails = perfiles.map(p => {
-      const user = authUsers.users.find(u => u.id === p.usuario_id);
-      return {
-        ...p,
-        email: user?.email || 'Usuario Desconocido'
-      };
-    });
-
+    const equipoConEmails = await listarEquipoOrganizacion(adminSupabase, orgId);
     return c.json(equipoConEmails);
-  } catch (error) {
+  } catch (error: any) {
+    if (error instanceof CuentasPermisosError) {
+      return c.json({ error: error.message, codigo: error.codigo }, error.status as any);
+    }
     console.error("[make-server] Error fetching equipo:", error);
     return c.json({ error: "Error fetching equipo" }, 500);
   }
@@ -2980,26 +3235,23 @@ app.get("/invitaciones", async (c) => {
 app.post("/invitaciones", async (c) => {
   try {
     const supabase = c.get("supabase") as SupabaseClient;
+    void supabase;
     const orgId = c.get("organizacionId");
     const user = c.get("user");
-    const { email, rol } = await c.req.json();
+    const { email, rol } = await c.req.json().catch(() => ({}));
+    const adminClient = getServiceClient();
 
-    if (!email || !rol) return c.json({ error: "Email y rol son requeridos" }, 400);
-
-    const { data, error } = await supabase
-      .from('invitaciones_equipo')
-      .insert({
-        organizacion_id: orgId,
-        email: email.toLowerCase(),
-        rol,
-        invitado_por: user.id
-      })
-      .select()
-      .single();
-
-    if (error) throw error;
+    const data = await crearInvitacionSegura(adminClient, {
+      orgId,
+      usuarioId: user?.id || null,
+      email,
+      rol,
+    });
     return c.json(data);
-  } catch (error) {
+  } catch (error: any) {
+    if (error instanceof CuentasPermisosError) {
+      return c.json({ error: error.message, codigo: error.codigo }, error.status as any);
+    }
     console.error("[make-server] Error creating invitacion:", error);
     return c.json({ error: "Error creating invitacion" }, 500);
   }
@@ -3008,16 +3260,22 @@ app.post("/invitaciones", async (c) => {
 app.delete("/invitaciones/:id", async (c) => {
   try {
     const supabase = c.get("supabase") as SupabaseClient;
+    void supabase;
+    const orgId = c.get("organizacionId");
+    const user = c.get("user");
     const id = c.req.param("id");
+    const adminClient = getServiceClient();
 
-    const { error } = await supabase
-      .from('invitaciones_equipo')
-      .delete()
-      .eq('id', id);
-
-    if (error) throw error;
-    return c.json({ success: true });
-} catch (error) {
+    const res = await eliminarInvitacionSegura(adminClient, {
+      orgId,
+      usuarioId: user?.id || null,
+      invitacionId: id,
+    });
+    return c.json(res);
+  } catch (error: any) {
+    if (error instanceof CuentasPermisosError) {
+      return c.json({ error: error.message, codigo: error.codigo }, error.status as any);
+    }
     console.error("[make-server] Error deleting invitacion:", error);
     return c.json({ error: "Error deleting invitacion" }, 500);
   }
@@ -3027,21 +3285,24 @@ const ORG_PRINCIPAL_ID = "00000000-0000-0000-0000-000000000001";
 
 app.post("/organizaciones/crear-con-invitacion", async (c) => {
   try {
+    const supabase = c.get("supabase") as SupabaseClient;
+    void supabase;
     const user = c.get("user");
     const currentOrgId = c.get("organizacionId");
+    const adminClient = getServiceClient();
 
-    // Restringir a la Organización Principal (Super-Admin)
-    if (currentOrgId !== ORG_PRINCIPAL_ID) {
-      return c.json({ error: "No autorizado. Solo la Organización Principal puede crear nuevas organizaciones." }, 403);
-    }
+    // Restringir a admin/propietario de la Organización Principal (Super-Admin)
+    await exigirSuperAdminOrgPrincipal(adminClient, {
+      orgId: currentOrgId,
+      usuarioId: user?.id || null,
+      orgPrincipalId: ORG_PRINCIPAL_ID,
+    });
 
     const { nombre, email } = await c.req.json();
 
     if (!nombre || !email) {
       return c.json({ error: "Nombre de organización y correo son requeridos" }, 400);
     }
-
-    const adminClient = getServiceClient();
 
     // 1. Crear la nueva organización
     const { data: org, error: orgError } = await adminClient
@@ -3095,6 +3356,9 @@ app.post("/organizaciones/crear-con-invitacion", async (c) => {
 
     return c.json({ success: true, organizacion: org, invitacion: inv });
   } catch (error: any) {
+    if (error instanceof CuentasPermisosError) {
+      return c.json({ error: error.message, codigo: error.codigo }, error.status as any);
+    }
     console.error("[make-server] Error in /organizaciones/crear-con-invitacion:", error);
     return c.json({ error: error.message || "Error al crear la organización y la invitación" }, 500);
   }
@@ -3120,15 +3384,21 @@ app.get("/organizacion", async (c) => {
   }
 });
 
-// Listar todas las organizaciones (Solo Super-Admin)
+// Listar todas las organizaciones (Solo Super-Admin: Org Principal + rol admin/propietario)
 app.get("/organizaciones", async (c) => {
   try {
+    const supabase = c.get("supabase") as SupabaseClient;
+    void supabase;
     const currentOrgId = c.get("organizacionId");
-    if (currentOrgId !== ORG_PRINCIPAL_ID) {
-      return c.json({ error: "No autorizado." }, 403);
-    }
-
+    const user = c.get("user");
     const adminClient = getServiceClient();
+
+    await exigirSuperAdminOrgPrincipal(adminClient, {
+      orgId: currentOrgId,
+      usuarioId: user?.id || null,
+      orgPrincipalId: ORG_PRINCIPAL_ID,
+    });
+
     const { data, error } = await adminClient
       .from("organizaciones")
       .select("*")
@@ -3137,18 +3407,28 @@ app.get("/organizaciones", async (c) => {
     if (error) throw error;
     return c.json(data);
   } catch (error: any) {
+    if (error instanceof CuentasPermisosError) {
+      return c.json({ error: error.message, codigo: error.codigo }, error.status as any);
+    }
     console.error("[make-server] Error fetching /organizaciones:", error);
     return c.json({ error: error.message || "Error al obtener las organizaciones" }, 500);
   }
 });
 
-// Actualizar módulos de una organización (Solo Super-Admin)
+// Actualizar módulos de una organización (Solo Super-Admin: Org Principal + rol admin/propietario)
 app.put("/organizaciones/:id/modulos", async (c) => {
   try {
+    const supabase = c.get("supabase") as SupabaseClient;
+    void supabase;
     const currentOrgId = c.get("organizacionId");
-    if (currentOrgId !== ORG_PRINCIPAL_ID) {
-      return c.json({ error: "No autorizado." }, 403);
-    }
+    const user = c.get("user");
+    const adminClient = getServiceClient();
+
+    await exigirSuperAdminOrgPrincipal(adminClient, {
+      orgId: currentOrgId,
+      usuarioId: user?.id || null,
+      orgPrincipalId: ORG_PRINCIPAL_ID,
+    });
 
     const id = c.req.param("id");
     const { modulos } = await c.req.json();
@@ -3157,7 +3437,6 @@ app.put("/organizaciones/:id/modulos", async (c) => {
       return c.json({ error: "Módulos son requeridos" }, 400);
     }
 
-    const adminClient = getServiceClient();
     const { data, error } = await adminClient
       .from("organizaciones")
       .update({ modulos })
@@ -3168,6 +3447,9 @@ app.put("/organizaciones/:id/modulos", async (c) => {
     if (error) throw error;
     return c.json(data);
   } catch (error: any) {
+    if (error instanceof CuentasPermisosError) {
+      return c.json({ error: error.message, codigo: error.codigo }, error.status as any);
+    }
     console.error("[make-server] Error updating /organizaciones/:id/modulos:", error);
     return c.json({ error: error.message || "Error al actualizar los módulos" }, 500);
   }
@@ -3262,64 +3544,69 @@ app.delete("/notas/:id", async (c) => {
 
 app.get("/proveedores", async (c) => {
   try {
-    const supabase = c.get("supabase") as SupabaseClient;
-    const orgId = c.get("organizacionId");
-    const { data, error } = await supabase
-      .from("proveedores")
-      .select("*")
-      .eq("organizacion_id", orgId)
-      .order("created_at", { ascending: false });
-    if (error) throw error;
+    const supabase = c.get("supabase") as any;
+    const orgId = c.get("organizacionId") as string;
+    const soloActivos = c.req.query("solo_activos");
+    const soloAcero = c.req.query("solo_acero");
+    const data = await listarProveedoresMotor(supabase, orgId, {
+      solo_activos: soloActivos,
+      solo_acero: soloAcero,
+    });
     return c.json(data);
   } catch (error: any) {
-    return c.json({ error: error.message }, 500);
+    if (error instanceof ProveedoresPagosError) {
+      return c.json({ error: error.message, codigo: error.codigo }, error.status as any);
+    }
+    return c.json({ error: error?.message || "No se pudieron consultar los proveedores." }, 500);
   }
 });
 
 app.post("/proveedores", async (c) => {
   try {
-    const supabase = c.get("supabase") as SupabaseClient;
-    const orgId = c.get("organizacionId");
+    const supabase = c.get("supabase") as any;
+    const orgId = c.get("organizacionId") as string;
     const payload = await c.req.json();
-    const { data, error } = await supabase
-      .from("proveedores")
-      .insert({ ...payload, organizacion_id: orgId })
-      .select()
-      .single();
-    if (error) throw error;
+    const data = await crearProveedorMotor(supabase, orgId, payload);
     return c.json(data);
   } catch (error: any) {
-    return c.json({ error: error.message }, 500);
+    if (error instanceof ProveedoresPagosError) {
+      return c.json({ error: error.message, codigo: error.codigo }, error.status as any);
+    }
+    return c.json({ error: error?.message || "No se pudo crear el proveedor." }, 500);
   }
 });
 
 app.put("/proveedores/:id", async (c) => {
   try {
-    const supabase = c.get("supabase") as SupabaseClient;
+    const supabase = c.get("supabase") as any;
+    const orgId = c.get("organizacionId") as string;
     const id = c.req.param("id");
     const payload = await c.req.json();
-    const { data, error } = await supabase
-      .from("proveedores")
-      .update(payload)
-      .eq("id", id)
-      .select()
-      .single();
-    if (error) throw error;
+    const data = await actualizarProveedorMotor(supabase, orgId, id, payload);
     return c.json(data);
   } catch (error: any) {
-    return c.json({ error: error.message }, 500);
+    if (error instanceof ProveedoresPagosError) {
+      return c.json({ error: error.message, codigo: error.codigo }, error.status as any);
+    }
+    return c.json({ error: error?.message || "No se pudo actualizar el proveedor." }, 500);
   }
 });
 
 app.delete("/proveedores/:id", async (c) => {
   try {
-    const supabase = c.get("supabase") as SupabaseClient;
+    const supabase = c.get("supabase") as any;
+    const orgId = c.get("organizacionId") as string;
     const id = c.req.param("id");
-    const { error } = await supabase.from("proveedores").delete().eq("id", id);
-    if (error) throw error;
-    return c.json({ success: true });
+    const data = await eliminarProveedorMotor(supabase, orgId, id);
+    return c.json(data);
   } catch (error: any) {
-    return c.json({ error: error.message }, 500);
+    if (error instanceof ProveedoresPagosError) {
+      return c.json(
+        { error: error.message, codigo: error.codigo, ...(error.detalles || {}) },
+        error.status as any
+      );
+    }
+    return c.json({ error: error?.message || "No se pudo eliminar el proveedor." }, 500);
   }
 });
 
@@ -3344,191 +3631,87 @@ app.get("/compras-proveedor", async (c) => {
 app.post("/compras-proveedor", async (c) => {
   try {
     const supabase = c.get("supabase") as SupabaseClient;
+    const serviceClient = getServiceClient();
     const orgId = c.get("organizacionId");
+    const userId = c.get("user")?.id || null;
     const payload = await c.req.json();
-    
-    const { items, ...compraData } = payload;
-    compraData.organizacion_id = orgId;
-    
-    // Generar folio MAX+1
-    const { data: maxFolio } = await supabase
-      .from("compras_proveedor")
-      .select("folio")
-      .eq("organizacion_id", orgId)
-      .order("created_at", { ascending: false })
-      .limit(1);
-    
-    let nextNum = 1;
-    if (maxFolio && maxFolio.length > 0 && maxFolio[0].folio) {
-       const match = maxFolio[0].folio.match(/\d+$/);
-       if (match) nextNum = parseInt(match[0], 10) + 1;
-    }
-    compraData.folio = `OC-${String(nextNum).padStart(5, '0')}`;
-    
-    // 1. Insertar compra principal
-    const { data: compra, error: compraError } = await supabase
-      .from("compras_proveedor")
-      .insert(compraData)
-      .select()
-      .single();
-      
-    if (compraError) throw compraError;
-    
-    // 2. Insertar items si existen
-    if (items && items.length > 0) {
-      const itemsToInsert = items.map((item: any) => ({
-        ...item,
-        compra_id: compra.id
-      }));
-      await supabase.from("compra_items").insert(itemsToInsert);
-    }
-    
-    // Cambiar estado_produccion a 'Compra en curso' y registrar evento
-    if (compraData.cotizacion_id) {
-       await supabase.from('cotizaciones').update({ estado_produccion: 'Compra en curso' }).eq('id', compraData.cotizacion_id);
-       await registrarEvento(supabase, {
-         cotizacion_id: compraData.cotizacion_id,
-         organizacion_id: orgId,
-         evento: `Compra generada (${compraData.folio}). Estado de producción: Compra en curso`,
-         usuario_id: c.get("user")?.id || null
-       });
-    }
-    
+
+    const compra = await crearCompraProveedorMotor(
+      supabase,
+      orgId,
+      userId,
+      payload,
+      registrarEvento,
+      serviceClient,
+    );
     return c.json(compra);
   } catch (err: any) {
-    return c.json({ error: err.message }, 500);
+    if (err instanceof ComprasRecepcionError) {
+      return c.json({ error: err.message, codigo: err.codigo }, err.status as any);
+    }
+    console.error("[POST /compras-proveedor] Error inesperado:", err);
+    return c.json({ error: "No se pudo crear la compra." }, 500);
   }
 });
 
 app.put("/compras-proveedor/:id", async (c) => {
   try {
     const supabase = c.get("supabase") as SupabaseClient;
+    const serviceClient = getServiceClient();
     const orgId = c.get("organizacionId");
     const userId = c.get("user")?.id || null;
     const id = c.req.param("id");
     const payload = await c.req.json();
-    
-    const { items, ...compraData } = payload;
-    
-    // Read previous state for idempotency
-    const { data: prevCompra } = await supabase.from("compras_proveedor").select("estado, cotizacion_id").eq("id", id).single();
-    if (!prevCompra) return c.json({ error: "No encontrada" }, 404);
-    
-    // 1. Update main record
-    const { data: compra, error: compraError } = await supabase
-      .from("compras_proveedor")
-      .update(compraData)
-      .eq("id", id)
-      .select()
-      .single();
-      
-    if (compraError) throw compraError;
-    
-    // Recepción idempotente
-    if (compraData.estado === 'Recibida' && prevCompra.estado !== 'Recibida') {
-       const { data: existingItems } = await supabase.from("compra_items").select("*").eq("compra_id", id);
-       if (existingItems && existingItems.length > 0) {
-         const adminClient = getServiceClient();
-         for (const item of existingItems) {
-           await adminClient.from('movimientos_inventario').insert({
-             producto_id: item.material_id,
-             organizacion_id: orgId,
-             tipo_movimiento: 'Entrada',
-             cantidad: item.cantidad,
-             referencia: `Compra ${compra.folio || id}`
-           });
-           // Stock atómico usando RPC (ajustar_stock se creará en la migración SQL)
-           await adminClient.rpc('ajustar_stock', { p_producto_id: item.material_id, p_delta: item.cantidad });
-         }
-       }
-       
-       // Tras recibir: recalcular requisicion
-         if (prevCompra.cotizacion_id) {
-           const faltantes = await calcularRequisicion(supabase, prevCompra.cotizacion_id, orgId);
-           const unconfigured = faltantes.some((f) => f.estado === 'sin_receta');
-           if (!unconfigured) {
-             const totalFaltante = faltantes.reduce((sum, f) => sum + (f.faltante || 0), 0);
-             if (totalFaltante === 0) {
-           const { data: cot } = await supabase.from("cotizaciones").select("estado_produccion").eq("id", prevCompra.cotizacion_id).single();
-           if (cot && (cot.estado_produccion === 'Requisición: falta material' || cot.estado_produccion === 'Compra en curso')) {
-             await supabase.from("cotizaciones").update({ estado_produccion: 'Listo para producción' }).eq("id", prevCompra.cotizacion_id);
-             await registrarEvento(supabase, {
-               cotizacion_id: prevCompra.cotizacion_id,
-               organizacion_id: orgId,
-               evento: `Compra ${compra.folio} recibida. No hay faltantes. Estado: Listo para producción`,
-               usuario_id: userId
-               });
-             }
-           }
-         }
-         }
-      }
-    
+
+    const compra = await actualizarCompraProveedorMotor(
+      supabase,
+      serviceClient,
+      orgId,
+      userId,
+      id,
+      payload,
+      {
+        calcularRequisicion,
+        registrarEvento,
+      },
+    );
     return c.json(compra);
   } catch (err: any) {
-    return c.json({ error: err.message }, 500);
+    if (err instanceof ComprasRecepcionError) {
+      return c.json({ error: err.message, codigo: err.codigo }, err.status as any);
+    }
+    console.error("[PUT /compras-proveedor/:id] Error inesperado:", err);
+    return c.json({ error: "No se pudo actualizar la compra." }, 500);
   }
 });
 
 app.get("/pagos-proveedor", async (c) => {
   try {
-    const supabase = c.get("supabase") as SupabaseClient;
-    const orgId = c.get("organizacionId");
-    
-    // Validar RLS
-    const adminClient = getServiceClient();
-    const { data: orgData } = await adminClient
-      .from('perfiles_organizacion')
-      .select('organizacion_id')
-      .eq('organizacion_id', orgId)
-      .limit(1)
-      .maybeSingle();
-
-    if (!orgData) return c.json({ error: "No autorizado" }, 403);
-
-    const { data, error } = await adminClient
-      .from("pagos_proveedor")
-      .select("*, compra:compras_proveedor(*), proveedor:proveedores(*)")
-      .eq("compras_proveedor.organizacion_id", orgId)
-      .order("created_at", { ascending: false });
-      
-    // Nota: La relacion en supabase puede requerir joins, pero lo haremos simple con adminClient.
-    // Una mejor forma:
-    const { data: pagos, error: pagosError } = await adminClient.from("pagos_proveedor").select("*, compra:compras_proveedor(*)");
-    
-    // Filtramos solo los de la organizacion actual
-    const pagosFiltrados = pagos?.filter(p => p.compra?.organizacion_id === orgId) || [];
-    
-    if (pagosError) throw pagosError;
-    return c.json(pagosFiltrados);
+    const supabase = c.get("supabase") as any;
+    const orgId = c.get("organizacionId") as string;
+    const pagos = await listarPagosProveedorMotor(supabase, orgId);
+    return c.json(pagos);
   } catch (error: any) {
-    return c.json({ error: error.message }, 500);
+    if (error instanceof ProveedoresPagosError) {
+      return c.json({ error: error.message, codigo: error.codigo }, error.status as any);
+    }
+    return c.json({ error: error?.message || "No se pudieron consultar los pagos a proveedor." }, 500);
   }
 });
 
 app.post("/pagos-proveedor", async (c) => {
   try {
-    const supabase = c.get("supabase") as SupabaseClient;
-    const orgId = c.get("organizacionId");
+    const supabase = c.get("supabase") as any;
+    const orgId = c.get("organizacionId") as string;
+    const userId = (c.get("user") as any)?.id || null;
     const payload = await c.req.json();
-    
-    // Verificamos que la compra pertenece a la organizacion
-    const adminClient = getServiceClient();
-    const { data: compra } = await adminClient.from('compras_proveedor').select('organizacion_id, id').eq('id', payload.compra_id).single();
-    if (!compra || compra.organizacion_id !== orgId) {
-       return c.json({ error: "No autorizado" }, 403);
-    }
-    
-    const { data, error } = await supabase
-      .from("pagos_proveedor")
-      .insert(payload)
-      .select("*, compra:compras_proveedor(*)")
-      .single();
-      
-    if (error) throw error;
-    return c.json(data);
+    const pago = await crearPagoProveedorMotor(supabase, orgId, userId, payload);
+    return c.json(pago);
   } catch (error: any) {
-    return c.json({ error: error.message }, 500);
+    if (error instanceof ProveedoresPagosError) {
+      return c.json({ error: error.message, codigo: error.codigo }, error.status as any);
+    }
+    return c.json({ error: error?.message || "No se pudo registrar el pago a proveedor." }, 500);
   }
 });
 
@@ -3671,13 +3854,10 @@ app.get("/ordenes-trabajo", async (c) => {
   try {
     const supabase = getServiceClient();
     const orgId = c.get("organizacionId");
-    const { data, error } = await supabase
-      .from("ordenes_trabajo")
-      .select("*, cliente:clientes(*), cotizacion:cotizaciones(*), linea:lineas_producto(*), fase:fases_produccion(*)")
-      .eq("organizacion_id", orgId)
-      .order("created_at", { ascending: false });
-    if (error) throw error;
-    return c.json(data || []);
+    const canceladasParam = (c.req.query("canceladas") || "").toLowerCase();
+    const soloCanceladas = canceladasParam === "true" || canceladasParam === "1";
+    const data = await listarOrdenesTrabajoMotor(supabase, orgId, { soloCanceladas });
+    return c.json(data);
   } catch (error: any) {
     console.error("[make-server] Error fetching ordenes_trabajo:", error);
     return c.json({ error: error.message }, 500);
@@ -3699,8 +3879,108 @@ app.put("/ordenes-trabajo/:id", async (c) => {
     return c.json(data);
   } catch (error: any) {
     console.error("[make-server] Error updating orden_trabajo:", error);
-    const status = error.status || (error.message.includes("no encontrada") ? 404 : 500);
-    return c.json({ error: error.message }, status);
+    const status = error.status || (error.message?.includes("no encontrada") ? 404 : 500);
+    return c.json({ error: error.message, ...(error.codigo ? { codigo: error.codigo } : {}) }, status);
+  }
+});
+
+function manejarErrorEquiposGestion(c: any, error: any) {
+  if (error instanceof EquiposGestionError) {
+    return c.json(
+      {
+        error: error.message,
+        codigo: error.codigo,
+        ...(error.detalle ? { detalle: error.detalle } : {}),
+      },
+      error.status as any
+    );
+  }
+  const { status, body } = formatearErrorRespuesta(error);
+  return c.json(body, status as any);
+}
+
+app.post("/ordenes-trabajo/:id/cancelar", async (c) => {
+  try {
+    const supabase = c.get("supabase") as any;
+    void supabase;
+    const serviceClient = getServiceClient();
+    const orgId = c.get("organizacionId");
+    const user = c.get("user") as any;
+    const id = c.req.param("id");
+    const body = await c.req.json().catch(() => ({}));
+
+    const resultado = await cancelarOrdenTrabajoMotor(serviceClient, {
+      orgId,
+      usuarioId: user?.id || null,
+      ordenId: id,
+      motivo: body?.motivo ?? "",
+      confirmoMaterialEntregado: Boolean(body?.confirmo_material_entregado),
+    });
+    return c.json(resultado);
+  } catch (error: any) {
+    console.error("[make-server] Error cancelando orden_trabajo:", error);
+    return manejarErrorEquiposGestion(c, error);
+  }
+});
+
+app.post("/ordenes-trabajo/:id/reactivar", async (c) => {
+  try {
+    const supabase = c.get("supabase") as any;
+    void supabase;
+    const serviceClient = getServiceClient();
+    const orgId = c.get("organizacionId");
+    const user = c.get("user") as any;
+    const id = c.req.param("id");
+    const body = await c.req.json().catch(() => ({}));
+
+    const resultado = await reactivarOrdenTrabajoMotor(serviceClient, {
+      orgId,
+      usuarioId: user?.id || null,
+      ordenId: id,
+      motivo: body?.motivo ?? null,
+    });
+    return c.json(resultado);
+  } catch (error: any) {
+    console.error("[make-server] Error reactivando orden_trabajo:", error);
+    return manejarErrorEquiposGestion(c, error);
+  }
+});
+
+app.put("/ordenes-trabajo/:id/cliente", async (c) => {
+  try {
+    const supabase = c.get("supabase") as any;
+    void supabase;
+    const serviceClient = getServiceClient();
+    const orgId = c.get("organizacionId");
+    const user = c.get("user") as any;
+    const id = c.req.param("id");
+    const body = await c.req.json().catch(() => ({}));
+
+    const resultado = await cambiarClienteOrdenTrabajoMotor(serviceClient, {
+      orgId,
+      usuarioId: user?.id || null,
+      ordenId: id,
+      clienteId: body?.cliente_id ?? null,
+      etiqueta: body?.etiqueta ?? null,
+      motivo: body?.motivo ?? null,
+    });
+    return c.json(resultado);
+  } catch (error: any) {
+    console.error("[make-server] Error cambiando cliente de orden_trabajo:", error);
+    return manejarErrorEquiposGestion(c, error);
+  }
+});
+
+app.get("/ordenes-trabajo/:id/cambios", async (c) => {
+  try {
+    const supabase = c.get("supabase") as any;
+    const orgId = c.get("organizacionId");
+    const id = c.req.param("id");
+    const data = await listarCambiosOrdenMotor(supabase, orgId, id);
+    return c.json(data);
+  } catch (error: any) {
+    console.error("[make-server] Error listando cambios de orden_trabajo:", error);
+    return manejarErrorEquiposGestion(c, error);
   }
 });
 
@@ -3740,7 +4020,8 @@ function manejarErrorDespiece(c: any, error: any) {
   if (
     msg.includes("excede_requerido") ||
     msg.includes("excede_entregado") ||
-    msg.includes("linea_con_historial")
+    msg.includes("linea_con_historial") ||
+    msg.includes("orden_cancelada")
   ) {
     const limpio = msg.split(":").slice(1).join(":").trim() || msg;
     return c.json({ error: limpio, codigo: msg.split(":")[0].trim() }, 409);
@@ -4185,7 +4466,7 @@ app.get("/cxp/resumen", async (c) => {
   }
 });
 
-// 2. Facturas de proveedor (listado y creación)
+// 2. Facturas de proveedor (listado paginado con filtros/búsqueda en BD y creación)
 app.get("/cxp/facturas", async (c) => {
   try {
     const supabase = (c as any).get("supabase") as any;
@@ -4197,8 +4478,12 @@ app.get("/cxp/facturas", async (c) => {
     const desde = c.req.query("desde");
     const hasta = c.req.query("hasta");
     const corte = c.req.query("corte");
+    const busqueda = c.req.query("busqueda") || c.req.query("q");
+    const orden = c.req.query("orden") || "recientes";
+    const page = c.req.query("page") ? parseInt(c.req.query("page")!, 10) : 1;
+    const page_size = c.req.query("page_size") ? parseInt(c.req.query("page_size")!, 10) : 50;
 
-    const { facturas, truncado } = await listarFacturas(supabase, orgId, {
+    const resultado = await listarFacturas(supabase, orgId, {
       proveedor_id,
       estado,
       moneda,
@@ -4206,8 +4491,12 @@ app.get("/cxp/facturas", async (c) => {
       desde,
       hasta,
       corte,
+      busqueda,
+      orden,
+      page,
+      page_size,
     });
-    return c.json({ facturas, truncado });
+    return c.json(resultado);
   } catch (err: any) {
     const { status, body } = formatearErrorRespuesta(err);
     return c.json(body, status as any);
@@ -4233,6 +4522,7 @@ app.post("/cxp/facturas", async (c) => {
       importe: body.importe,
       tipo_cambio_emision: body.tipo_cambio_emision || null,
       concepto: body.concepto || null,
+      confirmo_duplicado: body.confirmo_duplicado === true,
     };
 
     if (body.partidas && Array.isArray(body.partidas) && body.partidas.length > 0) {
@@ -4329,6 +4619,7 @@ app.post("/cxp/facturas/:id/pagos", async (c) => {
       tipo_cambio: body.tipo_cambio !== undefined ? body.tipo_cambio : null,
       metodo_pago: body.metodo_pago || "Transferencia",
       referencia: body.referencia || null,
+      recibido_por: body.recibido_por || null,
       complemento_pago: body.complemento_pago || null,
       notas: body.notas || null,
       asignaciones: body.asignaciones || null,
@@ -4361,8 +4652,17 @@ app.get("/cxp/pagos", async (c) => {
   try {
     const supabase = (c as any).get("supabase") as any;
     const orgId = (c as any).get("organizacionId") as string;
-    const { pagos, truncado } = await listarPagos(supabase, orgId);
-    return c.json({ pagos, truncado });
+    const page = c.req.query("page") ? parseInt(c.req.query("page")!, 10) : 1;
+    const page_size = c.req.query("page_size") ? parseInt(c.req.query("page_size")!, 10) : 50;
+    const solo_validos = c.req.query("solo_validos");
+    const busqueda = c.req.query("busqueda") || c.req.query("q");
+    const resultado = await listarPagos(supabase, orgId, {
+      page,
+      page_size,
+      solo_validos,
+      busqueda,
+    });
+    return c.json(resultado);
   } catch (err: any) {
     const { status, body } = formatearErrorRespuesta(err);
     return c.json(body, status as any);
@@ -4552,7 +4852,7 @@ app.put("/cxp/facturas/:id/partidas", async (c) => {
       return c.json({ error: "La factura no existe o pertenece a otra organización" }, 404);
     }
 
-    // Verificar si la factura ya tiene pagos activos asignados a partidas
+    // Verificar si la factura ya tiene pagos activos asignados a partidas o recepciones activas en almacén
     const { count: pagosAsignadosActivos } = await serviceClient
       .from("pagos_factura_partidas")
       .select("id, pago:pagos_factura!inner(id, factura_id, anulado)", { count: "exact", head: true })
@@ -4560,7 +4860,17 @@ app.put("/cxp/facturas/:id/partidas", async (c) => {
       .eq("pago.factura_id", id)
       .eq("pago.anulado", false);
 
-    if (pagosAsignadosActivos && pagosAsignadosActivos > 0) {
+    const { count: recepcionesAlmacenActivas } = await serviceClient
+      .from("almacen_recepciones")
+      .select("id", { count: "exact", head: true })
+      .eq("organizacion_id", orgId)
+      .eq("factura_id", id)
+      .eq("estado", "recibida");
+
+    const tienePagosAsignados = Boolean(pagosAsignadosActivos && pagosAsignadosActivos > 0);
+    const tieneRecepcionActiva = Boolean(recepcionesAlmacenActivas && recepcionesAlmacenActivas > 0);
+
+    if (tienePagosAsignados || tieneRecepcionActiva) {
       // Consultar partidas actuales
       const { data: partidasActuales } = await serviceClient
         .from("factura_proveedor_partidas")
@@ -4587,10 +4897,16 @@ app.put("/cxp/facturas/:id/partidas", async (c) => {
       }
 
       if (!soloCambiaDescripcion) {
+        if (tieneRecepcionActiva) {
+          return c.json(
+            { error: "La factura ya fue recibida en almacén; anula la recepción antes de modificar sus partidas" },
+            409,
+          );
+        }
         return c.json({ error: "Anula los pagos asignados antes de modificar las partidas" }, 409);
       }
 
-      // Si solo cambia la descripción, actualizar descripciones sin alterar montos
+      // Si solo cambia la descripción, actualizar descripciones en sitio sin borrar ni alterar montos
       for (let i = 0; i < body.partidas.length; i++) {
         const act = partidasActuales![i];
         const nueva = body.partidas[i];
@@ -4636,6 +4952,646 @@ app.post("/cxp/cfdi/previsualizar", async (c) => {
   }
 });
 
+app.get("/cxp/acero/kilos", async (c) => {
+  try {
+    const supabase = (c as any).get("supabase") as any;
+    const orgId = (c as any).get("organizacionId") as string;
+    const serviceClient = getServiceClient();
+    const q = c.req.query();
+    const data = await obtenerReporteKilosAceroMotor(supabase, orgId, {
+      desde: q.desde || undefined,
+      hasta: q.hasta || undefined,
+      serviceClient,
+    });
+    return c.json(data);
+  } catch (err: any) {
+    if (err instanceof AceroKilosError) {
+      return c.json({ error: err.message, codigo: err.codigo }, err.status as any);
+    }
+    const { status, body } = formatearErrorRespuesta(err);
+    return c.json(body, status as any);
+  }
+});
+
+// 8b. Conciliación de proveedores (enero a la fecha), pagos sin factura, Excel/CSV y REP (2026-12-02)
+app.get("/cxp/conciliacion", async (c) => {
+  try {
+    const supabase = (c as any).get("supabase") as any;
+    const orgId = (c as any).get("organizacionId") as string;
+    const serviceClient = getServiceClient();
+    const q = c.req.query();
+    const resultado = await obtenerConciliacionGeneralMotor(supabase, orgId, {
+      desde: q.desde || undefined,
+      hasta: q.hasta || undefined,
+      periodo: q.periodo || undefined,
+      proveedor_id: q.proveedor_id || undefined,
+      moneda: (q.moneda as any) || "todas",
+      estado_fiscal: q.estado_fiscal || "todos",
+      busqueda: q.busqueda || undefined,
+      page: q.page ? Number(q.page) : 1,
+      page_size: q.page_size ? Number(q.page_size) : 50,
+      exportar: q.exportar === "1" || q.exportar === "true",
+      serviceClient,
+    });
+    return c.json(resultado);
+  } catch (err: any) {
+    const { status, body } = formatearErrorRespuesta(err);
+    return c.json(body, status as any);
+  }
+});
+
+app.get("/cxp/conciliacion/proveedores/:id", async (c) => {
+  try {
+    const supabase = (c as any).get("supabase") as any;
+    const orgId = (c as any).get("organizacionId") as string;
+    const serviceClient = getServiceClient();
+    const id = c.req.param("id");
+    const q = c.req.query();
+    const resultado = await obtenerDetalleConciliacionProveedorMotor(supabase, orgId, id, {
+      desde: q.desde || undefined,
+      hasta: q.hasta || undefined,
+      periodo: q.periodo || undefined,
+      moneda: (q.moneda as any) || "todas",
+      estado_fiscal: q.estado_fiscal || "todos",
+      page: q.page ? Number(q.page) : 1,
+      page_size: q.page_size ? Number(q.page_size) : 50,
+      exportar: q.exportar === "1" || q.exportar === "true",
+      serviceClient,
+    });
+    return c.json(resultado);
+  } catch (err: any) {
+    const { status, body } = formatearErrorRespuesta(err);
+    return c.json(body, status as any);
+  }
+});
+
+app.post("/cxp/pagos-proveedor", async (c) => {
+  try {
+    const supabase = (c as any).get("supabase") as any;
+    const orgId = (c as any).get("organizacionId") as string;
+    const userId = (c as any).get("user")?.id || null;
+    const serviceClient = getServiceClient();
+    const body = await c.req.json();
+    const resultado = await registrarPagoProveedorMotor(supabase, orgId, userId, body, serviceClient);
+    return c.json(resultado, 201);
+  } catch (err: any) {
+    const { status, body } = formatearErrorRespuesta(err);
+    return c.json(body, status as any);
+  }
+});
+
+app.put("/cxp/pagos-proveedor/:id/aplicacion", async (c) => {
+  try {
+    const supabase = (c as any).get("supabase") as any;
+    const orgId = (c as any).get("organizacionId") as string;
+    const serviceClient = getServiceClient();
+    const id = c.req.param("id");
+    const body = await c.req.json();
+    const resultado = await reaplicarPagoProveedorMotor(
+      supabase,
+      orgId,
+      id,
+      body?.aplicaciones || [],
+      serviceClient,
+      body?.tipo_cambio ?? null
+    );
+    return c.json(resultado);
+  } catch (err: any) {
+    const { status, body } = formatearErrorRespuesta(err);
+    return c.json(body, status as any);
+  }
+});
+
+app.post("/cxp/pagos-proveedor/:id/anular", async (c) => {
+  try {
+    const supabase = (c as any).get("supabase") as any;
+    const orgId = (c as any).get("organizacionId") as string;
+    const serviceClient = getServiceClient();
+    const id = c.req.param("id");
+    const body = await c.req.json();
+    const resultado = await anularPagoProveedorMotor(supabase, orgId, id, body?.motivo || "", serviceClient);
+    return c.json(resultado);
+  } catch (err: any) {
+    const { status, body } = formatearErrorRespuesta(err);
+    return c.json(body, status as any);
+  }
+});
+
+app.post("/cxp/pagos-proveedor/importar/previsualizar", async (c) => {
+  try {
+    const supabase = (c as any).get("supabase") as any;
+    const orgId = (c as any).get("organizacionId") as string;
+    const body = await c.req.json();
+    const resultado = await previsualizarImportacionPagosMotor(supabase, orgId, body?.filas || []);
+    return c.json(resultado);
+  } catch (err: any) {
+    const { status, body } = formatearErrorRespuesta(err);
+    return c.json(body, status as any);
+  }
+});
+
+app.post("/cxp/pagos-proveedor/importar", async (c) => {
+  try {
+    const supabase = (c as any).get("supabase") as any;
+    const orgId = (c as any).get("organizacionId") as string;
+    const userId = (c as any).get("user")?.id || null;
+    const serviceClient = getServiceClient();
+    const body = await c.req.json();
+    const resultado = await importarPagosProveedorMotor(supabase, orgId, userId, body?.filas || [], serviceClient);
+    return c.json(resultado);
+  } catch (err: any) {
+    const { status, body } = formatearErrorRespuesta(err);
+    return c.json(body, status as any);
+  }
+});
+
+app.post("/cxp/rep/importar", async (c) => {
+  try {
+    const supabase = (c as any).get("supabase") as any;
+    const orgId = (c as any).get("organizacionId") as string;
+    const serviceClient = getServiceClient();
+    const body = await c.req.json();
+    const resultado = await importarComplementosPagoMotor(supabase, orgId, body?.archivos || [], undefined, serviceClient);
+    return c.json(resultado);
+  } catch (err: any) {
+    const { status, body } = formatearErrorRespuesta(err);
+    return c.json(body, status as any);
+  }
+});
+
+app.patch("/cxp/facturas/:id/metodo-pago", async (c) => {
+  try {
+    const supabase = (c as any).get("supabase") as any;
+    const orgId = (c as any).get("organizacionId") as string;
+    const id = c.req.param("id");
+    const body = await c.req.json();
+    const resultado = await marcarMetodoPagoFacturaMotor(supabase, orgId, id, body?.metodo_pago_manual ?? null);
+    return c.json(resultado);
+  } catch (err: any) {
+    const { status, body } = formatearErrorRespuesta(err);
+    return c.json(body, status as any);
+  }
+});
+
+// ── Conciliación CxP Bloque 2: Notas de crédito, Banco, Notas de remisión y Complementos por pedir ──
+
+app.get("/cxp/notas-credito", async (c) => {
+  try {
+    const supabase = (c as any).get("supabase") as any;
+    const orgId = (c as any).get("organizacionId") as string;
+    const q = c.req.query();
+    const data = await listarNotasCreditoMotor(supabase, orgId, {
+      proveedor_id: q.proveedor_id || undefined,
+      solo_sin_aplicar: q.solo_sin_aplicar === "1" || q.solo_sin_aplicar === "true",
+    });
+    return c.json(data);
+  } catch (err: any) {
+    const { status, body } = formatearErrorRespuesta(err);
+    return c.json(body, status as any);
+  }
+});
+
+app.post("/cxp/notas-credito", async (c) => {
+  try {
+    const supabase = (c as any).get("supabase") as any;
+    const orgId = (c as any).get("organizacionId") as string;
+    const userId = (c as any).get("user")?.id || null;
+    const serviceClient = getServiceClient();
+    const body = await c.req.json();
+    const resultado = await registrarNotaCreditoMotor(supabase, orgId, userId, body, serviceClient);
+    return c.json(resultado, 201);
+  } catch (err: any) {
+    const { status, body } = formatearErrorRespuesta(err);
+    return c.json(body, status as any);
+  }
+});
+
+app.post("/cxp/notas-credito/importar-xml", async (c) => {
+  try {
+    const supabase = (c as any).get("supabase") as any;
+    const orgId = (c as any).get("organizacionId") as string;
+    const userId = (c as any).get("user")?.id || null;
+    const serviceClient = getServiceClient();
+    const body = await c.req.json();
+    const resultado = await importarNotasCreditoXMLMotor(supabase, orgId, userId, body?.archivos || [], undefined, serviceClient);
+    return c.json(resultado);
+  } catch (err: any) {
+    const { status, body } = formatearErrorRespuesta(err);
+    return c.json(body, status as any);
+  }
+});
+
+app.put("/cxp/notas-credito/:id/aplicacion", async (c) => {
+  try {
+    const supabase = (c as any).get("supabase") as any;
+    const orgId = (c as any).get("organizacionId") as string;
+    const serviceClient = getServiceClient();
+    const id = c.req.param("id");
+    const body = await c.req.json();
+    const resultado = await aplicarNotaCreditoMotor(supabase, orgId, id, body?.aplicaciones || [], serviceClient);
+    return c.json(resultado);
+  } catch (err: any) {
+    const { status, body } = formatearErrorRespuesta(err);
+    return c.json(body, status as any);
+  }
+});
+
+app.post("/cxp/notas-credito/:id/cancelar", async (c) => {
+  try {
+    const supabase = (c as any).get("supabase") as any;
+    const orgId = (c as any).get("organizacionId") as string;
+    const serviceClient = getServiceClient();
+    const id = c.req.param("id");
+    const body = await c.req.json();
+    const resultado = await cancelarNotaCreditoMotor(supabase, orgId, id, body?.motivo || "", serviceClient);
+    return c.json(resultado);
+  } catch (err: any) {
+    const { status, body } = formatearErrorRespuesta(err);
+    return c.json(body, status as any);
+  }
+});
+
+app.get("/cxp/proveedores/:id/cuentas-bancarias", async (c) => {
+  try {
+    const supabase = (c as any).get("supabase") as any;
+    const orgId = (c as any).get("organizacionId") as string;
+    const id = c.req.param("id");
+    return c.json(await listarCuentasBancariasProveedorMotor(supabase, orgId, id));
+  } catch (err: any) {
+    const { status, body } = formatearErrorRespuesta(err);
+    return c.json(body, status as any);
+  }
+});
+
+app.post("/cxp/proveedores/:id/cuentas-bancarias", async (c) => {
+  try {
+    const supabase = (c as any).get("supabase") as any;
+    const orgId = (c as any).get("organizacionId") as string;
+    const id = c.req.param("id");
+    const body = await c.req.json();
+    return c.json(await guardarCuentaBancariaProveedorMotor(supabase, orgId, id, body), 201);
+  } catch (err: any) {
+    const { status, body } = formatearErrorRespuesta(err);
+    return c.json(body, status as any);
+  }
+});
+
+app.delete("/cxp/proveedores/:id/cuentas-bancarias/:cuentaId", async (c) => {
+  try {
+    const supabase = (c as any).get("supabase") as any;
+    const orgId = (c as any).get("organizacionId") as string;
+    const cuentaId = c.req.param("cuentaId");
+    return c.json(await eliminarCuentaBancariaProveedorMotor(supabase, orgId, cuentaId));
+  } catch (err: any) {
+    const { status, body } = formatearErrorRespuesta(err);
+    return c.json(body, status as any);
+  }
+});
+
+app.get("/cxp/banco/mapeos", async (c) => {
+  try {
+    const supabase = (c as any).get("supabase") as any;
+    const orgId = (c as any).get("organizacionId") as string;
+    return c.json(await obtenerMapeosBancoMotor(supabase, orgId));
+  } catch (err: any) {
+    const { status, body } = formatearErrorRespuesta(err);
+    return c.json(body, status as any);
+  }
+});
+
+app.put("/cxp/banco/mapeos", async (c) => {
+  try {
+    const supabase = (c as any).get("supabase") as any;
+    const orgId = (c as any).get("organizacionId") as string;
+    const body = await c.req.json();
+    return c.json(await guardarMapeoBancoMotor(supabase, orgId, body?.banco || "", body?.mapeo || {}));
+  } catch (err: any) {
+    const { status, body } = formatearErrorRespuesta(err);
+    return c.json(body, status as any);
+  }
+});
+
+app.post("/cxp/banco/importar", async (c) => {
+  try {
+    const supabase = (c as any).get("supabase") as any;
+    const orgId = (c as any).get("organizacionId") as string;
+    const userId = (c as any).get("user")?.id || null;
+    const serviceClient = getServiceClient();
+    const body = await c.req.json();
+    return c.json(await importarMovimientosBancariosMotor(supabase, orgId, userId, body, serviceClient));
+  } catch (err: any) {
+    const { status, body } = formatearErrorRespuesta(err);
+    return c.json(body, status as any);
+  }
+});
+
+app.get("/cxp/banco/movimientos", async (c) => {
+  try {
+    const supabase = (c as any).get("supabase") as any;
+    const orgId = (c as any).get("organizacionId") as string;
+    const estado = (c.req.query("estado") || "pendiente") as any;
+    return c.json(await listarMovimientosBancariosMotor(supabase, orgId, estado));
+  } catch (err: any) {
+    const { status, body } = formatearErrorRespuesta(err);
+    return c.json(body, status as any);
+  }
+});
+
+app.post("/cxp/banco/movimientos/:id/asignar", async (c) => {
+  try {
+    const supabase = (c as any).get("supabase") as any;
+    const orgId = (c as any).get("organizacionId") as string;
+    const userId = (c as any).get("user")?.id || null;
+    const serviceClient = getServiceClient();
+    const id = c.req.param("id");
+    const body = await c.req.json();
+    return c.json(await asignarMovimientoBancarioMotor(supabase, orgId, userId, id, body, serviceClient));
+  } catch (err: any) {
+    const { status, body } = formatearErrorRespuesta(err);
+    return c.json(body, status as any);
+  }
+});
+
+app.post("/cxp/banco/movimientos/:id/descartar", async (c) => {
+  try {
+    const supabase = (c as any).get("supabase") as any;
+    const orgId = (c as any).get("organizacionId") as string;
+    const id = c.req.param("id");
+    const body = await c.req.json().catch(() => ({}));
+    return c.json(await descartarMovimientoBancarioMotor(supabase, orgId, id, body?.motivo));
+  } catch (err: any) {
+    const { status, body } = formatearErrorRespuesta(err);
+    return c.json(body, status as any);
+  }
+});
+
+app.post("/cxp/notas-remision/sugerencias", async (c) => {
+  try {
+    const supabase = (c as any).get("supabase") as any;
+    const orgId = (c as any).get("organizacionId") as string;
+    const body = await c.req.json();
+    return c.json(await sugerirNotasRemisionParaXmlMotor(supabase, orgId, body?.xml || ""));
+  } catch (err: any) {
+    const { status, body } = formatearErrorRespuesta(err);
+    return c.json(body, status as any);
+  }
+});
+
+app.post("/cxp/notas-remision/:id/convertir", async (c) => {
+  try {
+    const supabase = (c as any).get("supabase") as any;
+    const orgId = (c as any).get("organizacionId") as string;
+    const serviceClient = getServiceClient();
+    const id = c.req.param("id");
+    const body = await c.req.json();
+    return c.json(
+      await convertirNotaRemisionAFacturaMotor(
+        supabase,
+        orgId,
+        id,
+        body?.xml || "",
+        Boolean(body?.confirmar_diferencia),
+        serviceClient
+      )
+    );
+  } catch (err: any) {
+    const { status, body } = formatearErrorRespuesta(err);
+    return c.json(body, status as any);
+  }
+});
+
+app.get("/cxp/conciliacion/complementos-por-pedir", async (c) => {
+  try {
+    const supabase = (c as any).get("supabase") as any;
+    const orgId = (c as any).get("organizacionId") as string;
+    const q = c.req.query();
+    return c.json(
+      await obtenerComplementosPorPedirMotor(supabase, orgId, {
+        desde: q.desde || undefined,
+        hasta: q.hasta || undefined,
+        proveedor_id: q.proveedor_id || undefined,
+      })
+    );
+  } catch (err: any) {
+    const { status, body } = formatearErrorRespuesta(err);
+    return c.json(body, status as any);
+  }
+});
+
+// ── Conciliación CxP Bloque 3: Respaldos de notas, anticipos, devoluciones sin NC y re-ligado REP ──
+
+app.post("/cxp/facturas/:id/respaldo-xml", async (c) => {
+  try {
+    const supabase = (c as any).get("supabase") as any;
+    const orgId = (c as any).get("organizacionId") as string;
+    const serviceClient = getServiceClient();
+    const notaId = c.req.param("id");
+    const body = await c.req.json();
+    return c.json(
+      await crearRespaldoNotaMotor(supabase, orgId, notaId, body?.xml || "", serviceClient)
+    );
+  } catch (err: any) {
+    const { status, body } = formatearErrorRespuesta(err);
+    return c.json(body, status as any);
+  }
+});
+
+app.post("/cxp/facturas/:id/vincular-respaldo", async (c) => {
+  try {
+    const supabase = (c as any).get("supabase") as any;
+    const orgId = (c as any).get("organizacionId") as string;
+    const serviceClient = getServiceClient();
+    const facturaId = c.req.param("id");
+    const body = await c.req.json();
+    return c.json(
+      await vincularFacturaComoRespaldoMotor(supabase, orgId, facturaId, body?.nota_remision_id, serviceClient)
+    );
+  } catch (err: any) {
+    const { status, body } = formatearErrorRespuesta(err);
+    return c.json(body, status as any);
+  }
+});
+
+app.post("/cxp/facturas/:id/desvincular-respaldo", async (c) => {
+  try {
+    const supabase = (c as any).get("supabase") as any;
+    const orgId = (c as any).get("organizacionId") as string;
+    const serviceClient = getServiceClient();
+    const facturaId = c.req.param("id");
+    return c.json(
+      await desvincularRespaldoNotaMotor(supabase, orgId, facturaId, serviceClient)
+    );
+  } catch (err: any) {
+    const { status, body } = formatearErrorRespuesta(err);
+    return c.json(body, status as any);
+  }
+});
+
+app.get("/cxp/conciliacion/posibles-duplicados", async (c) => {
+  try {
+    const supabase = (c as any).get("supabase") as any;
+    const orgId = (c as any).get("organizacionId") as string;
+    const q = c.req.query();
+    return c.json(
+      await obtenerPosiblesDuplicadosNotasMotor(supabase, orgId, {
+        proveedor_id: q.proveedor_id || undefined,
+      })
+    );
+  } catch (err: any) {
+    const { status, body } = formatearErrorRespuesta(err);
+    return c.json(body, status as any);
+  }
+});
+
+app.get("/cxp/conciliacion/facturas-por-pedir", async (c) => {
+  try {
+    const supabase = (c as any).get("supabase") as any;
+    const orgId = (c as any).get("organizacionId") as string;
+    const q = c.req.query();
+    return c.json(
+      await obtenerFacturasPorPedirMotor(supabase, orgId, {
+        proveedor_id: q.proveedor_id || undefined,
+      })
+    );
+  } catch (err: any) {
+    const { status, body } = formatearErrorRespuesta(err);
+    return c.json(body, status as any);
+  }
+});
+
+app.get("/cxp/proveedores/:id/saldo-a-favor", async (c) => {
+  try {
+    const supabase = (c as any).get("supabase") as any;
+    const orgId = (c as any).get("organizacionId") as string;
+    const proveedorId = c.req.param("id");
+    const moneda = (c.req.query("moneda") || "MXN").toUpperCase() === "USD" ? "USD" : "MXN";
+    return c.json(
+      await obtenerSaldoAFavorProveedorMotor(supabase, orgId, proveedorId, moneda)
+    );
+  } catch (err: any) {
+    const { status, body } = formatearErrorRespuesta(err);
+    return c.json(body, status as any);
+  }
+});
+
+app.post("/cxp/facturas/:id/aplicar-anticipo", async (c) => {
+  try {
+    const supabase = (c as any).get("supabase") as any;
+    const orgId = (c as any).get("organizacionId") as string;
+    const serviceClient = getServiceClient();
+    const facturaId = c.req.param("id");
+    const body = await c.req.json();
+    const moneda = (body?.moneda || "MXN").toUpperCase() === "USD" ? "USD" : "MXN";
+    return c.json(
+      await aplicarSaldoAFavorADocumentoMotor(supabase, orgId, body?.proveedor_id, facturaId, moneda, serviceClient)
+    );
+  } catch (err: any) {
+    const { status, body } = formatearErrorRespuesta(err);
+    return c.json(body, status as any);
+  }
+});
+
+app.post("/cxp/pagos-proveedor/:id/dejar-como-anticipo", async (c) => {
+  try {
+    const supabase = (c as any).get("supabase") as any;
+    const orgId = (c as any).get("organizacionId") as string;
+    const serviceClient = getServiceClient();
+    const pagoId = c.req.param("id");
+    const body = await c.req.json().catch(() => ({}));
+    return c.json(
+      await dejarPagoComoAnticipoMotor(supabase, orgId, pagoId, body?.referencia_anticipo ?? null, serviceClient)
+    );
+  } catch (err: any) {
+    const { status, body } = formatearErrorRespuesta(err);
+    return c.json(body, status as any);
+  }
+});
+
+app.get("/cxp/devoluciones", async (c) => {
+  try {
+    const supabase = (c as any).get("supabase") as any;
+    const orgId = (c as any).get("organizacionId") as string;
+    const q = c.req.query();
+    return c.json(
+      await listarDevolucionesProveedorMotor(supabase, orgId, {
+        proveedor_id: q.proveedor_id || undefined,
+        estado: q.estado || undefined,
+      })
+    );
+  } catch (err: any) {
+    const { status, body } = formatearErrorRespuesta(err);
+    return c.json(body, status as any);
+  }
+});
+
+app.post("/cxp/devoluciones", async (c) => {
+  try {
+    const supabase = (c as any).get("supabase") as any;
+    const orgId = (c as any).get("organizacionId") as string;
+    const userId = (c as any).get("userId") as string | null;
+    const body = await c.req.json();
+    return c.json(await crearDevolucionProveedorMotor(supabase, orgId, userId, body), 201);
+  } catch (err: any) {
+    const { status, body } = formatearErrorRespuesta(err);
+    return c.json(body, status as any);
+  }
+});
+
+app.post("/cxp/devoluciones/:id/repuesta", async (c) => {
+  try {
+    const supabase = (c as any).get("supabase") as any;
+    const orgId = (c as any).get("organizacionId") as string;
+    const id = c.req.param("id");
+    const body = await c.req.json().catch(() => ({}));
+    return c.json(
+      await marcarDevolucionRepuestaMotor(supabase, orgId, id, body?.fecha_resolucion ?? null, body?.notas ?? null)
+    );
+  } catch (err: any) {
+    const { status, body } = formatearErrorRespuesta(err);
+    return c.json(body, status as any);
+  }
+});
+
+app.post("/cxp/devoluciones/:id/descontar", async (c) => {
+  try {
+    const supabase = (c as any).get("supabase") as any;
+    const orgId = (c as any).get("organizacionId") as string;
+    const userId = (c as any).get("userId") as string | null;
+    const serviceClient = getServiceClient();
+    const id = c.req.param("id");
+    const body = await c.req.json().catch(() => ({}));
+    return c.json(
+      await descontarDevolucionProveedorMotor(
+        supabase,
+        orgId,
+        userId,
+        id,
+        body?.factura_id ?? null,
+        body?.fecha ?? null,
+        serviceClient
+      )
+    );
+  } catch (err: any) {
+    const { status, body } = formatearErrorRespuesta(err);
+    return c.json(body, status as any);
+  }
+});
+
+app.post("/cxp/complementos-pago/religar-huerfanos", async (c) => {
+  try {
+    const supabase = (c as any).get("supabase") as any;
+    const orgId = (c as any).get("organizacionId") as string;
+    const serviceClient = getServiceClient();
+    const body = await c.req.json().catch(() => ({}));
+    return c.json(
+      await religarComplementosHuerfanosMotor(supabase, orgId, body?.factura_id ?? null, serviceClient)
+    );
+  } catch (err: any) {
+    const { status, body } = formatearErrorRespuesta(err);
+    return c.json(body, status as any);
+  }
+});
+
 app.post("/cxp/cfdi/importar", async (c) => {
   try {
     const serviceClient = getServiceClient();
@@ -4650,7 +5606,7 @@ app.post("/cxp/cfdi/importar", async (c) => {
   }
 });
 
-// 9. Reporte de facturación de proveedores (T4c)
+// 9. Reporte de facturación de proveedores (T4c — totales completos en lotes de 1000 + tabla paginada o CSV completo)
 app.get("/cxp/reportes/facturacion", async (c) => {
   try {
     const supabase = (c as any).get("supabase") as any;
@@ -4665,7 +5621,10 @@ app.get("/cxp/reportes/facturacion", async (c) => {
       moneda: queryParams.moneda || undefined,
       estado: queryParams.estado || undefined,
       corte: queryParams.corte || undefined,
-      limite: queryParams.limite ? Math.min(Math.max(1, parseInt(queryParams.limite, 10)), 1000) : 500,
+      busqueda: queryParams.busqueda || queryParams.q || undefined,
+      page: queryParams.page ? parseInt(queryParams.page, 10) : 1,
+      page_size: queryParams.page_size ? parseInt(queryParams.page_size, 10) : 50,
+      exportar: queryParams.exportar === "1" || queryParams.exportar === "true" || queryParams.todo === "1",
     });
     return c.json(resultado);
   } catch (err: any) {
@@ -4809,14 +5768,281 @@ app.get("/recetas/:modeloId/historial", async (c) => {
 });
 
 
-Deno.serve({ port: 8000, hostname: "0.0.0.0" }, (req) => {
-  const url = new URL(req.url);
-  const prefix = "/make-server-feea4382";
+// ============================================================================
+// MÓDULO PROYECTOS — BLOQUE T (TRAZABILIDAD)
+// ============================================================================
 
-  if (url.pathname.startsWith(`${prefix}/`)) {
-    url.pathname = url.pathname.slice(prefix.length);
-    return app.fetch(new Request(url.toString(), req));
+function responderErrorProyecto(c: any, err: any, contexto: string) {
+  if (err instanceof ProyectosError) {
+    return c.json({ error: err.message, codigo: err.codigo }, err.status as any);
   }
+  console.error(`[${contexto}] Error inesperado:`, err);
+  return c.json(
+    { error: err?.message || "Error interno en módulo Proyectos.", codigo: "error_interno" },
+    500,
+  );
+}
 
-  return app.fetch(req);
+app.get("/proyectos", async (c) => {
+  try {
+    const supabase = (c as any).get("supabase") as any;
+    const serviceClient = getServiceClient();
+    const orgId = (c as any).get("organizacionId") as string;
+    void supabase;
+
+    const resultado = await listarProyectosMotor(serviceClient, orgId, {
+      estado: c.req.query("estado") || undefined,
+      cliente_id: c.req.query("cliente_id") || undefined,
+      origen: c.req.query("origen") || undefined,
+      busqueda: c.req.query("busqueda") || undefined,
+      pagina: c.req.query("pagina") ? Number(c.req.query("pagina")) : 1,
+      limite: c.req.query("limite") ? Number(c.req.query("limite")) : 50,
+      incluir_fusionados: c.req.query("incluir_fusionados") === "true",
+    });
+    return c.json(resultado);
+  } catch (err: any) {
+    return responderErrorProyecto(c, err, "GET /proyectos");
+  }
 });
+
+app.post("/proyectos", async (c) => {
+  try {
+    const supabase = (c as any).get("supabase") as any;
+    const serviceClient = getServiceClient();
+    const orgId = (c as any).get("organizacionId") as string;
+    const userId = (c as any).get("user")?.id || null;
+    void supabase;
+
+    const payload = await c.req.json();
+    const proyecto = await crearProyectoMotor(serviceClient, orgId, userId, payload);
+    return c.json(proyecto, 201);
+  } catch (err: any) {
+    return responderErrorProyecto(c, err, "POST /proyectos");
+  }
+});
+
+app.get("/proyectos/:id", async (c) => {
+  try {
+    const supabase = (c as any).get("supabase") as any;
+    const serviceClient = getServiceClient();
+    const orgId = (c as any).get("organizacionId") as string;
+    const userId = (c as any).get("user")?.id || null;
+    void supabase;
+
+    const id = c.req.param("id");
+    const detalle = await obtenerDetalleProyectoMotor(serviceClient, orgId, id, userId);
+    return c.json(detalle);
+  } catch (err: any) {
+    return responderErrorProyecto(c, err, "GET /proyectos/:id");
+  }
+});
+
+app.put("/proyectos/:id", async (c) => {
+  try {
+    const supabase = (c as any).get("supabase") as any;
+    const serviceClient = getServiceClient();
+    const orgId = (c as any).get("organizacionId") as string;
+    const userId = (c as any).get("user")?.id || null;
+    void supabase;
+
+    const id = c.req.param("id");
+    const payload = await c.req.json();
+    const proyecto = await actualizarProyectoMotor(serviceClient, orgId, id, userId, payload);
+    return c.json(proyecto);
+  } catch (err: any) {
+    return responderErrorProyecto(c, err, "PUT /proyectos/:id");
+  }
+});
+
+app.put("/proyectos/:id/estado", async (c) => {
+  try {
+    const supabase = (c as any).get("supabase") as any;
+    const serviceClient = getServiceClient();
+    const orgId = (c as any).get("organizacionId") as string;
+    const userId = (c as any).get("user")?.id || null;
+    void supabase;
+
+    const id = c.req.param("id");
+    const payload = await c.req.json();
+    const proyecto = await cambiarEstadoProyectoMotor(serviceClient, orgId, id, userId, payload);
+    return c.json(proyecto);
+  } catch (err: any) {
+    return responderErrorProyecto(c, err, "PUT /proyectos/:id/estado");
+  }
+});
+
+app.get("/proyectos/:id/bitacora", async (c) => {
+  try {
+    const supabase = (c as any).get("supabase") as any;
+    const serviceClient = getServiceClient();
+    const orgId = (c as any).get("organizacionId") as string;
+    const userId = (c as any).get("user")?.id || null;
+    void supabase;
+
+    const id = c.req.param("id");
+    const bitacora = await obtenerBitacoraProyectoMotor(serviceClient, orgId, id, userId, {
+      tipo: c.req.query("tipo") || undefined,
+      orden_trabajo_id: c.req.query("orden_trabajo_id") || undefined,
+      pagina: c.req.query("pagina") ? Number(c.req.query("pagina")) : 1,
+      limite: c.req.query("limite") ? Number(c.req.query("limite")) : 50,
+    });
+    return c.json(bitacora);
+  } catch (err: any) {
+    return responderErrorProyecto(c, err, "GET /proyectos/:id/bitacora");
+  }
+});
+
+app.post("/proyectos/:id/equipos", async (c) => {
+  try {
+    const supabase = (c as any).get("supabase") as any;
+    const serviceClient = getServiceClient();
+    const orgId = (c as any).get("organizacionId") as string;
+    const userId = (c as any).get("user")?.id || null;
+    void supabase;
+
+    const id = c.req.param("id");
+    const payload = await c.req.json();
+    const res = await moverEquipoProyectoMotor(serviceClient, orgId, id, userId, payload);
+    return c.json(res);
+  } catch (err: any) {
+    return responderErrorProyecto(c, err, "POST /proyectos/:id/equipos");
+  }
+});
+
+app.post("/proyectos/:id/fusionar", async (c) => {
+  try {
+    const supabase = (c as any).get("supabase") as any;
+    const serviceClient = getServiceClient();
+    const orgId = (c as any).get("organizacionId") as string;
+    const userId = (c as any).get("user")?.id || null;
+    void supabase;
+
+    const id = c.req.param("id");
+    const payload = await c.req.json();
+    const res = await fusionarProyectosMotor(serviceClient, orgId, id, userId, payload);
+    return c.json(res);
+  } catch (err: any) {
+    return responderErrorProyecto(c, err, "POST /proyectos/:id/fusionar");
+  }
+});
+
+app.post("/proyectos/:id/cotizaciones", async (c) => {
+  try {
+    const supabase = (c as any).get("supabase") as any;
+    const serviceClient = getServiceClient();
+    const orgId = (c as any).get("organizacionId") as string;
+    const userId = (c as any).get("user")?.id || null;
+    void supabase;
+
+    const id = c.req.param("id");
+    const payload = await c.req.json();
+    const res = await asociarCotizacionProyectoMotor(serviceClient, orgId, id, userId, payload);
+    return c.json(res);
+  } catch (err: any) {
+    return responderErrorProyecto(c, err, "POST /proyectos/:id/cotizaciones");
+  }
+});
+
+app.post("/proyectos/:id/compras", async (c) => {
+  try {
+    const supabase = (c as any).get("supabase") as any;
+    const serviceClient = getServiceClient();
+    const orgId = (c as any).get("organizacionId") as string;
+    const userId = (c as any).get("user")?.id || null;
+    void supabase;
+
+    const id = c.req.param("id");
+    const payload = await c.req.json();
+    const res = await asociarCompraProyectoMotor(serviceClient, orgId, id, userId, payload);
+    return c.json(res);
+  } catch (err: any) {
+    return responderErrorProyecto(c, err, "POST /proyectos/:id/compras");
+  }
+});
+
+app.post("/proyectos/:id/facturas-proveedor", async (c) => {
+  try {
+    const supabase = (c as any).get("supabase") as any;
+    const serviceClient = getServiceClient();
+    const orgId = (c as any).get("organizacionId") as string;
+    const userId = (c as any).get("user")?.id || null;
+    void supabase;
+
+    const id = c.req.param("id");
+    const payload = await c.req.json();
+    const res = await asociarFacturaProveedorProyectoMotor(serviceClient, orgId, id, userId, payload);
+    return c.json(res);
+  } catch (err: any) {
+    return responderErrorProyecto(c, err, "POST /proyectos/:id/facturas-proveedor");
+  }
+});
+
+app.post("/proyectos/:id/facturas-cliente", async (c) => {
+  try {
+    const supabase = (c as any).get("supabase") as any;
+    const serviceClient = getServiceClient();
+    const orgId = (c as any).get("organizacionId") as string;
+    const userId = (c as any).get("user")?.id || null;
+    void supabase;
+
+    const id = c.req.param("id");
+    const payload = await c.req.json();
+    const res = await registrarFacturaClienteMotor(serviceClient, orgId, id, userId, payload);
+    return c.json(res, 201);
+  } catch (err: any) {
+    return responderErrorProyecto(c, err, "POST /proyectos/:id/facturas-cliente");
+  }
+});
+
+app.put("/proyecto-facturas-cliente/:id/cancelar", async (c) => {
+  try {
+    const supabase = (c as any).get("supabase") as any;
+    const serviceClient = getServiceClient();
+    const orgId = (c as any).get("organizacionId") as string;
+    const userId = (c as any).get("user")?.id || null;
+    void supabase;
+
+    const id = c.req.param("id");
+    const payload = await c.req.json();
+    const res = await cancelarFacturaClienteMotor(serviceClient, orgId, id, userId, payload);
+    return c.json(res);
+  } catch (err: any) {
+    return responderErrorProyecto(c, err, "PUT /proyecto-facturas-cliente/:id/cancelar");
+  }
+});
+
+// ─── Pendientes por completar (solo lectura, paginado >1000 filas) ──────────
+app.get("/pendientes-completar", async (c) => {
+  try {
+    const supabase = (c as any).get("supabase") as any;
+    const serviceClient = getServiceClient();
+    const orgId = (c as any).get("organizacionId") as string;
+    const resultado = await obtenerPendientesCompletar(supabase, orgId, serviceClient);
+    return c.json(resultado);
+  } catch (error: any) {
+    if (error instanceof PendientesCompletarError) {
+      return c.json({ error: error.message, codigo: error.codigo }, error.status as any);
+    }
+    console.error("[make-server] Error en GET /pendientes-completar:", error);
+    return c.json(
+      { error: error?.message || "No se pudieron consultar los pendientes por completar." },
+      500
+    );
+  }
+});
+
+export { app };
+
+if (import.meta.main) {
+  Deno.serve({ port: 8000, hostname: "0.0.0.0" }, (req) => {
+    const url = new URL(req.url);
+    const prefix = "/make-server-feea4382";
+
+    if (url.pathname.startsWith(`${prefix}/`)) {
+      url.pathname = url.pathname.slice(prefix.length);
+      return app.fetch(new Request(url.toString(), req));
+    }
+
+    return app.fetch(req);
+  });
+}

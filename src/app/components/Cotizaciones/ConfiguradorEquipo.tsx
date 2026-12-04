@@ -16,7 +16,8 @@ import {
   validarAjusteIndividual, 
   textoConfianza, 
   traducirTipoPendiente,
-  mensajeCosteoIncompleto 
+  mensajeCosteoIncompleto,
+  formatearMargenPorcentaje 
 } from '../../utils/costeo';
 import {
   FilaSeleccionMixta,
@@ -1156,16 +1157,36 @@ export function ConfiguradorEquipo({ open, onOpenChange, producto, modeloId, ite
                       {costeo?.costo !== null && costeo?.costo !== undefined && (
                         <div className="mt-2 pt-2 border-t border-border/50 flex flex-wrap items-center justify-between text-xs gap-x-3 gap-y-1 text-muted-foreground">
                           <div>
-                            <span>Costo: </span>
+                            <span>Costo directo: </span>
                             <span className="font-semibold text-foreground">{formatearMoneda(costeo.costo)}</span>
                           </div>
+                          {costeo.indirectos !== null && costeo.indirectos !== undefined && (
+                            <div>
+                              <span>
+                                Indirectos
+                                {typeof costeo.indirectos_pct === 'number'
+                                  ? ` (${(costeo.indirectos_pct * 100).toFixed(1)}%)`
+                                  : ''}
+                                :{' '}
+                              </span>
+                              <span className="font-semibold text-foreground">{formatearMoneda(costeo.indirectos)}</span>
+                            </div>
+                          )}
+                          {costeo.costo_con_indirectos !== null && costeo.costo_con_indirectos !== undefined && (
+                            <div>
+                              <span>Costo c/ indirectos: </span>
+                              <span className="font-semibold text-foreground">{formatearMoneda(costeo.costo_con_indirectos)}</span>
+                            </div>
+                          )}
                           {costeo.ganancia !== null && costeo.ganancia !== undefined && costeo.precio_sugerido !== null && (
                             <div>
-                              <span>Margen: </span>
+                              <span>Utilidad: </span>
                               <span className="font-semibold text-foreground">
-                                {costeo.margen_sobre_precio !== null
-                                  ? `${costeo.margen_sobre_precio.toFixed(1)}%`
-                                  : `${((costeo.ganancia / costeo.precio_sugerido) * 100).toFixed(1)}%`} ({formatearMoneda(costeo.ganancia)})
+                                {formatearMargenPorcentaje(
+                                  costeo.margen_sobre_precio,
+                                  costeo.ganancia,
+                                  costeo.precio_sugerido
+                                )} ({formatearMoneda(costeo.ganancia)})
                               </span>
                             </div>
                           )}
@@ -1281,6 +1302,42 @@ export function ConfiguradorEquipo({ open, onOpenChange, producto, modeloId, ite
                           </div>
                         );
                       })}
+                      {costeo && (
+                        <div className="border border-border rounded-md bg-card px-3 py-2 space-y-1 text-xs">
+                          <div className="flex items-center justify-between text-muted-foreground">
+                            <span>Costo directo</span>
+                            <span className="font-mono font-medium text-foreground">{formatearMoneda(costeo.costo)}</span>
+                          </div>
+                          {costeo.indirectos !== null && costeo.indirectos !== undefined && (
+                            <div className="flex items-center justify-between text-muted-foreground">
+                              <span>
+                                Indirectos
+                                {typeof costeo.indirectos_pct === 'number'
+                                  ? ` (${(costeo.indirectos_pct * 100).toFixed(1)}%)`
+                                  : ''}
+                              </span>
+                              <span className="font-mono font-medium text-foreground">{formatearMoneda(costeo.indirectos)}</span>
+                            </div>
+                          )}
+                          {costeo.costo_con_indirectos !== null && costeo.costo_con_indirectos !== undefined && (
+                            <div className="flex items-center justify-between font-medium text-foreground border-t border-border/60 pt-1">
+                              <span>Costo con indirectos</span>
+                              <span className="font-mono">{formatearMoneda(costeo.costo_con_indirectos)}</span>
+                            </div>
+                          )}
+                          {costeo.ganancia !== null && costeo.ganancia !== undefined && (
+                            <div className="flex items-center justify-between text-muted-foreground">
+                              <span>
+                                Utilidad
+                                {typeof costeo.utilidad_pct === 'number'
+                                  ? ` (${(costeo.utilidad_pct * 100).toFixed(1)}%)`
+                                  : ''}
+                              </span>
+                              <span className="font-mono font-medium text-foreground">{formatearMoneda(costeo.ganancia)}</span>
+                            </div>
+                          )}
+                        </div>
+                      )}
                     </div>
                   </div>
                 )}

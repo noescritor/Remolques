@@ -1,4 +1,5 @@
 import React, { useState, useMemo } from 'react';
+import { useNavigate } from 'react-router-dom';
 import { Card, CardContent, CardHeader, CardTitle } from '../ui/card';
 import { Button } from '../ui/button';
 import { Input } from '../ui/input';
@@ -24,18 +25,49 @@ import {
   Layers,
   FileCode,
   AlertTriangle,
+  Sparkles,
+  PackageCheck,
 } from 'lucide-react';
 import { Checkbox } from '../ui/checkbox';
 import { formatearMonedaDe, Moneda, fechaLocalISO } from '../../utils/cuentasPorPagar';
+import { esMetodoEfectivo, validarYConstruirPayloadPagoFactura } from '../../utils/cxpPagoPayload';
+import {
+  UNIDADES_SAT,
+  UNIDAD_SAT_DEFAULT,
+  esClaveUnidadSatValida,
+  esUnidadConceptoAceroPorRevisar,
+  esUnidadSatConocida,
+  etiquetaUnidadSat,
+  normalizarClaveUnidadSat,
+  tipoPartidaLlevaUnidad,
+} from '../../utils/unidadesSat';
+import { construirPayloadConfirmarDuplicado } from '../../utils/cxpPantallaHelpers';
 import { BASE_URL } from '../../utils/api';
 import { CxpCfdiModal } from './CxpCfdiModal';
+import { AplicarPreciosAceroCfdiModal } from '../Calculadora/AplicarPreciosAceroCfdiModal';
+import { RecibirFacturaAlmacenModal } from '../Inventario/RecibirFacturaAlmacenModal';
 import { toast } from 'sonner';
 
 interface FacturasTabProps {
   facturas: any[];
+  totalFacturas?: number;
+  page?: number;
+  pageSize?: number;
+  totalPages?: number;
+  onCambiarPage?: (page: number) => void;
+  orden?: 'recientes' | 'vencimiento';
+  onCambiarOrden?: (orden: 'recientes' | 'vencimiento') => void;
+  estadoFiltro?: string;
+  onCambiarEstadoFiltro?: (v: string) => void;
+  monedaFiltro?: string;
+  onCambiarMonedaFiltro?: (v: string) => void;
+  soloVencidas?: boolean;
+  onCambiarSoloVencidas?: (v: boolean) => void;
+  busqueda?: string;
+  onCambiarBusqueda?: (v: string) => void;
+  facturaRecienCreadaId?: string | null;
   proveedores: any[];
   cargando: boolean;
-  truncado?: boolean;
   proveedorFiltro: string;
   onCambiarProveedorFiltro: (pId: string) => void;
   tipoCambioActual: number | null;
@@ -46,13 +78,29 @@ interface FacturasTabProps {
   onAnularPago: (pagoId: string, motivo: string) => Promise<void>;
   getAuthToken?: () => Promise<string>;
   onRecargarFacturas?: () => Promise<void>;
+  onRecargarProductos?: () => Promise<void> | void;
 }
 
 export function CxpFacturasTab({
   facturas,
+  totalFacturas,
+  page = 1,
+  pageSize = 50,
+  totalPages = 1,
+  onCambiarPage,
+  orden = 'recientes',
+  onCambiarOrden,
+  estadoFiltro: estadoFiltroProp,
+  onCambiarEstadoFiltro,
+  monedaFiltro: monedaFiltroProp,
+  onCambiarMonedaFiltro,
+  soloVencidas: soloVencidasProp,
+  onCambiarSoloVencidas,
+  busqueda: busquedaProp,
+  onCambiarBusqueda,
+  facturaRecienCreadaId = null,
   proveedores,
   cargando,
-  truncado = false,
   proveedorFiltro,
   onCambiarProveedorFiltro,
   tipoCambioActual,
@@ -63,18 +111,55 @@ export function CxpFacturasTab({
   onAnularPago,
   getAuthToken,
   onRecargarFacturas,
+  onRecargarProductos,
 }: FacturasTabProps) {
-  // Filtros locales
-  const [estadoFiltro, setEstadoFiltro] = useState<string>('todas');
-  const [monedaFiltro, setMonedaFiltro] = useState<string>('todas');
-  const [soloVencidas, setSoloVencidas] = useState<boolean>(false);
-  const [busqueda, setBusqueda] = useState<string>('');
+  // Filtros (controlados por el servidor cuando se pasan callbacks)
+  const [estadoLocal, setEstadoLocal] = useState<string>('todas');
+  const [monedaLocal, setMonedaLocal] = useState<string>('todas');
+  const [soloVencidasLocal, setSoloVencidasLocal] = useState<boolean>(false);
+  const [busquedaLocal, setBusquedaLocal] = useState<string>('');
+
+  const estadoFiltro = estadoFiltroProp ?? estadoLocal;
+  const setEstadoFiltro = onCambiarEstadoFiltro ?? setEstadoLocal;
+  const monedaFiltro = monedaFiltroProp ?? monedaLocal;
+  const setMonedaFiltro = onCambiarMonedaFiltro ?? setMonedaLocal;
+  const soloVencidas = soloVencidasProp ?? soloVencidasLocal;
+  const setSoloVencidas = onCambiarSoloVencidas ?? setSoloVencidasLocal;
+  const busqueda = busquedaProp ?? busquedaLocal;
+  const setBusqueda = onCambiarBusqueda ?? setBusquedaLocal;
+
+  // Confirmación de posible factura duplicada (409 posible_factura_duplicada)
+  const [duplicadoPendiente, setDuplicadoPendiente] = useState<{
+    payload: any;
+    mensaje: string;
+    coincidencias: Array<{ id: string; folio: string; fecha_emision: string; importe: number; moneda: string; concepto?: string | null }>;
+  } | null>(null);
 
   // Filas expandidas (para ver pagos y partidas)
   const [expandidas, setExpandidas] = useState<Record<string, boolean>>({});
 
   // Diálogo Importar CFDI
   const [modalCfdiOpen, setModalCfdiOpen] = useState(false);
+
+  // Diálogo Actualizar precios de acero desde CFDI (Bloque F)
+  const navigate = useNavigate();
+  const [facturaAceroModal, setFacturaAceroModal] = useState<{ id: string; folio: string } | null>(null);
+  // Diálogo Recibir factura en almacén (Bloque G)
+  const [facturaAlmacenModal, setFacturaAlmacenModal] = useState<{ id: string; folio: string } | null>(null);
+  const supabaseShim = useMemo(
+    () => ({
+      auth: {
+        getSession: async () => ({
+          data: {
+            session: {
+              access_token: getAuthToken ? await getAuthToken() : '',
+            },
+          },
+        }),
+      },
+    }),
+    [getAuthToken]
+  );
 
   // Partidas de la factura en edición/creación
   const [partidas, setPartidas] = useState<Array<{
@@ -84,6 +169,11 @@ export function CxpFacturasTab({
     precio_unitario: number;
     importe: number;
     tasa_o_cuota?: number;
+    clave_unidad?: string | null;
+    clave_sat?: string | null;
+    _otraUnidad?: boolean;
+    _piezas?: string;
+    _kgPorPieza?: string;
   }>>([]);
 
   // Cache de partidas cargadas por factura
@@ -127,6 +217,7 @@ export function CxpFacturasTab({
     sucursal: '',
     folio: '',
     nota: '',
+    tipo_documento: 'factura' as 'factura' | 'nota_remision',
     fecha_emision: fechaLocalISO(),
     dias_credito: 30,
     fecha_vencimiento: '',
@@ -140,15 +231,21 @@ export function CxpFacturasTab({
   // Diálogo Registrar Pago
   const [modalPagoOpen, setModalPagoOpen] = useState(false);
   const [facturaPago, setFacturaPago] = useState<any | null>(null);
-  const [formPago, setFormPago] = useState({
+  const crearFormPagoVacio = () => ({
     fecha_pago: fechaLocalISO(),
     monto: '',
     tipo_cambio: '',
     metodo_pago: 'Transferencia',
     referencia: '',
+    recibido_por: '',
     complemento_pago: '',
     notas: '',
   });
+  const [formPago, setFormPago] = useState(crearFormPagoVacio);
+  const cerrarModalPago = () => {
+    setModalPagoOpen(false);
+    setFormPago(crearFormPagoVacio());
+  };
   const [guardandoPago, setGuardandoPago] = useState(false);
 
   // Modo de pago: completo (toda la factura / abono libre) o por partida
@@ -192,36 +289,9 @@ export function CxpFacturasTab({
   const [motivoAnular, setMotivoAnular] = useState('');
   const [anulando, setAnulando] = useState(false);
 
-  // Filtrado en memoria
-  const facturasFiltradas = useMemo(() => {
-    return facturas.filter((f) => {
-      if (proveedorFiltro && proveedorFiltro !== 'todos' && f.proveedor_id !== proveedorFiltro) {
-        return false;
-      }
-      if (monedaFiltro && monedaFiltro !== 'todas' && f.moneda !== monedaFiltro) {
-        return false;
-      }
-      if (estadoFiltro && estadoFiltro !== 'todas') {
-        if (estadoFiltro === 'abierta' && !(f.estado_calculado === 'abierta' || f.estado_calculado === 'vencida')) return false;
-        if (estadoFiltro === 'vencida' && f.estado_calculado !== 'vencida') return false;
-        if (estadoFiltro === 'pagada' && f.estado_calculado !== 'pagada') return false;
-        if (estadoFiltro === 'cancelada' && f.estado !== 'cancelada') return false;
-      }
-      if (soloVencidas && !(f.dias_atraso > 0 && f.saldo > 0 && f.estado !== 'cancelada')) {
-        return false;
-      }
-      if (busqueda.trim()) {
-        const q = busqueda.toLowerCase();
-        const folioStr = `${f.sucursal || ''} ${f.folio || ''}`.toLowerCase();
-        const provStr = (f.proveedor?.nombre || '').toLowerCase();
-        const concStr = (f.concepto || '').toLowerCase();
-        if (!folioStr.includes(q) && !provStr.includes(q) && !concStr.includes(q)) {
-          return false;
-        }
-      }
-      return true;
-    });
-  }, [facturas, proveedorFiltro, estadoFiltro, monedaFiltro, soloVencidas, busqueda]);
+  // D3: El servidor ya aplica todos los filtros (incluyendo búsqueda por RFC y razón social) antes de paginar.
+  // No volver a filtrar en memoria para evitar ocultar filas devueltas por el servidor.
+  const facturasFiltradas = facturas;
 
   // Manejo de cálculo de vencimiento en formulario factura
   const handleEmisionOrDiasChange = (nuevaEmision: string, nuevosDias: number) => {
@@ -275,6 +345,9 @@ export function CxpFacturasTab({
       precio_unitario: 0,
       importe: 0,
       tasa_o_cuota: tipo === 'impuesto_trasladado' ? 0.16 : undefined,
+      clave_unidad: tipoPartidaLlevaUnidad(tipo) ? UNIDAD_SAT_DEFAULT : null,
+      clave_sat: null,
+      _otraUnidad: false,
     };
     const actualizadas = [...partidas, nueva];
     setPartidas(actualizadas);
@@ -284,15 +357,82 @@ export function CxpFacturasTab({
     const copia = [...partidas];
     const actual = { ...copia[index], [campo]: valor };
 
+    if (campo === 'tipo') {
+      if (!tipoPartidaLlevaUnidad(valor)) {
+        actual.clave_unidad = null;
+        actual._otraUnidad = false;
+      } else if (!actual.clave_unidad) {
+        actual.clave_unidad = UNIDAD_SAT_DEFAULT;
+      }
+    }
+
     if (campo === 'cantidad' || campo === 'precio_unitario') {
-      const cant = campo === 'cantidad' ? parseFloat(valor) || 0 : parseFloat(actual.cantidad) || 0;
-      const pu = campo === 'precio_unitario' ? parseFloat(valor) || 0 : parseFloat(actual.precio_unitario) || 0;
+      const cant = campo === 'cantidad' ? parseFloat(valor) || 0 : parseFloat(String(actual.cantidad)) || 0;
+      const pu = campo === 'precio_unitario' ? parseFloat(valor) || 0 : parseFloat(String(actual.precio_unitario)) || 0;
       actual.importe = Math.round(cant * pu * 100) / 100;
     }
 
     copia[index] = actual;
     setPartidas(copia);
     recalcularTotalPartidas(copia);
+  };
+
+  const proveedorSeleccionadoEsAcero = useMemo(() => {
+    if (!formFactura.proveedor_id) return false;
+    const prov = proveedores.find((pr) => pr.id === formFactura.proveedor_id);
+    return Boolean((prov as any)?.es_acero);
+  }, [formFactura.proveedor_id, proveedores]);
+
+  const hayConceptoAceroSinPeso = useMemo(() => {
+    if (!proveedorSeleccionadoEsAcero) return false;
+    return partidas.some(
+      (p) => p.tipo === 'concepto' && esUnidadConceptoAceroPorRevisar(p.clave_unidad)
+    );
+  }, [proveedorSeleccionadoEsAcero, partidas]);
+
+  const aplicarCalculadoraKilos = (
+    index: number,
+    campo: '_piezas' | '_kgPorPieza',
+    valor: string,
+    claveForzada?: string | null
+  ) => {
+    const copia = [...partidas];
+    const actual = { ...copia[index], [campo]: valor };
+    const clave = normalizarClaveUnidadSat(claveForzada !== undefined ? claveForzada : actual.clave_unidad);
+    const piezas = Number(actual._piezas);
+    const kgPorPieza = Number(actual._kgPorPieza);
+    let cambioCantidad = false;
+    if (
+      (clave === 'KGM' || clave === 'TNE') &&
+      Number.isFinite(piezas) &&
+      piezas > 0 &&
+      Number.isFinite(kgPorPieza) &&
+      kgPorPieza > 0
+    ) {
+      const kilosTotales = piezas * kgPorPieza;
+      const nuevaCant =
+        clave === 'TNE'
+          ? Math.round((kilosTotales / 1000) * 10000) / 10000
+          : Math.round(kilosTotales * 10000) / 10000;
+      actual.cantidad = nuevaCant;
+      const pu = Number(actual.precio_unitario) || 0;
+      actual.importe = Math.round(nuevaCant * pu * 100) / 100;
+      cambioCantidad = true;
+
+      const etiquetaCalc = `(${actual._piezas.trim()} pzas × ${actual._kgPorPieza.trim()} kg)`;
+      const descActual = String(actual.descripcion || '').trim();
+      const patronPrevio = /\s*\([^)]*pzas\s*[×x]\s*[^)]*kg\)\s*$/i;
+      if (patronPrevio.test(descActual)) {
+        actual.descripcion = descActual.replace(patronPrevio, ` ${etiquetaCalc}`).trim();
+      } else if (!descActual.toLowerCase().includes(etiquetaCalc.toLowerCase())) {
+        actual.descripcion = descActual ? `${descActual} ${etiquetaCalc}` : etiquetaCalc;
+      }
+    }
+    copia[index] = actual;
+    setPartidas(copia);
+    if (cambioCantidad) {
+      recalcularTotalPartidas(copia);
+    }
   };
 
   const eliminarPartida = (index: number) => {
@@ -311,6 +451,7 @@ export function CxpFacturasTab({
       sucursal: '',
       folio: '',
       nota: '',
+      tipo_documento: 'factura',
       fecha_emision: emision,
       dias_credito: 30,
       fecha_vencimiento: vencimiento,
@@ -330,6 +471,7 @@ export function CxpFacturasTab({
       sucursal: f.sucursal || '',
       folio: f.folio || '',
       nota: f.nota || '',
+      tipo_documento: f.tipo_documento === 'nota_remision' ? 'nota_remision' : 'factura',
       fecha_emision: f.fecha_emision || '',
       dias_credito: f.dias_credito ?? 30,
       fecha_vencimiento: f.fecha_vencimiento || '',
@@ -349,7 +491,16 @@ export function CxpFacturasTab({
         if (res.ok) {
           const data = await res.json();
           if (data.partidas && data.partidas.length > 0) {
-            setPartidas(data.partidas);
+            setPartidas(
+              data.partidas.map((p: any) => ({
+                ...p,
+                clave_unidad: tipoPartidaLlevaUnidad(p.tipo)
+                  ? normalizarClaveUnidadSat(p.clave_unidad)
+                  : null,
+                clave_sat: p.clave_sat ?? null,
+                _otraUnidad: false,
+              }))
+            );
           }
         }
       } catch (e) {
@@ -374,43 +525,83 @@ export function CxpFacturasTab({
       return;
     }
 
+    const payloadEnvio: any = {
+      ...formFactura,
+      importe: impNum,
+      dias_credito: Number(formFactura.dias_credito),
+      tipo_cambio_emision: formFactura.tipo_cambio_emision ? parseFloat(formFactura.tipo_cambio_emision) : null,
+    };
+
+    if (partidas.length > 0) {
+      for (const p of partidas) {
+        if (tipoPartidaLlevaUnidad(p.tipo)) {
+          const claveNorm = normalizarClaveUnidadSat(p.clave_unidad);
+          if (p._otraUnidad && (!claveNorm || claveNorm.length < 2 || !esClaveUnidadSatValida(claveNorm))) {
+            toast.error('La clave SAT personalizada debe tener 2 o 3 caracteres alfanuméricos (ej. LBR, GRM)');
+            return;
+          }
+          if (claveNorm && !esClaveUnidadSatValida(claveNorm)) {
+            toast.error('La unidad debe ser una clave SAT válida (ej. H87, KGM, MTR)');
+            return;
+          }
+        }
+      }
+
+      payloadEnvio.partidas = partidas.map(({ _otraUnidad, _piezas, _kgPorPieza, ...p }) => ({
+        ...p,
+        clave_unidad: tipoPartidaLlevaUnidad(p.tipo)
+          ? normalizarClaveUnidadSat(p.clave_unidad)
+          : null,
+        clave_sat: p.clave_sat ?? null,
+      }));
+      let subtotal = 0;
+      let traslados = 0;
+      let retenciones = 0;
+      let descuentos = 0;
+      for (const p of partidas) {
+        const imp = parseFloat(p.importe as any) || 0;
+        if (p.tipo === 'concepto') subtotal += imp;
+        else if (p.tipo === 'impuesto_trasladado') traslados += imp;
+        else if (p.tipo === 'retencion') retenciones += imp;
+        else if (p.tipo === 'descuento') descuentos += imp;
+      }
+      payloadEnvio.subtotal = Math.round(subtotal * 100) / 100;
+      payloadEnvio.impuestos_trasladados = Math.round(traslados * 100) / 100;
+      payloadEnvio.impuestos_retenidos = Math.round(retenciones * 100) / 100;
+      payloadEnvio.descuento = Math.round(descuentos * 100) / 100;
+    }
+
     try {
       setGuardandoFactura(true);
-      const payloadEnvio: any = {
-        ...formFactura,
-        importe: impNum,
-        dias_credito: Number(formFactura.dias_credito),
-        tipo_cambio_emision: formFactura.tipo_cambio_emision ? parseFloat(formFactura.tipo_cambio_emision) : null,
-      };
-
-      if (partidas.length > 0) {
-        payloadEnvio.partidas = partidas;
-        let subtotal = 0;
-        let traslados = 0;
-        let retenciones = 0;
-        let descuentos = 0;
-        for (const p of partidas) {
-          const imp = parseFloat(p.importe as any) || 0;
-          if (p.tipo === 'concepto') subtotal += imp;
-          else if (p.tipo === 'impuesto_trasladado') traslados += imp;
-          else if (p.tipo === 'retencion') retenciones += imp;
-          else if (p.tipo === 'descuento') descuentos += imp;
-        }
-        payloadEnvio.subtotal = Math.round(subtotal * 100) / 100;
-        payloadEnvio.impuestos_trasladados = Math.round(traslados * 100) / 100;
-        payloadEnvio.impuestos_retenidos = Math.round(retenciones * 100) / 100;
-        payloadEnvio.descuento = Math.round(descuentos * 100) / 100;
-      }
-
       if (facturaEditando) {
         await onActualizarFactura(facturaEditando.id, payloadEnvio);
-        toast.success('Factura actualizada con éxito');
       } else {
         await onCrearFactura(payloadEnvio);
-        toast.success('Factura registrada con éxito');
       }
       setModalFacturaOpen(false);
-      if (onRecargarFacturas) onRecargarFacturas();
+    } catch (err: any) {
+      if (err?.codigo === 'posible_factura_duplicada' && Array.isArray(err?.coincidencias)) {
+        // D2: Reenviar exactamente payloadEnvio completo (con subtotal, impuestos y descuento) + confirmo_duplicado
+        setDuplicadoPendiente({
+          payload: construirPayloadConfirmarDuplicado(payloadEnvio),
+          mensaje: err.message,
+          coincidencias: err.coincidencias,
+        });
+      } else {
+        toast.error('Error al guardar factura', { description: err.message });
+      }
+    } finally {
+      setGuardandoFactura(false);
+    }
+  };
+
+  const handleConfirmarGuardarDuplicado = async () => {
+    if (!duplicadoPendiente || guardandoFactura) return;
+    setGuardandoFactura(true);
+    try {
+      await onCrearFactura(duplicadoPendiente.payload);
+      setDuplicadoPendiente(null);
+      setModalFacturaOpen(false);
     } catch (err: any) {
       toast.error('Error al guardar factura', { description: err.message });
     } finally {
@@ -428,6 +619,7 @@ export function CxpFacturasTab({
       tipo_cambio: f.moneda === 'USD' && tipoCambioActual ? String(tipoCambioActual) : '',
       metodo_pago: 'Transferencia',
       referencia: '',
+      recibido_por: '',
       complemento_pago: '',
       notas: '',
     });
@@ -561,28 +753,35 @@ export function CxpFacturasTab({
         }
       }
 
+      const validacion = validarYConstruirPayloadPagoFactura({
+        fecha_pago: formPago.fecha_pago,
+        monto: totalCalculado,
+        tipo_cambio: facturaPago.moneda === 'USD' ? parseFloat(formPago.tipo_cambio) : null,
+        metodo_pago: formPago.metodo_pago,
+        referencia: formPago.referencia,
+        recibido_por: formPago.recibido_por,
+        complemento_pago: formPago.complemento_pago,
+        notas: formPago.notas,
+        asignaciones: seleccionadas.map((p) => ({
+          partida_id: p.partida_id,
+          monto: Math.round((parseFloat(p.montoAbono) || 0) * 100) / 100,
+        })),
+      });
+      if (!validacion.ok) {
+        toast.error(validacion.error);
+        return;
+      }
+
       try {
         setGuardandoPago(true);
-        await onRegistrarPago(facturaPago.id, {
-          fecha_pago: formPago.fecha_pago,
-          monto: totalCalculado,
-          tipo_cambio: facturaPago.moneda === 'USD' ? parseFloat(formPago.tipo_cambio) : null,
-          metodo_pago: formPago.metodo_pago,
-          referencia: formPago.referencia,
-          complemento_pago: formPago.complemento_pago,
-          notas: formPago.notas,
-          asignaciones: seleccionadas.map((p) => ({
-            partida_id: p.partida_id,
-            monto: Math.round((parseFloat(p.montoAbono) || 0) * 100) / 100,
-          })),
-        });
+        await onRegistrarPago(facturaPago.id, validacion.payload);
         toast.success('Pago registrado con éxito');
         setPartidasCargadas((prev) => {
           const c = { ...prev };
           delete c[facturaPago.id];
           return c;
         });
-        setModalPagoOpen(false);
+        cerrarModalPago();
         if (onRecargarFacturas) onRecargarFacturas();
       } catch (err: any) {
         toast.error('Error al registrar pago', { description: err.message });
@@ -608,24 +807,31 @@ export function CxpFacturasTab({
         }
       }
 
+      const validacion = validarYConstruirPayloadPagoFactura({
+        fecha_pago: formPago.fecha_pago,
+        monto: montoNum,
+        tipo_cambio: facturaPago.moneda === 'USD' ? parseFloat(formPago.tipo_cambio) : null,
+        metodo_pago: formPago.metodo_pago,
+        referencia: formPago.referencia,
+        recibido_por: formPago.recibido_por,
+        complemento_pago: formPago.complemento_pago,
+        notas: formPago.notas,
+      });
+      if (!validacion.ok) {
+        toast.error(validacion.error);
+        return;
+      }
+
       try {
         setGuardandoPago(true);
-        await onRegistrarPago(facturaPago.id, {
-          fecha_pago: formPago.fecha_pago,
-          monto: montoNum,
-          tipo_cambio: facturaPago.moneda === 'USD' ? parseFloat(formPago.tipo_cambio) : null,
-          metodo_pago: formPago.metodo_pago,
-          referencia: formPago.referencia,
-          complemento_pago: formPago.complemento_pago,
-          notas: formPago.notas,
-        });
+        await onRegistrarPago(facturaPago.id, validacion.payload);
         toast.success('Pago registrado con éxito');
         setPartidasCargadas((prev) => {
           const c = { ...prev };
           delete c[facturaPago.id];
           return c;
         });
-        setModalPagoOpen(false);
+        cerrarModalPago();
         if (onRecargarFacturas) onRecargarFacturas();
       } catch (err: any) {
         toast.error('Error al registrar pago', { description: err.message });
@@ -670,16 +876,16 @@ export function CxpFacturasTab({
     }
   };
 
+  const totalRegistros = typeof totalFacturas === 'number' ? totalFacturas : facturasFiltradas.length;
+  const rangoInicio = totalRegistros === 0 ? 0 : (page - 1) * pageSize + 1;
+  const rangoFin = totalRegistros === 0 ? 0 : Math.min(page * pageSize, totalRegistros);
+  const proveedoresActivos = useMemo(
+    () => proveedores.filter((p) => p.activo !== false),
+    [proveedores]
+  );
+
   return (
     <div className="space-y-4">
-      {/* Aviso de truncado a 500 registros */}
-      {truncado && (
-        <div className="p-3 rounded-md bg-amber-500/10 border border-amber-500/30 text-amber-600 text-xs flex items-center gap-2">
-          <Clock className="h-4 w-4 shrink-0" />
-          <span>Mostrando las primeras 500 facturas. Utilice los filtros de búsqueda o proveedor para acotar los resultados.</span>
-        </div>
-      )}
-
       {/* Barra de Filtros y Botón Nueva Factura */}
       <Card className="bg-card border-border/50">
         <CardContent className="p-4">
@@ -748,6 +954,19 @@ export function CxpFacturasTab({
                 />
                 <span className="text-destructive font-medium">Solo vencidas</span>
               </label>
+
+              {/* Ordenamiento */}
+              {onCambiarOrden && (
+                <Select value={orden} onValueChange={(v) => onCambiarOrden(v as 'recientes' | 'vencimiento')}>
+                  <SelectTrigger className="w-[175px] text-xs h-9 bg-background">
+                    <SelectValue placeholder="Ordenar por" />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="recientes">Más recientes primero</SelectItem>
+                    <SelectItem value="vencimiento">Por vencimiento</SelectItem>
+                  </SelectContent>
+                </Select>
+              )}
             </div>
 
             <div className="flex items-center gap-2">
@@ -778,13 +997,46 @@ export function CxpFacturasTab({
       {/* Tabla de Facturas */}
       <Card className="bg-card border-border/50 overflow-hidden">
         <CardHeader className="py-3 px-4 border-b border-border/50 bg-muted/20">
-          <CardTitle className="text-xs font-semibold text-muted-foreground uppercase tracking-wider flex items-center justify-between">
-            <span>Listado de Facturas ({facturasFiltradas.length})</span>
-            {tipoCambioActual && (
-              <span className="text-[11px] font-mono text-muted-foreground font-normal">
-                TC Revaluación: ${tipoCambioActual.toFixed(4)}
-              </span>
-            )}
+          <CardTitle className="text-xs font-semibold text-muted-foreground uppercase tracking-wider flex flex-wrap items-center justify-between gap-2">
+            <span>
+              {totalRegistros > 0
+                ? `Mostrando ${rangoInicio}-${rangoFin} de ${totalRegistros} facturas`
+                : 'Listado de Facturas (0)'}
+            </span>
+            <div className="flex items-center gap-3">
+              {tipoCambioActual && (
+                <span className="text-[11px] font-mono text-muted-foreground font-normal">
+                  TC Revaluación: ${tipoCambioActual.toFixed(4)}
+                </span>
+              )}
+              {onCambiarPage && totalPages > 1 && (
+                <div className="flex items-center gap-1.5 normal-case">
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    className="h-7 px-2 text-xs"
+                    disabled={page <= 1 || cargando}
+                    onClick={() => onCambiarPage(Math.max(1, page - 1))}
+                  >
+                    Anterior
+                  </Button>
+                  <span className="text-xs font-mono text-foreground px-1">
+                    {page} / {totalPages}
+                  </span>
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    className="h-7 px-2 text-xs"
+                    disabled={page >= totalPages || cargando}
+                    onClick={() => onCambiarPage(Math.min(totalPages, page + 1))}
+                  >
+                    Siguiente
+                  </Button>
+                </div>
+              )}
+            </div>
           </CardTitle>
         </CardHeader>
         <CardContent className="p-0">
@@ -838,9 +1090,10 @@ export function CxpFacturasTab({
                       badgeEstadoClass = 'bg-primary/10 text-primary border-primary/30';
                     }
 
+                    const esRecienCreada = !!facturaRecienCreadaId && f.id === facturaRecienCreadaId;
                     return (
                       <React.Fragment key={f.id}>
-                        <tr className={`hover:bg-muted/20 transition-colors ${esExpandida ? 'bg-muted/10' : ''}`}>
+                        <tr className={`hover:bg-muted/20 transition-colors ${esRecienCreada ? 'bg-primary/10 ring-1 ring-inset ring-primary/40' : esExpandida ? 'bg-muted/10' : ''}`}>
                           <td className="py-3 px-2 text-center">
                             <button
                               type="button"
@@ -934,6 +1187,30 @@ export function CxpFacturasTab({
                               )}
                               {f.estado !== 'cancelada' && (
                                 <Button
+                                  variant="outline"
+                                  size="sm"
+                                  onClick={() => setFacturaAceroModal({ id: f.id, folio: f.folio })}
+                                  className="h-7 px-2 text-xs gap-1"
+                                  title="Actualizar precios de acero desde esta factura"
+                                >
+                                  <Sparkles className="w-3 h-3" />
+                                  Acero
+                                </Button>
+                              )}
+                              {f.estado !== 'cancelada' && (
+                                <Button
+                                  variant="outline"
+                                  size="sm"
+                                  onClick={() => setFacturaAlmacenModal({ id: f.id, folio: f.folio })}
+                                  className="h-7 px-2 text-xs gap-1"
+                                  title="Recibir factura en almacén"
+                                >
+                                  <PackageCheck className="w-3 h-3" />
+                                  Almacén
+                                </Button>
+                              )}
+                              {f.estado !== 'cancelada' && (
+                                <Button
                                   variant="ghost"
                                   size="sm"
                                   onClick={() => abrirEditarFactura(f)}
@@ -1020,7 +1297,12 @@ export function CxpFacturasTab({
                                               <td className="py-1.5 px-2.5 font-sans text-foreground">
                                                 {part.descripcion}
                                               </td>
-                                              <td className="py-1.5 px-2 text-center">{part.cantidad}</td>
+                                              <td className="py-1.5 px-2 text-center whitespace-nowrap">
+                                                <span>{part.cantidad}</span>{' '}
+                                                <span className="font-sans text-muted-foreground">
+                                                  {etiquetaUnidadSat(part.clave_unidad)}
+                                                </span>
+                                              </td>
                                               <td className="py-1.5 px-2.5 text-right">{formatearMonedaDe(part.precio_unitario, f.moneda)}</td>
                                               <td className="py-1.5 px-2.5 text-right text-muted-foreground">
                                                 {formatearMonedaDe(part.importe, f.moneda)}
@@ -1097,6 +1379,11 @@ export function CxpFacturasTab({
                                           <td className="py-1.5 px-3 font-sans">{p.metodo_pago}</td>
                                           <td className="py-1.5 px-3">
                                             <div>{p.referencia || '--'}</div>
+                                            {p.recibido_por && (
+                                              <div className="text-[10px] font-sans text-muted-foreground">
+                                                Recibió: <span className="text-foreground font-medium">{p.recibido_por}</span>
+                                              </div>
+                                            )}
                                             {p.asignaciones && p.asignaciones.length > 0 && (
                                               <div className="mt-1 flex flex-wrap gap-1">
                                                 {p.asignaciones.map((asig: any, aIdx: number) => (
@@ -1185,11 +1472,27 @@ export function CxpFacturasTab({
                     <SelectValue placeholder="Seleccione proveedor" />
                   </SelectTrigger>
                   <SelectContent>
-                    {proveedores.map((p) => (
+                    {(facturaEditando ? proveedores : proveedoresActivos).map((p) => (
                       <SelectItem key={p.id} value={p.id}>
-                        {p.nombre} {p.razon_social ? `(${p.razon_social})` : ''}
+                        {p.nombre} {p.razon_social ? `(${p.razon_social})` : ''}{p.activo === false ? ' [Inactivo]' : ''}
                       </SelectItem>
                     ))}
+                  </SelectContent>
+                </Select>
+              </div>
+
+              <div className="space-y-1">
+                <Label className="text-xs">Tipo de documento</Label>
+                <Select
+                  value={formFactura.tipo_documento}
+                  onValueChange={(v: 'factura' | 'nota_remision') => setFormFactura({ ...formFactura, tipo_documento: v })}
+                >
+                  <SelectTrigger className="text-xs h-9 bg-background">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="factura">Factura sin XML</SelectItem>
+                    <SelectItem value="nota_remision">Nota de remisión</SelectItem>
                   </SelectContent>
                 </Select>
               </div>
@@ -1388,6 +1691,7 @@ export function CxpFacturasTab({
                         <th className="p-2 w-32">Tipo</th>
                         <th className="p-2">Descripción</th>
                         <th className="p-2 text-center w-16">Cant.</th>
+                        <th className="p-2 text-left w-36">Unidad</th>
                         <th className="p-2 text-right w-24">P. Unit.</th>
                         <th className="p-2 text-right w-24">Importe</th>
                         <th className="p-2 text-center w-10"></th>
@@ -1417,6 +1721,41 @@ export function CxpFacturasTab({
                               placeholder="Descripción de la partida..."
                               className="text-xs h-7"
                             />
+                            {tipoPartidaLlevaUnidad(p.tipo) && (() => {
+                              const clavePeso = normalizarClaveUnidadSat(p.clave_unidad);
+                              if (clavePeso !== 'KGM' && clavePeso !== 'TNE') return null;
+                              return (
+                                <div className="mt-1 flex flex-wrap items-center gap-1 text-[11px] text-muted-foreground">
+                                  <span className="whitespace-nowrap">Piezas × kg/pza:</span>
+                                  <Input
+                                    type="number"
+                                    step="any"
+                                    min="0"
+                                    value={p._piezas ?? ''}
+                                    onChange={(e) => aplicarCalculadoraKilos(idx, '_piezas', e.target.value)}
+                                    placeholder="Pzas"
+                                    className="text-[11px] h-6 w-14 px-1.5 text-center font-mono bg-background"
+                                    aria-label="Piezas"
+                                  />
+                                  <span>×</span>
+                                  <Input
+                                    type="number"
+                                    step="any"
+                                    min="0"
+                                    value={p._kgPorPieza ?? ''}
+                                    onChange={(e) => aplicarCalculadoraKilos(idx, '_kgPorPieza', e.target.value)}
+                                    placeholder="kg/pza"
+                                    className="text-[11px] h-6 w-16 px-1.5 text-center font-mono bg-background"
+                                    aria-label="Kg por pieza"
+                                  />
+                                  {Number(p._piezas) > 0 && Number(p._kgPorPieza) > 0 && (
+                                    <span className="font-mono text-foreground">
+                                      = {p.cantidad} {clavePeso}
+                                    </span>
+                                  )}
+                                </div>
+                              );
+                            })()}
                           </td>
                           <td className="p-1.5">
                             <Input
@@ -1427,6 +1766,67 @@ export function CxpFacturasTab({
                               onChange={(e) => actualizarPartida(idx, 'cantidad', e.target.value)}
                               className="text-xs h-7 text-center font-mono"
                             />
+                          </td>
+                          <td className="p-1.5">
+                            {tipoPartidaLlevaUnidad(p.tipo) ? (() => {
+                              const claveNorm = normalizarClaveUnidadSat(p.clave_unidad);
+                              const esDesconocida = claveNorm !== null && !esUnidadSatConocida(claveNorm);
+                              const selectVal = p._otraUnidad ? '__OTRA__' : (claveNorm ?? '');
+                              return (
+                                <div className="space-y-1">
+                                  <select
+                                    value={selectVal}
+                                    onChange={(e) => {
+                                      const val = e.target.value;
+                                      const copia = [...partidas];
+                                      if (val === '__OTRA__') {
+                                        copia[idx] = {
+                                          ...copia[idx],
+                                          _otraUnidad: true,
+                                          clave_unidad: esDesconocida ? claveNorm : '',
+                                        };
+                                      } else {
+                                        copia[idx] = {
+                                          ...copia[idx],
+                                          _otraUnidad: false,
+                                          clave_unidad: val || null,
+                                        };
+                                      }
+                                      setPartidas(copia);
+                                    }}
+                                    className="text-xs h-7 rounded border border-border bg-background text-foreground px-1 py-0 w-full"
+                                  >
+                                    {claveNorm === null && !p._otraUnidad && (
+                                      <option value="">Sin unidad</option>
+                                    )}
+                                    {UNIDADES_SAT.map((u) => (
+                                      <option key={u.clave} value={u.clave}>
+                                        {u.nombre} ({u.clave})
+                                      </option>
+                                    ))}
+                                    {esDesconocida && !p._otraUnidad && (
+                                      <option value={claveNorm}>Otra: {claveNorm}</option>
+                                    )}
+                                    <option value="__OTRA__">Otra…</option>
+                                  </select>
+                                  {p._otraUnidad && (
+                                    <Input
+                                      type="text"
+                                      maxLength={3}
+                                      value={p.clave_unidad ?? ''}
+                                      onChange={(e) => {
+                                        const limpia = e.target.value.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 3);
+                                        actualizarPartida(idx, 'clave_unidad', limpia);
+                                      }}
+                                      placeholder="Clave SAT (ej. LBR)"
+                                      className="text-xs h-6 font-mono uppercase"
+                                    />
+                                  )}
+                                </div>
+                              );
+                            })() : (
+                              <span className="text-xs text-muted-foreground text-center block">—</span>
+                            )}
                           </td>
                           <td className="p-1.5">
                             <Input
@@ -1466,6 +1866,18 @@ export function CxpFacturasTab({
               ) : (
                 <div className="p-3 text-center text-xs text-muted-foreground border border-dashed border-border/80 rounded-lg bg-muted/10">
                   Sin partidas desglosadas. Puede capturar el importe total directamente arriba o agregar partidas individuales con los botones.
+                </div>
+              )}
+
+              {hayConceptoAceroSinPeso && (
+                <div
+                  role="status"
+                  className="flex items-start gap-2.5 p-3 rounded-lg bg-amber-500/10 border border-amber-500/30 text-xs text-amber-700 dark:text-amber-400"
+                >
+                  <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5 text-amber-600 dark:text-amber-400" />
+                  <span>
+                    Para contar kilos de acero, captura el material en Kilogramo. El flete va en una partida aparte.
+                  </span>
                 </div>
               )}
 
@@ -1517,7 +1929,13 @@ export function CxpFacturasTab({
       </Dialog>
 
       {/* DIÁLOGO: REGISTRAR PAGO */}
-      <Dialog open={modalPagoOpen} onOpenChange={setModalPagoOpen}>
+      <Dialog
+        open={modalPagoOpen}
+        onOpenChange={(open) => {
+          if (!open) cerrarModalPago();
+          else setModalPagoOpen(true);
+        }}
+      >
         <DialogContent className={modoPago === 'partidas' && partidasParaPago.length > 0 ? "sm:max-w-xl max-h-[90vh] overflow-y-auto" : "sm:max-w-md"}>
           <DialogHeader>
             <DialogTitle className="text-base font-semibold">
@@ -1684,7 +2102,13 @@ export function CxpFacturasTab({
               <Label className="text-xs">Método de Pago *</Label>
               <Select
                 value={formPago.metodo_pago}
-                onValueChange={(val) => setFormPago({ ...formPago, metodo_pago: val })}
+                onValueChange={(val) =>
+                  setFormPago({
+                    ...formPago,
+                    metodo_pago: val,
+                    recibido_por: esMetodoEfectivo(val) ? formPago.recibido_por : '',
+                  })
+                }
               >
                 <SelectTrigger className="text-xs h-9 bg-background">
                   <SelectValue />
@@ -1699,12 +2123,29 @@ export function CxpFacturasTab({
               </Select>
             </div>
 
-            <div className="grid grid-cols-2 gap-2">
+            {esMetodoEfectivo(formPago.metodo_pago) && (
               <div className="space-y-1">
-                <Label className="text-xs">Referencia / Rastreo</Label>
+                <Label className="text-xs">Recibió (nombre) *</Label>
                 <Input
                   type="text"
-                  placeholder="Ej. SPEI 88219"
+                  required
+                  placeholder="Nombre de quien recibió el efectivo"
+                  value={formPago.recibido_por}
+                  onChange={(e) => setFormPago({ ...formPago, recibido_por: e.target.value })}
+                  className="text-xs h-9"
+                />
+              </div>
+            )}
+
+            <div className="grid grid-cols-2 gap-2">
+              <div className="space-y-1">
+                <Label className="text-xs">
+                  {esMetodoEfectivo(formPago.metodo_pago) ? 'Folio del recibo *' : 'Referencia / Rastreo'}
+                </Label>
+                <Input
+                  type="text"
+                  required={esMetodoEfectivo(formPago.metodo_pago)}
+                  placeholder={esMetodoEfectivo(formPago.metodo_pago) ? 'Ej. REC-2026-001' : 'Ej. SPEI 88219'}
                   value={formPago.referencia}
                   onChange={(e) => setFormPago({ ...formPago, referencia: e.target.value })}
                   className="text-xs h-9"
@@ -1739,7 +2180,7 @@ export function CxpFacturasTab({
                 type="button"
                 variant="outline"
                 size="sm"
-                onClick={() => setModalPagoOpen(false)}
+                onClick={cerrarModalPago}
                 className="text-xs"
               >
                 Cancelar
@@ -1825,6 +2266,85 @@ export function CxpFacturasTab({
           onImportExitoso={onRecargarFacturas}
         />
       )}
+
+      {/* DIÁLOGO: ACTUALIZAR PRECIOS DE ACERO DESDE FACTURA (Bloque F) */}
+      <AplicarPreciosAceroCfdiModal
+        open={Boolean(facturaAceroModal)}
+        onOpenChange={(o) => {
+          if (!o) setFacturaAceroModal(null);
+        }}
+        facturaId={facturaAceroModal?.id || null}
+        facturaFolio={facturaAceroModal?.folio}
+        supabase={supabaseShim}
+        onIrAMatriz={() => navigate('/calculadora?tab=precios')}
+      />
+
+      {/* DIÁLOGO: RECIBIR FACTURA EN ALMACÉN (Bloque G) */}
+      <RecibirFacturaAlmacenModal
+        open={Boolean(facturaAlmacenModal)}
+        onOpenChange={(o) => {
+          if (!o) setFacturaAlmacenModal(null);
+        }}
+        facturaId={facturaAlmacenModal?.id || null}
+        facturaFolio={facturaAlmacenModal?.folio}
+        supabase={supabaseShim}
+        onRecibido={() => {
+          onRecargarProductos?.();
+          onRecargarFacturas?.();
+        }}
+        onIrAInventario={() => navigate('/inventario')}
+      />
+
+      {/* DIÁLOGO: POSIBLE FACTURA REPETIDA */}
+      <Dialog
+        open={!!duplicadoPendiente}
+        onOpenChange={(o) => {
+          if (!o && !guardandoFactura) setDuplicadoPendiente(null);
+        }}
+      >
+        <DialogContent className="sm:max-w-lg bg-card text-foreground border-border">
+          <DialogHeader>
+            <DialogTitle className="flex items-center gap-2 text-amber-600 dark:text-amber-400">
+              <AlertTriangle className="h-5 w-5" />
+              Posible factura repetida
+            </DialogTitle>
+            <DialogDescription className="text-muted-foreground">
+              {duplicadoPendiente?.mensaje}
+            </DialogDescription>
+          </DialogHeader>
+          {duplicadoPendiente && duplicadoPendiente.coincidencias.length > 0 && (
+            <div className="rounded-lg border border-border bg-muted/40 p-3 space-y-2 text-xs">
+              <p className="font-semibold text-foreground">Facturas similares ya registradas:</p>
+              {duplicadoPendiente.coincidencias.map((c) => (
+                <div key={c.id} className="flex flex-wrap items-center justify-between gap-2 border-t border-border/50 pt-1.5 first:border-t-0 first:pt-0">
+                  <span className="font-mono font-semibold text-foreground">{c.folio}</span>
+                  <span className="text-muted-foreground">Emisión: {c.fecha_emision}</span>
+                  <span className="font-mono font-semibold text-foreground">
+                    {formatearMonedaDe(c.importe, c.moneda as Moneda)}
+                  </span>
+                </div>
+              ))}
+            </div>
+          )}
+          <DialogFooter className="gap-2">
+            <Button
+              type="button"
+              variant="outline"
+              disabled={guardandoFactura}
+              onClick={() => setDuplicadoPendiente(null)}
+            >
+              Cancelar y revisar
+            </Button>
+            <Button
+              type="button"
+              disabled={guardandoFactura}
+              onClick={handleConfirmarGuardarDuplicado}
+            >
+              {guardandoFactura ? 'Guardando...' : 'Sí, guardar de todos modos'}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
     </div>
   );
 }

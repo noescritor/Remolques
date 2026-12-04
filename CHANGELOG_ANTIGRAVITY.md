@@ -3,6 +3,539 @@
 Bitácora obligatoria para cualquier cambio hecho con Antigravity o Claude Code.
 Formato: entradas nuevas **arriba**.
 
+## 2026-12-04 - Kilos de acero por mes: Ronda 2 (D1–D4 y menores)
+**Herramienta:** Antigravity  
+**Tipo:** fix (D1: regla única de unidades en `motor/acero_kilos.ts` con `UNIDADES_SERVICIO_ACERO = {E48, ACT}` antes que piezas y todo lo demás —incl. `MTR`, `LTR`, `XBX`— a `por_revisar` con `motivo: unidad_no_peso | sin_kilos_solo_cargos` mostrado en pantalla y Excel; D2: listas de peso y servicio centralizadas en `src/app/utils/unidadesSat.ts` para que el aviso de `CxpFacturasTab.tsx` no salte con `E48`/`ACT`; D3: `aplicarCalculadoraKilos` llama a `recalcularTotalPartidas(copia)`; D4: eliminada copia muerta de `handleAbrirFacturaDesdeAcero` en `CuentasPorPagarMain.tsx`; menores: excluidos `_piezas`/`_kgPorPieza` de `payloadEnvio.partidas` y comentario de `serviceClient` en `acero_kilos.ts`; `revisar_columnas.py` salida vacía)  
+**Rama:** `acero-kilos-2026-12-04`  
+**Referencia auditoría:** `COORDINACION/REVISIONES/ACERO_KILOS_REVISION_CLAUDE.md`, `COORDINACION/REPORTES/ACERO_KILOS_REPORTE_ANTY.md`  
+**Archivos tocados:**  
+- `supabase/functions/make-server-feea4382/motor/acero_kilos.ts`, `motor/acero_kilos.test.ts`
+- `src/app/utils/unidadesSat.ts`, `src/app/components/Finanzas/CxpFacturasTab.tsx`, `src/app/components/Finanzas/CxpAceroKilosTab.tsx`, `src/app/components/Finanzas/CuentasPorPagarMain.tsx`
+- `COORDINACION/REPORTES/ACERO_KILOS_REPORTE_ANTY.md`, `CHANGELOG_ANTIGRAVITY.md`
+**Acciones manuales pendientes:**  
+- Mismo despliegue de Ronda 1: `diagnostico.sql` → `20261204_01_proveedores_acero.sql` → Rebuild `remolques-api` → Rebuild `remolques-web` → marcar proveedores de acero.
+
+## 2026-12-04 - Kilos de acero comprados por mes
+**Herramienta:** Antigravity  
+**Tipo:** feat (migración idempotente `20261204_01_proveedores_acero.sql` con `proveedores.es_acero` + `diagnostico.sql` de solo lectura; casilla "Proveedor de acero" y filtro en `ProveedoresList.tsx` + `es_acero` en `CAMPOS_PROVEEDOR_EDITABLES` de `motor/proveedores_pagos.ts`; calculadora opcional "Piezas × kg/pza" para KGM/TNE y aviso no bloqueante en `CxpFacturasTab.tsx`; nuevo motor `motor/acero_kilos.ts` reutilizando `UNIDADES_PESO`/`clasificarUnidadCfdi` y `cargarTodosEnLotes`/`rangoDePeriodo` + ruta `GET /cxp/acero/kilos`; nueva pestaña "Kilos de acero" con exportación Excel de 4 hojas en `CxpAceroKilosTab.tsx`; pruebas con simulador estricto, rutas reales y `revisar_columnas.py` con salida vacía)  
+**Rama:** `acero-kilos-2026-12-04`  
+**Referencia auditoría:** `COORDINACION/REPORTES/ACERO_KILOS_REPORTE_ANTY.md`  
+**Archivos tocados:**  
+- `supabase/migrations/20261204_01_proveedores_acero.sql`, `COORDINACION/SQL_PARA_LUIS/2026-12-04-ACERO-KILOS/diagnostico.sql`
+- `supabase/functions/make-server-feea4382/motor/acero_kilos.ts`, `motor/proveedores_pagos.ts`, `motor/conciliacion_cxp.ts`, `index.ts`
+- `supabase/functions/make-server-feea4382/motor/acero_kilos.test.ts`, `acero_kilos_rutas.test.ts`
+- `src/app/types/index.ts`, `src/app/components/Proveedores/ProveedoresList.tsx`, `src/app/components/Finanzas/CxpFacturasTab.tsx`, `src/app/components/Finanzas/CxpAceroKilosTab.tsx`, `src/app/components/Finanzas/CuentasPorPagarMain.tsx`
+- `COORDINACION/REPORTES/ACERO_KILOS_REPORTE_ANTY.md`, `CHANGELOG_ANTIGRAVITY.md`
+**Acciones manuales pendientes:**  
+- Despliegue al aprobar PR/merge a `main`: 1) Correr `diagnostico.sql` (solo lectura) en SQL Editor; 2) Correr `20261204_01_proveedores_acero.sql`; 3) Rebuild `remolques-api`; 4) Rebuild `remolques-web`; 5) Marcar proveedores de acero en la pantalla Proveedores.
+## 2026-12-04 - Hotfix: aviso "Error 404 en conciliación" al abrir la pestaña Conciliación de CxP
+**Herramienta:** Claude Code
+**Tipo:** fix (front)
+**Rama:** `hotfix-conciliacion-todos-2026-12-04`
+**Archivos tocados:**
+- `src/app/components/Finanzas/CxpConciliacionTab.tsx`: el filtro de CxP manda `proveedorInicial = 'todos'` cuando no hay proveedor elegido y el componente lo usaba como id (`/cxp/proveedores/todos/conciliacion` y `/credito` → 404 y aviso rojo). Ahora `'todos'` se trata como sin proveedor y se elige el primero, como ya hacía sin filtro. Venía desde `9af836a`.
+**Verificación:** gate `verificar.mjs --limpio`; en producción, la pestaña ya no hace llamadas a `/cxp/proveedores/todos/*`.
+
+## 2026-12-04 - Integración del reporte de CxP: se restaura select de proveedores
+**Herramienta:** Claude Code
+**Tipo:** fix (al integrar `reporte-proveedores-pdf-2026-12-03`)
+**Archivos tocados:**
+- `supabase/functions/make-server-feea4382/motor/conciliacion_cxp.ts`: `importarComplementosPagoMotor` vuelve a `select("id, activo")` en lugar de `select("*")`. `proveedores.activo` sí existe (migración `20261127_03`); el aviso de columna inexistente venía de la base de revisión incompleta de Claude, ya corregida.
+- `COORDINACION/REPORTES/REPORTE_PROVEEDORES_PDF_REPORTE_ANTY.md`: se corrige la nota.
+**Revisión:** `COORDINACION/REVISIONES/REPORTE_PROVEEDORES_PDF_REVISION_CLAUDE.md` (fuera del repo).
+
+## 2026-12-04 - Reporte de CxP por proveedor con periodos rápidos y PDF
+**Herramienta:** Antigravity  
+**Tipo:** feat (periodos rápidos `1d/3d/1s/15d/1m/3m/6m/1a/todo/rango` con función pura `rangoDePeriodo` y persistencia en URL `?periodo=`; ampliación de `obtenerConciliacionGeneralMotor` y `obtenerDetalleConciliacionProveedorMotor` en `motor/conciliacion_cxp.ts` con conteos de facturas compradas/pagadas/con abono/sin pagar/canceladas, pagos, notas de crédito, pedidos con partidas y facturas ligadas, movimientos cronológicos hasta `debe_al_corte` y modo `exportar=1` sin tope de 50; generación de PDF general horizontal y PDF del proveedor vertical con `@react-pdf/renderer` en `CxpReportePDF.tsx`; pruebas unitarias con simulador estricto, pruebas de rutas reales con `app.request(...)` y `revisar_columnas.py` con salida vacía)  
+**Rama:** `reporte-proveedores-pdf-2026-12-03`  
+**Referencia auditoría:** `COORDINACION/REPORTES/REPORTE_PROVEEDORES_PDF_REPORTE_ANTY.md`  
+**Archivos tocados:**  
+- `supabase/functions/make-server-feea4382/motor/conciliacion_cxp.ts`, `index.ts`
+- `supabase/functions/make-server-feea4382/motor/reporte_proveedores.test.ts`, `reporte_proveedores_rutas.test.ts`
+- `src/app/utils/periodosCxp.ts`, `src/app/components/Finanzas/CxpReportePDF.tsx`, `src/app/components/Finanzas/CxpConciliacionContablePanel.tsx`
+- `COORDINACION/REPORTES/REPORTE_PROVEEDORES_PDF_REPORTE_ANTY.md`, `CHANGELOG_ANTIGRAVITY.md`
+**Acciones manuales pendientes:**  
+- Sin migración SQL. Al aprobar merge a `main`: Rebuild de `remolques-api` primero y luego Rebuild de `remolques-web` en EasyPanel.
+
+## 2026-12-03 - Carga de equipos, ronda 3 (clientes duplicados)
+**Herramienta:** Antigravity  
+**Tipo:** fix (soporte en `scripts/generar_carga_equipos.cjs` para columnas `Cliente en sistema` y `Cliente nuevo (nombre corregido)` con validación anti-conflicto, reemplazo de nombres corregidos en etiquetas y proyectos y corrección `Dolly Amaillo` → `Dolly Amarillo`; aborto en `2_carga.sql` con `RAISE EXCEPTION` si un `Cliente en sistema` que no crea el lote no existe en BD; nuevo script de solo lectura `0_clientes_parecidos.sql` sin extensiones que detecta los 11 casos de la revisión por prefijo, ≥2 palabras comunes o 1 letra; nueva hoja `Clientes` en `PROYECTOS_PROPUESTOS_2026-12-03.xlsx`; precarga de las decisiones de Luis en `PROPUESTA_CARGA_2026-11-26.xlsx` reduciendo clientes a crear de 39 a 27 y proyectos de 62 a 60)  
+**Rama:** `carga-equipos-r2-2026-12-03`  
+**Referencia auditoría:** `COORDINACION/REVISIONES/CARGA_R2_PROYECTOS_REVISION_CLAUDE.md`, `COORDINACION/REPORTES/CARGA_R2_PROYECTOS_REPORTE_ANTY.md`  
+**Archivos tocados:**  
+- `scripts/generar_carga_equipos.cjs`
+- `COORDINACION/SQL_PARA_LUIS/2026-11-28-CARGA/{0_clientes_parecidos.sql,1_antes.sql,2_carga.sql,3_verificar.sql,4_deshacer.sql}`
+- `supabase/functions/make-server-feea4382/motor/carga_proyectos_agrupacion.test.ts`
+- `COORDINACION/REPORTES/CARGA_R2_PROYECTOS_REPORTE_ANTY.md`, `CHANGELOG_ANTIGRAVITY.md`
+**Acciones manuales pendientes:**  
+- Orden de despliegue al aprobar PR/merge a `main`: 1) Implementar `remolques-api`; 2) Implementar `remolques-web`; 3) Correr `0_clientes_parecidos.sql` en producción (si hace falta ajustar el Excel, regenerar SQL); 4) Correr `1_antes.sql`, `2_carga.sql` y `3_verificar.sql`.
+
+## 2026-12-03 - Carga de equipos, ronda 2 (ajuste a Proyectos)
+**Herramienta:** Antigravity  
+**Tipo:** feat (integración de `ed39308` sobre `main` `fafa075` conservando `scripts/verificar.mjs` de `main`; agrupación de los 102 equipos en 62 proyectos `proyectos_pedido` —21 multi-equipo y 31 `· POR CONFIRMAR`— con soporte de columna manual `Proyecto` e invariante anti-mezcla de clientes; generación de `COORDINACION/CARGA_EQUIPOS_2026-11-26/PROYECTOS_PROPUESTOS_2026-12-03.xlsx`; regeneración de `1_antes.sql`, `2_carga.sql`, `3_verificar.sql` y `4_deshacer.sql` probados en PG17 local con idempotencia 2x, corte a mitad + reanudación, reversión parcial con actividad y continuidad de folios; nueva sección "Proyectos por confirmar" en `Pendientes por completar` y corrección de columnas reales de `productos` validada con `revisar_columnas.py` salida vacía)  
+**Rama:** `carga-equipos-r2-2026-12-03`  
+**Referencia auditoría:** `COORDINACION/REPORTES/CARGA_R2_PROYECTOS_REPORTE_ANTY.md`  
+**Archivos tocados:**  
+- `scripts/generar_carga_equipos.cjs`, `COORDINACION/SQL_PARA_LUIS/2026-11-28-CARGA/{1_antes.sql,2_carga.sql,3_verificar.sql,4_deshacer.sql}`
+- `supabase/functions/make-server-feea4382/index.ts`, `motor/pendientes_completar.ts`, `motor/pendientes_completar.test.ts`, `motor/carga_proyectos_agrupacion.test.ts`, `pendientes_completar_rutas.test.ts`
+- `src/app/App.tsx`, `src/app/components/ModernLayout.tsx`, `src/app/components/Pendientes/PendientesCompletarPage.tsx`, `src/app/utils/pendientesApi.ts`
+- `COORDINACION/REPORTES/CARGA_R2_PROYECTOS_REPORTE_ANTY.md`, `CHANGELOG_ANTIGRAVITY.md`
+**Acciones manuales pendientes:**  
+- Orden de despliegue al aprobar PR/merge a `main`: 1) Rebuild de `remolques-api` en EasyPanel; 2) Rebuild de `remolques-web` en EasyPanel; 3) En SQL Editor de Supabase producción correr `1_antes.sql`, luego `2_carga.sql` y verificar con `3_verificar.sql` (con `4_deshacer.sql` disponible solo para reversión).
+
+## 2026-12-03 - Pendientes menores de CxP y Proyectos
+**Herramienta:** Antigravity  
+**Tipo:** fix (1. `recibido_por` incluido en los SELECT de `pagos_factura` en `motor/cuentas_por_pagar.ts` y mostrado en la pestaña Abonos `CxpPagosTab.tsx`; 2. `asociarCompraProyectoMotor` rechaza con 409 `compra_por_cotizacion` desasociar compras con `cotizacion_id` y `ProyectoDetallePage.tsx` muestra badge "Por cotización" sin botón Desasociar; 3. bitácora de Proyectos muestra el folio de la cotización en lugar del UUID y `ProyectoDetallePage.tsx` formatea todas las fechas de calendario como `23 oct 2026` en UTC; 4. importación Excel de pagos CxP lee columna `Recibió`, valida folio y `recibido_por` en `efectivo` desde la previsualización y pasa `recibido_por` a `registrarPagoProveedorMotor`; 4 pruebas de ruta end-to-end con `app.request(...)` en `pendientes_menores_rutas.test.ts` y `revisar_columnas.py` con salida vacía)  
+**Rama:** `pendientes-menores-2026-12-03`  
+**Referencia auditoría:** `COORDINACION/REPORTES/PENDIENTES_MENORES_REPORTE_ANTY.md`  
+**Archivos tocados:**  
+- `supabase/functions/make-server-feea4382/motor/cuentas_por_pagar.ts`, `motor/proyectos.ts`, `motor/conciliacion_cxp.ts`
+- `supabase/functions/make-server-feea4382/pendientes_menores_rutas.test.ts`
+- `src/app/components/Finanzas/CxpPagosTab.tsx`, `src/app/components/Finanzas/CxpConciliacionContablePanel.tsx`, `src/app/components/Proyectos/ProyectoDetallePage.tsx`
+- `COORDINACION/REPORTES/PENDIENTES_MENORES_REPORTE_ANTY.md`, `CHANGELOG_ANTIGRAVITY.md`
+**Acciones manuales pendientes:**  
+- Sin migración SQL. Al aprobar merge a `main`: Rebuild de `remolques-api` primero y luego Rebuild de `remolques-web` en EasyPanel.
+
+## 2026-12-03 - Hotfix: la ruta de pago de factura descartaba `recibido_por`
+**Herramienta:** Claude Code  
+**Tipo:** fix (la ruta `POST /cxp/facturas/:id/pagos` en `index.ts` arma su propio payload y no copiaba `recibido_por`; todo pago en Efectivo fallaba con "debes indicar quién recibió el dinero" aunque el modal lo mandara. Se agrega el campo y una prueba de la ruta real `pago_efectivo_rutas.test.ts`)  
+**Rama:** `hotfix-recibido-por-ruta-2026-12-03`  
+**Despliegue:** sin SQL; Rebuild de `remolques-api`.
+
+## 2026-12-03 - Módulo Proyectos: Bloque T · Ronda 2 (C1–C8, N1–N4)
+**Herramienta:** Antigravity  
+**Tipo:** fix (C1: alineación completa a columnas reales de `proyectos_pedido`, `proyecto_facturas_cliente`, `proyecto_eventos`, `clientes`, `facturas_proveedor`, `presupuestos`, `v_orden_despiece_avance`, `orden_despiece_entregas`, `orden_calidad_inspecciones`, `orden_cambios`, `historial_fases`; agregadas `origen`/`iva`/`rfc_emisor`/`notas` en `proyecto_facturas_cliente`; módulo puro compartido `src/app/utils/presupuestoProyecto.ts` + `Dockerfile.backend`; ocultamiento de `importe`/`tipo_cambio_emision`/`datos` para rol `usuario`; aviso de receptor por nombre normalizado; C2: revisión de `error` en todas las consultas del detalle y bitácora con `secciones_con_error`/`errores_secciones` y botón Reintentar en UI; C3: simulador estricto en `proyectos.test.ts` que rechaza columnas inexistentes con `42703` + verificación real en PG17 `rev_proy` y `revisar_columnas.py` con salida vacía; C4: trigger `trg_compras_proveedor_heredar_proyecto` + inclusión de compras por `cotizacion_id` en detalle/listado; C5: validación de proyecto/estado/equipo/cotización en `compras_recepcion.ts`; C6: bloqueo `409` con folio al intentar ligar directo una factura ya vinculada por su compra; C7: `ProyectoSelectorBuscable.tsx` remoto sin `limite: 200` en `NuevoEquipoModal.tsx`, `ProyectoDetallePage.tsx` y modal `"Nueva orden de compra"` en `ComprasProveedorList.tsx`; C8: reporte corregido; N1: `FOR UPDATE` en cotización raíz; N2: mover equipo mueve sus compras y facturas cliente; N3: sin folio fallback)  
+**Rama:** `proyectos-trazabilidad-2026-12-03`  
+**Referencia auditoría:** `COORDINACION/REVISIONES/PROYECTOS_TRAZABILIDAD_REVISION_CLAUDE.md`, `COORDINACION/REPORTES/PROYECTOS_TRAZABILIDAD_REPORTE_ANTY.md`  
+**Archivos tocados:**  
+- `supabase/migrations/20261203_01_proyectos_pedido.sql`, `COORDINACION/SQL_PARA_LUIS/2026-12-03-PROYECTOS/2_migracion.sql`
+- `src/app/utils/presupuestoProyecto.ts`, `src/app/components/Expediente/expedienteUtils.ts`, `Dockerfile.backend`
+- `supabase/functions/make-server-feea4382/motor/proyectos.ts`, `motor/proyectos.test.ts`, `motor/compras_recepcion.ts`, `index.ts`
+- `src/app/components/Proyectos/ProyectoSelectorBuscable.tsx`, `proyectosApi.ts`, `ProyectoDetallePage.tsx`, `src/app/components/TableroProduccion/NuevoEquipoModal.tsx`, `src/app/components/ComprasProveedor/ComprasProveedorList.tsx`, `src/app/App.tsx`
+- `COORDINACION/REPORTES/PROYECTOS_TRAZABILIDAD_REPORTE_ANTY.md`, `CHANGELOG_ANTIGRAVITY.md`
+**Acciones manuales pendientes:**  
+- Mismas acciones de despliegue al aprobar merge a `main`: `1_antes.sql` → `2_migracion.sql` → `3_verificar.sql`, luego Rebuild `remolques-api` y Rebuild `remolques-web`.
+
+## 2026-12-03 - Módulo Proyectos: Bloque T (Trazabilidad)
+**Herramienta:** Antigravity  
+**Tipo:** feat (migración idempotente `20261203_01_proyectos_pedido.sql` + scripts `COORDINACION/SQL_PARA_LUIS/2026-12-03-PROYECTOS/{1_antes,2_migracion,3_verificar}.sql` con tablas `proyectos_pedido`, `proyecto_facturas_cliente` y `proyecto_eventos` con RLS `service_role`-only, columnas `proyecto_id` en `ordenes_trabajo`/`cotizaciones`/`compras_proveedor`/`facturas_proveedor`, backfill + `NOT NULL` en `ordenes_trabajo`, triggers de herencia y asignación automática en 3 caminos, `siguiente_folio_proyecto` con advisory lock y RPC atómica `fusionar_proyectos_pedido`; extensión de `motor/cfdi_parser.ts` para modo emisor sin alterar CxP; motor `motor/proyectos.ts` con ocultamiento estricto de llaves de costo para usuarios no-admin, paginación >1,000, bitácora combinada, facturas al cliente XML/manual, aislamiento cross-org 404 y permisos 403; 13 rutas Hono en `index.ts`; soporte `proyecto_id` en `tablero_produccion.ts` y `compras_recepcion.ts`; UI `ProyectosPage.tsx`, `ProyectoDetallePage.tsx`, menú `Proyectos`, enlace en `ExpedienteEquipoPage.tsx` y selector opcional en `NuevoEquipoModal.tsx`; 9 pruebas Deno en `motor/proyectos.test.ts` + validación completa en Postgres 17 local)  
+**Rama:** `proyectos-trazabilidad-2026-12-03`  
+**Referencia auditoría:** `COORDINACION/REPORTES/PROYECTOS_TRAZABILIDAD_REPORTE_ANTY.md`  
+**Archivos tocados:**  
+- `supabase/migrations/20261203_01_proyectos_pedido.sql`
+- `COORDINACION/SQL_PARA_LUIS/2026-12-03-PROYECTOS/1_antes.sql`, `2_migracion.sql`, `3_verificar.sql`
+- `supabase/functions/make-server-feea4382/motor/cfdi_parser.ts`, `motor/proyectos.ts`, `motor/proyectos.test.ts`, `motor/tablero_produccion.ts`, `motor/compras_recepcion.ts`, `index.ts`
+- `src/app/components/Proyectos/proyectosApi.ts`, `ProyectosPage.tsx`, `ProyectoDetallePage.tsx`
+- `src/app/components/ModernLayout.tsx`, `src/app/App.tsx`, `src/app/components/Expediente/ExpedienteEquipoPage.tsx`, `src/app/components/TableroProduccion/NuevoEquipoModal.tsx`, `src/app/utils/tableroApi.ts`
+- `COORDINACION/REPORTES/PROYECTOS_TRAZABILIDAD_REPORTE_ANTY.md`, `CHANGELOG_ANTIGRAVITY.md`
+**Acciones manuales pendientes:**  
+- Al aprobar merge a `main`, ejecutar en orden: `1_antes.sql` → `2_migracion.sql` → `3_verificar.sql` en Supabase SQL Editor, luego Rebuild de `remolques-api` y Rebuild de `remolques-web` en EasyPanel.
+
+## 2026-12-03 - Pago en Efectivo en Cuentas por Pagar: campo obligatorio `recibido_por` y folio de recibo
+**Herramienta:** Antigravity  
+**Tipo:** fix (utilidad pura `src/app/utils/cxpPagoPayload.ts` para validar folio de recibo y `recibido_por` cuando `metodo_pago === 'Efectivo'` y omitir `recibido_por` en otros métodos; modal de pago en `CxpFacturasTab.tsx` actualizado con campo obligatorio "Recibió (nombre) *", etiqueta "Folio del recibo *", limpieza de estado al abrir/cerrar/cambiar método, envío de `recibido_por` en modo por partidas y abono libre, y visualización de "Recibió" en el historial de pagos de la factura; 4 pruebas Deno en `cxpPagoPayload.test.ts` y `pago_efectivo_recibido_por.test.ts`)  
+**Rama:** `pago-efectivo-recibido-por-2026-12-03`  
+**Referencia auditoría:** `COORDINACION/REPORTES/PAGO_EFECTIVO_RECIBIDO_POR_REPORTE_ANTY.md`  
+**Archivos tocados:**  
+- `src/app/utils/cxpPagoPayload.ts`, `src/app/utils/cxpPagoPayload.test.ts`
+- `src/app/components/Finanzas/CxpFacturasTab.tsx`
+- `supabase/functions/make-server-feea4382/motor/pago_efectivo_recibido_por.test.ts`
+- `COORDINACION/REPORTES/PAGO_EFECTIVO_RECIBIDO_POR_REPORTE_ANTY.md`, `CHANGELOG_ANTIGRAVITY.md`
+**Acciones manuales pendientes:**  
+- Sin migración SQL ni cambios en el API. Al aprobar merge a `main`: solo Rebuild de `remolques-web` en EasyPanel.
+
+## 2026-12-03 - Unidad SAT seleccionable en partidas de facturas de proveedor (CxP)
+**Herramienta:** Antigravity  
+**Tipo:** feat (catálogo compartido `src/app/utils/unidadesSat.ts` con 13 claves verificadas de `c_ClaveUnidad` SAT CFDI 4.0 + helpers `nombreUnidadSat`/`etiquetaUnidadSat`/`esClaveUnidadSatValida`; validación y normalización a mayúsculas de `clave_unidad` en `guardarFacturaConPartidasMotor` devolviendo 400 en claves inválidas y `null` en impuestos/retenciones/descuentos; selector de Unidad entre Cant. y P. Unit. en `CxpFacturasTab.tsx` con default `H87`, opción `Otra…`, preservación de claves XML desconocidas como `Otra: XXX` y envío permanente de `clave_unidad`/`clave_sat` al editar; despliegue de unidad junto a cantidad en el detalle expandido; `COPY src/app/utils/unidadesSat.ts` en `Dockerfile.backend`; 5 pruebas Deno en `unidad_partidas_cxp.test.ts`)  
+**Rama:** `unidad-partidas-cxp-2026-12-03`  
+**Referencia auditoría:** `COORDINACION/REPORTES/UNIDAD_PARTIDAS_CXP_REPORTE_ANTY.md`  
+**Archivos tocados:**  
+- `src/app/utils/unidadesSat.ts`, `src/app/components/Finanzas/CxpFacturasTab.tsx`
+- `supabase/functions/make-server-feea4382/motor/cuentas_por_pagar.ts`, `supabase/functions/make-server-feea4382/motor/unidad_partidas_cxp.test.ts`
+- `Dockerfile.backend`, `COORDINACION/REPORTES/UNIDAD_PARTIDAS_CXP_REPORTE_ANTY.md`, `CHANGELOG_ANTIGRAVITY.md`
+**Acciones manuales pendientes:**  
+- Sin migración SQL. Al aprobar merge a `main`: Rebuild de `remolques-api` y Rebuild de `remolques-web` en EasyPanel.
+
+## 2026-12-02 - Conciliación de proveedores CxP (Bloque 3 · Ronda 2: R1-R5)
+**Herramienta:** Antigravity  
+**Tipo:** fix (R1/R2: `guardar_factura_con_partidas` en `20261202_03_conciliacion_cxp_bloque3.sql` bloquea edición de `respaldo_nota` con otro proveedor/moneda o importe > por facturar y bloquea bajar `nota_remision` por debajo de sus respaldos vigentes, ambos mapeados a HTTP 409 en `cuentas_por_pagar.ts`; R3: `obtenerResumenCxp` y `obtenerReporteFacturacion` cortan la paginación con `rawRows.length < BATCH` sin filtrar; R4: `importarMovimientosBancariosMotor` lee `ajustes.data.cuentas_propias` y propaga errores de BD; R5: `cancelarFactura` rechaza con 409 cancelar `nota_remision` con respaldos vigentes y propaga errores; 4 pruebas Deno nuevas + verificación R1/R2 en Postgres 17 local)  
+**Rama:** `conciliacion-cxp-bloque3-2026-12-02`  
+**Referencia auditoría:** `COORDINACION/REVISIONES/CONCILIACION_CXP_BLOQUE3_REVISION_CLAUDE.md`, `COORDINACION/REPORTES/CONCILIACION_CXP_BLOQUE3_REPORTE_ANTY.md`  
+**Archivos tocados:**  
+- `supabase/migrations/20261202_03_conciliacion_cxp_bloque3.sql`
+- `supabase/functions/make-server-feea4382/motor/cuentas_por_pagar.ts`, `supabase/functions/make-server-feea4382/motor/conciliacion_cxp_bloque2.ts`, `supabase/functions/make-server-feea4382/motor/conciliacion_cxp_bloque3.test.ts`
+- `COORDINACION/REPORTES/CONCILIACION_CXP_BLOQUE3_REPORTE_ANTY.md`, `CHANGELOG_ANTIGRAVITY.md`
+**Acciones manuales pendientes:**  
+- Mismas acciones manuales de Bloque 3 al aprobar merge: correr `diagnostico.sql`, correr `20261202_03_conciliacion_cxp_bloque3.sql`, Rebuild `remolques-api` y Rebuild `remolques-web`.
+
+## 2026-12-02 - Conciliación de proveedores CxP (Bloque 3: respaldos PUE de notas de remisión, anticipos, devoluciones sin NC, efectivo con recibo, 2025->2026 y ajustes BBVA/APINTEC F1-F6)
+**Herramienta:** Antigravity  
+**Tipo:** feat (migración aditiva idempotente `20261202_03_conciliacion_cxp_bloque3.sql` con `facturas_proveedor.nota_remision_id`, `tipo_documento = 'respaldo_nota'`, columnas de anticipo/efectivo en `cxp_pagos_proveedor`/`pagos_factura`, tabla `cxp_devoluciones_proveedor` con RLS, actualización de vistas `v_facturas_proveedor_saldo`/`v_factura_partidas_saldo` y RPCs `service_role`-only `crear_respaldo_nota`, `vincular_factura_como_respaldo`, `desvincular_respaldo_nota`, `descontar_devolucion_proveedor`, `religar_complementos_huerfanos` y reversión atómica en `cancelar_nota_credito`; diagnóstico solo lectura `COORDINACION/SQL_PARA_LUIS/2026-12-02-CONCILIACION-B3/diagnostico.sql`; motor `motor/conciliacion_cxp_bloque3.ts` + 13 rutas Hono en `index.ts`; exclusión de `respaldo_nota` en toda consulta de deuda/saldo/Excel; extractor BBVA N06/T17, huella con `cuenta_destino`, códigos no-proveedor + `cuentas_propias` en Ajustes, emparejamiento REP por monto+fecha ±3d, re-ligado REP huérfanos y auditoría de huecos de parcialidades; UI `CxpConciliacionBloque3Modales.tsx`, `CxpConciliacionContablePanel.tsx`, `CxpConciliacionBloque2Modales.tsx`, `CuentasPorPagarMain.tsx` y `AjustesForm.tsx`; 12 pruebas Deno y verificación integral en Postgres 17 local)  
+**Rama:** `conciliacion-cxp-bloque3-2026-12-02`  
+**Referencia auditoría:** `COORDINACION/REPORTES/CONCILIACION_CXP_BLOQUE3_REPORTE_ANTY.md`  
+**Archivos tocados:**  
+- `supabase/migrations/20261202_03_conciliacion_cxp_bloque3.sql`, `COORDINACION/SQL_PARA_LUIS/2026-12-02-CONCILIACION-B3/diagnostico.sql`
+- `supabase/functions/make-server-feea4382/motor/conciliacion_cxp_bloque3.ts`, `supabase/functions/make-server-feea4382/motor/conciliacion_cxp_bloque3.test.ts`, `supabase/functions/make-server-feea4382/motor/conciliacion_cxp.ts`, `supabase/functions/make-server-feea4382/motor/conciliacion_cxp_bloque2.ts`, `supabase/functions/make-server-feea4382/motor/cuentas_por_pagar.ts`, `supabase/functions/make-server-feea4382/index.ts`
+- `src/app/utils/conciliacionExcel.ts`, `src/app/types/index.ts`, `src/app/components/Ajustes/AjustesForm.tsx`, `src/app/components/Finanzas/CxpConciliacionBloque3Modales.tsx`, `src/app/components/Finanzas/CxpConciliacionContablePanel.tsx`, `src/app/components/Finanzas/CxpConciliacionBloque2Modales.tsx`, `src/app/components/Finanzas/CuentasPorPagarMain.tsx`
+- `COORDINACION/REPORTES/CONCILIACION_CXP_BLOQUE3_REPORTE_ANTY.md`, `CHANGELOG_ANTIGRAVITY.md`
+**Acciones manuales pendientes:**  
+- 1) Ejecutar `COORDINACION/SQL_PARA_LUIS/2026-12-02-CONCILIACION-B3/diagnostico.sql` (solo lectura) en SQL Editor de Supabase.
+- 2) Ejecutar `supabase/migrations/20261202_03_conciliacion_cxp_bloque3.sql` en SQL Editor de Supabase (verificada 2x idempotente en Postgres 17 local).
+- 3) Rebuild de `remolques-api` en EasyPanel.
+- 4) Rebuild de `remolques-web` en EasyPanel.
+
+## 2026-12-02 - Conciliación de proveedores CxP (Bloque 2 · Ronda 3: R1, R2 y R3)
+**Herramienta:** Antigravity  
+**Tipo:** fix (R1: `guardarFacturaConPartidasMotor` en `motor/cuentas_por_pagar.ts` traduce `notas_asignadas_activas` a HTTP 409 con mensaje exacto y actualiza los mensajes de moneda/proveedor/importe para mencionar pagos o notas de crédito; R2: `cancelarFactura` propaga error y no cancela si falla la consulta a `cxp_notas_credito_aplicaciones`; R3: `importarMovimientosBancariosMotor` cuenta en `en_bandeja` con `estado: "pendiente"`, `movimiento_id` y `motivo` cuando falla la asignación automática tras guardar el movimiento; pruebas Deno `B2-R3-R1/R2/R3`)  
+**Rama:** `conciliacion-cxp-bloque2-2026-12-02`  
+**Referencia auditoría:** `COORDINACION/REVISIONES/CONCILIACION_CXP_BLOQUE2_REVISION_CLAUDE.md`, `COORDINACION/REPORTES/CONCILIACION_CXP_BLOQUE2_REPORTE_ANTY.md`  
+**Archivos tocados:**  
+- `supabase/functions/make-server-feea4382/motor/cuentas_por_pagar.ts`, `supabase/functions/make-server-feea4382/motor/conciliacion_cxp_bloque2.ts`, `supabase/functions/make-server-feea4382/motor/conciliacion_cxp_bloque2.test.ts`
+- `COORDINACION/REPORTES/CONCILIACION_CXP_BLOQUE2_REPORTE_ANTY.md`, `CHANGELOG_ANTIGRAVITY.md`
+**Acciones manuales pendientes:**  
+- Sin cambios SQL respecto a Ronda 2; desplegar migraciones `20261202_01` y `20261202_02`, Rebuild API y Rebuild Web al aprobar merge.
+
+## 2026-12-02 - Conciliación de proveedores CxP (Bloque 2 · Ronda 2: D1-D8)
+**Herramienta:** Antigravity  
+**Tipo:** fix (D1/D2: `guardar_factura_con_partidas` actualizada en `20261202_02_conciliacion_cxp_bloque2.sql` para validar importe/moneda/proveedor contra `pagado + notas`, tratar notas activas igual que pagos activos en partidas y limpiar `cxp_notas_credito_partidas` de notas anuladas antes de borrar partidas; D3: `registrar_nota_credito`/`aplicar_nota_credito` heredan y exigen proveedor único de las facturas si venía `NULL`; D4: `cancelarFactura` bloquea si hay notas de crédito activas aplicadas; D5: huella con ocurrencia cuando falta referencia + referencia de respaldo con id de movimiento; D6: guardar primero el movimiento bancario y asignar vía RPC `asignar_movimiento_bancario` con `FOR UPDATE`; D7: `listarMovimientosBancariosMotor` en lotes sin corte en 500; D8: removidos `.catch(() => [])` en cargas de `cxp_notas_credito` en `conciliacion_cxp.ts`; 11 pruebas Deno y verificación completa en Postgres 17 local)  
+**Rama:** `conciliacion-cxp-bloque2-2026-12-02`  
+**Referencia auditoría:** `COORDINACION/REVISIONES/CONCILIACION_CXP_BLOQUE2_REVISION_CLAUDE.md`, `COORDINACION/REPORTES/CONCILIACION_CXP_BLOQUE2_REPORTE_ANTY.md`  
+**Archivos tocados:**  
+- `supabase/migrations/20261202_02_conciliacion_cxp_bloque2.sql`
+- `supabase/functions/make-server-feea4382/motor/conciliacion_cxp_bloque2.ts`, `supabase/functions/make-server-feea4382/motor/conciliacion_cxp_bloque2.test.ts`, `supabase/functions/make-server-feea4382/motor/conciliacion_cxp.ts`, `supabase/functions/make-server-feea4382/motor/cuentas_por_pagar.ts`
+- `src/app/components/Finanzas/CxpConciliacionBloque2Modales.tsx`
+- `COORDINACION/REPORTES/CONCILIACION_CXP_BLOQUE2_REPORTE_ANTY.md`, `CHANGELOG_ANTIGRAVITY.md`
+**Acciones manuales pendientes:**  
+- 1) Ejecutar `20261202_01_conciliacion_cxp.sql` y `20261202_02_conciliacion_cxp_bloque2.sql` en Supabase (verificada 2x idempotente en Postgres 17 local).
+- 2) Rebuild de `remolques-api` en EasyPanel.
+- 3) Rebuild de `remolques-web` en EasyPanel.
+
+## 2026-12-02 - Conciliación de proveedores CxP (Bloque 2: notas de crédito tipo E/manuales, estado de cuenta bancario BBVA/HSBC, notas de remisión -> CFDI, complementos por pedir y Excel estado de cuenta)
+**Herramienta:** Antigravity  
+**Tipo:** feat (migración aditiva `20261202_02_conciliacion_cxp_bloque2.sql` con tablas `cxp_notas_credito`, `cxp_notas_credito_aplicaciones`, `cxp_notas_credito_partidas`, `proveedor_cuentas_bancarias`, `cxp_mapeos_banco`, `cxp_movimientos_bancarios`, columna `facturas_proveedor.tipo_documento`, RLS en las 6 tablas nuevas, actualización de `v_facturas_proveedor_saldo`, `v_factura_partidas_saldo`, `registrar_pago_factura`, `anular_pago_factura`, `registrar_pago_proveedor` y nuevas RPCs `registrar_nota_credito`, `aplicar_nota_credito`, `cancelar_nota_credito`, `convertir_nota_remision_a_factura`; motor `motor/conciliacion_cxp_bloque2.ts` + 17 rutas Hono en `index.ts`; actualización de `saldoFactura`/`saldoAFecha` en `cuentasPorPagar.ts`, `cuentas_por_pagar.ts` y `conciliacion_cxp.ts`; helpers `conciliacionExcel.ts`, modales `CxpConciliacionBloque2Modales.tsx`, integración en `CxpConciliacionContablePanel.tsx` y selector Nota de remisión en `CxpFacturasTab.tsx`; 6 pruebas Deno en `conciliacion_cxp_bloque2.test.ts` y pruebas reales en Postgres 17 local)  
+**Rama:** `conciliacion-cxp-bloque2-2026-12-02`  
+**Referencia auditoría:** `COORDINACION/REPORTES/CONCILIACION_CXP_BLOQUE2_REPORTE_ANTY.md`  
+**Archivos tocados:**  
+- `supabase/migrations/20261202_02_conciliacion_cxp_bloque2.sql`
+- `supabase/functions/make-server-feea4382/motor/conciliacion_cxp_bloque2.ts`, `supabase/functions/make-server-feea4382/motor/conciliacion_cxp_bloque2.test.ts`, `supabase/functions/make-server-feea4382/motor/conciliacion_cxp.ts`, `supabase/functions/make-server-feea4382/motor/cuentas_por_pagar.ts`, `supabase/functions/make-server-feea4382/index.ts`
+- `src/app/utils/cuentasPorPagar.ts`, `src/app/utils/conciliacionExcel.ts`, `src/app/components/Finanzas/CxpConciliacionBloque2Modales.tsx`, `src/app/components/Finanzas/CxpConciliacionContablePanel.tsx`, `src/app/components/Finanzas/CxpFacturasTab.tsx`
+- `COORDINACION/REPORTES/CONCILIACION_CXP_BLOQUE2_REPORTE_ANTY.md`, `CHANGELOG_ANTIGRAVITY.md`
+**Acciones manuales pendientes:**  
+- 1) Ejecutar `20261202_01_conciliacion_cxp.sql` y `20261202_02_conciliacion_cxp_bloque2.sql` en Supabase (verificada 2x idempotente en Postgres 17 local).
+- 2) Rebuild de `remolques-api` en EasyPanel.
+- 3) Rebuild de `remolques-web` en EasyPanel.
+
+## 2026-12-02 - Conciliación de proveedores CxP (Ronda 2: RPCs atómicas D1/D2, RFC obligatorio D3, saldo inicial D4, lotes D5 y menores)
+**Herramienta:** Antigravity  
+**Tipo:** fix (D1: RPCs SQL `registrar_pago_proveedor`, `reaplicar_pago_proveedor` y `anular_pago_proveedor` en `20261202_01_conciliacion_cxp.sql` reusando `registrar_pago_factura`/`anular_pago_factura` con `FOR UPDATE`, `tipo_cambio` obligatorio en USD y `pagos_factura_partidas` en una sola transacción; D2: RPC `guardar_complemento_pago_rep` todo-o-nada por archivo y `try/catch` por archivo en `importarComplementosPagoMotor`; D3: campo RFC de la Empresa en `AjustesForm.tsx` + rechazo obligatorio sin RFC; D4: cálculo y despliegue en pantalla/Excel de `saldo_inicial` por proveedor, totales y acumulado mensual; D5: importación de pagos en lotes de 50 con barra de avance vía `conciliacionLotes.ts`; Menores: ocultamiento/aviso de pagado y saldo con filtro fiscal activo, `LEFT JOIN LATERAL` en `diagnostico.sql` para no duplicar facturas y resolución de proveedor activo cuando comparten RFC; 12 pruebas Deno y pruebas reales de migración 2x + concurrencia/partidas/rollback en Postgres 17 local)  
+**Rama:** `conciliacion-cxp-2026-12-02`  
+**Referencia auditoría:** `COORDINACION/REVISIONES/CONCILIACION_CXP_REVISION_CLAUDE.md`, `COORDINACION/REPORTES/CONCILIACION_CXP_REPORTE_ANTY.md`  
+**Archivos tocados:**  
+- `supabase/migrations/20261202_01_conciliacion_cxp.sql`, `COORDINACION/SQL_PARA_LUIS/2026-12-02-CONCILIACION/diagnostico.sql`
+- `supabase/functions/make-server-feea4382/motor/conciliacion_cxp.ts`, `supabase/functions/make-server-feea4382/motor/conciliacion_cxp.test.ts`, `supabase/functions/make-server-feea4382/index.ts`
+- `src/app/utils/conciliacionLotes.ts`, `src/app/components/Finanzas/CxpConciliacionContablePanel.tsx`, `src/app/components/Ajustes/AjustesForm.tsx`, `src/app/types/index.ts`
+- `COORDINACION/REPORTES/CONCILIACION_CXP_REPORTE_ANTY.md`, `CHANGELOG_ANTIGRAVITY.md`
+**Acciones manuales pendientes:**  
+- 1) Ejecutar `diagnostico.sql` en Supabase (solo lectura).
+- 2) Ejecutar `20261202_01_conciliacion_cxp.sql` en el SQL Editor de Supabase (verificada 2x idempotente en Postgres 17 local).
+- 3) Rebuild de `remolques-api` en EasyPanel.
+- 4) Rebuild de `remolques-web` en EasyPanel.
+- 5) Capturar el RFC de la empresa en Ajustes antes de importar complementos de pago (REP).
+
+## 2026-12-02 - Conciliación de proveedores CxP (enero a la fecha, pagos sin factura / Excel y complementos de pago REP)
+**Herramienta:** Antigravity  
+**Tipo:** feat (migración aditiva `20261202_01_conciliacion_cxp.sql` con tablas `cxp_pagos_proveedor`, `cxp_complementos_pago`, `cxp_complementos_pago_pagos`, `cxp_complementos_pago_doctos`, columnas `pagos_factura.pago_proveedor_id` y `facturas_proveedor.metodo_pago_manual` + RLS; diagnóstico solo lectura en `COORDINACION/SQL_PARA_LUIS/2026-12-02-CONCILIACION/diagnostico.sql`; motor `motor/conciliacion_cxp.ts` con pagos al proveedor FIFO + saldo a favor + re-aplicación manual + anulación en cascada + importación Excel/CSV con vista previa y deduplicación + parser XML SAT REP 2.0/1.0 + amarre por UUID + estados fiscales y alertas día 5 / diferencia > \$0.05 + conciliación por proveedor y mes con carga por lotes >1000 y separación MXN/USD; 9 rutas Hono en `index.ts`; panel contable `CxpConciliacionContablePanel.tsx` integrado en `CxpConciliacionTab.tsx` con exportación Excel; 6 pruebas unitarias/integración en `motor/conciliacion_cxp.test.ts`; tabla heredada `pagos_proveedor` intacta)  
+**Rama:** `conciliacion-cxp-2026-12-02`  
+**Referencia auditoría:** `COORDINACION/REPORTES/CONCILIACION_CXP_REPORTE_ANTY.md`  
+**Archivos tocados:**  
+- `supabase/migrations/20261202_01_conciliacion_cxp.sql`, `COORDINACION/SQL_PARA_LUIS/2026-12-02-CONCILIACION/diagnostico.sql`
+- `supabase/functions/make-server-feea4382/motor/conciliacion_cxp.ts`, `supabase/functions/make-server-feea4382/motor/conciliacion_cxp.test.ts`, `supabase/functions/make-server-feea4382/index.ts`
+- `src/app/components/Finanzas/CxpConciliacionContablePanel.tsx`, `src/app/components/Finanzas/CxpConciliacionTab.tsx`
+- `COORDINACION/REPORTES/CONCILIACION_CXP_REPORTE_ANTY.md`, `CHANGELOG_ANTIGRAVITY.md`
+**Acciones manuales pendientes:**  
+- 1) Ejecutar `COORDINACION/SQL_PARA_LUIS/2026-12-02-CONCILIACION/diagnostico.sql` en Supabase (solo lectura) para revisar universo de facturas.
+- 2) Ejecutar `supabase/migrations/20261202_01_conciliacion_cxp.sql` en el SQL Editor de Supabase (verificada 2x idempotente en Postgres 17 local).
+- 3) Rebuild de `remolques-api` en EasyPanel.
+- 4) Rebuild de `remolques-web` en EasyPanel.
+
+## 2026-11-30 - Portal y errores (Ronda 2: D1 volumen real de góndola en grupos y D2 columnas de items_cotizacion)
+**Herramienta:** Antigravity  
+**Tipo:** fix (D1: `sanitizarGruposConfiguracion` en `motor/portal_publico.ts` conserva solo `volumen` y `tina_material` con sus formas reales —escalar, objeto o arreglo— y lista blanca estricta de subcampos `opcion, clave, m3, raw, valor, texto, cantidad, marca, medida`, sin perder `{opcion:"personalizado", m3, raw}` ni `{opcion:"m3_30"}` y bloqueando centinelas de costo dentro de esos objetos; D2: agregadas `numero_proyecto, incluir_setup, meses_cobrados, asientos_extra` al `select` de `items_cotizacion` en `GET /portal/:token`; pruebas `R2-D1` y `R2-D2` en `portal_publico_rutas.test.ts` usando `valorDesdeTextoVolumen` y mock que respeta `select`)  
+**Rama:** `portal-y-errores-2026-11-30`  
+**Referencia auditoría:** `COORDINACION/REVISIONES/PORTAL_Y_ERRORES_REVISION_CLAUDE.md`, `COORDINACION/REPORTES/PORTAL_Y_ERRORES_REPORTE_ANTY.md`  
+**Archivos tocados:**  
+- `supabase/functions/make-server-feea4382/motor/portal_publico.ts`, `supabase/functions/make-server-feea4382/index.ts`, `supabase/functions/make-server-feea4382/portal_publico_rutas.test.ts`
+- `COORDINACION/REPORTES/PORTAL_Y_ERRORES_REPORTE_ANTY.md`, `CHANGELOG_ANTIGRAVITY.md`
+**Acciones manuales pendientes:**  
+- No requiere migración SQL; confirmar en producción las columnas con `SQL_PARA_LUIS/2026-11-30-PORTAL/verificar_columnas.sql` antes de desplegar.
+- Hacer **Rebuild** de `remolques-api` y `remolques-web` en EasyPanel tras aprobar el merge.
+
+## 2026-11-30 - Portal del cliente sin fuga de costos, authMiddleware exacto y errores visibles (A–E)
+**Herramienta:** Antigravity  
+**Tipo:** security / fix (A — commit propio `e1f8c6d`: `GET /portal/:token` usa lista blanca estricta `construirRespuestaPortalPublico` en `motor/portal_publico.ts`, desenvuelve `metadata` sin devolverla, filtra `configuracion` a `grupos` sin costos + `resumen_lineas`, devuelve solo productos usados en la cotización sin costos/stock y `servicio` sin `setup_costo`/`recur_costo`, y `ajustes`/`cliente`/`cotizacion` por lista blanca; B: `authMiddleware` usa `esRutaPublicaPortalOHealth` comparando método y ruta completa con prefijo opcional `/make-server-feea4382`, bloqueando con 401 rutas como `/ordenes-trabajo/portal/despiece` y manteniendo `generar-token-portal` autenticado; C: `formatearMargenPorcentaje` multiplica `margen_sobre_precio` por 100 en `ConfiguradorEquipo.tsx`; D: eliminados `.catch(() => [])` en `useSupabaseData.ts` y `CalidadInspeccionModal.tsx` mediante `cargarRecursosIndependientes`, preservando datos ya cargados y mostrando banner/aviso visible con qué falló y botón Reintentar; E: `interpretarResultadoImportacionCfdi` lee `nombre` devuelto por `previsualizarCFDIsMotor` antes de `nombre_archivo`)  
+**Rama:** `portal-y-errores-2026-11-30`  
+**Referencia auditoría:** `COORDINACION/REPORTES/PORTAL_Y_ERRORES_REPORTE_ANTY.md`  
+**Archivos tocados:**  
+- `supabase/functions/make-server-feea4382/motor/portal_publico.ts`, `supabase/functions/make-server-feea4382/index.ts`, `supabase/functions/make-server-feea4382/portal_publico_rutas.test.ts`
+- `src/app/utils/costeo.ts`, `src/app/utils/costeo.test.ts`, `src/app/components/Cotizaciones/ConfiguradorEquipo.tsx`
+- `src/app/utils/cargaDatosResiliente.ts`, `src/app/utils/cargaDatosResiliente.test.ts`, `src/app/hooks/useSupabaseData.ts`, `src/app/App.tsx`, `src/app/components/Calidad/CalidadInspeccionModal.tsx`
+- `src/app/utils/cxpPantallaHelpers.ts`, `src/app/utils/cxpPantallaHelpers.test.ts`
+- `COORDINACION/REPORTES/PORTAL_Y_ERRORES_REPORTE_ANTY.md`, `CHANGELOG_ANTIGRAVITY.md`
+**Acciones manuales pendientes:**  
+- No requiere migración SQL.
+- Aprobar merge de `portal-y-errores-2026-11-30` (o cherry-pick del commit `e1f8c6d` si se publica A primero) a `main`.
+- Hacer **Rebuild** de `remolques-api` y `remolques-web` en EasyPanel tras publicar.
+## 2026-12-01 - Decisiones de costeo de Leolca (indirectos 2.5%, utilidad 22%, IVA góndola, frentes por medida y ejes/suspensiones cliente/usado)
+**Herramienta:** Antigravity  
+**Tipo:** feat / fix (motor de costeo actualizado a `costo → indirectos (2.5%) → costo_con_indirectos → utilidad (22%) → precio_sugerido` redondeando cada paso a 2 decimales y leyendo `indirectos_pct`/`utilidad_pct` de `parametros_costeo`; eliminado pendiente `iva_gondola`; frentes `unica_con_medida` resueltos desde `opciones_configuracion.medidas` con normalización de medida y fuente `Tarifario` cuando no hay `opcion_costos`; soporte completo para `eje`/`suspension` `cliente` ($0 sin pendiente) y `usado` ($0 con pendiente `costo_manual`, sin pedir en surtido/BOM, texto `"Proporcionados por el cliente"` / `"Usados"` en PDF); lectores actualizados en `presupuesto_desde_costeo.ts`, `catalogo_costos.ts`, `CatalogoCostosMain.tsx`, `ConfiguradorEquipo.tsx` y `CotizacionEditor.tsx`; migración idempotente `20261201_01_costeo_decisiones.sql`)  
+**Rama:** `costeo-decisiones-2026-12-01`  
+**Referencia auditoría:** `PROMPT_ANTY_COSTEO_DECISIONES_2026-12-01.md`, `PROMPT_ANTY_COSTEO_EJES_CLIENTE_2026-12-01.md`, `COORDINACION/REPORTES/COSTEO_DECISIONES_REPORTE_ANTY.md`  
+**Archivos tocados:**  
+- `supabase/migrations/20261201_01_costeo_decisiones.sql`
+- `supabase/functions/make-server-feea4382/motor/{tipos,cargar_costos,costeo,presupuesto_desde_costeo,catalogo_costos,resolver_receta,texto_especificacion}.ts`
+- `supabase/functions/make-server-feea4382/motor/{costeo,cargar_costos,presupuesto_desde_costeo,generar_presupuesto_cotizacion}.test.ts` y `motor/fixtures/datos_costeo_*.json`
+- `src/app/utils/costeo.ts`, `src/app/components/Cotizaciones/{ConfiguradorEquipo,CotizacionEditor}.tsx`, `src/app/components/CatalogoCostos/CatalogoCostosMain.tsx`
+- `COORDINACION/REPORTES/COSTEO_DECISIONES_REPORTE_ANTY.md`, `CHANGELOG_ANTIGRAVITY.md`
+**Acciones manuales pendientes:**  
+- **SQL primero:** ejecutar `supabase/migrations/20261201_01_costeo_decisiones.sql` en el SQL Editor de Supabase.
+- **Después Rebuild:** hacer Rebuild de `remolques-api` y luego `remolques-web` en EasyPanel tras aprobar el merge.
+
+## 2026-11-28 - Proveedores y CxP (Ronda 2: D1–D9 — XML real, payload completo al confirmar repetida, sin refiltro local, importe en SQL >20 candidatas, limpieza de filtros, debounce+AbortController, inactivos, 3_verificar.sql una tabla y Abonos >200)
+**Herramienta:** Antigravity  
+**Tipo:** fix (D1: `interpretarResultadoImportacionCfdi` lee `ok`/`error`/`ya_importado`/`uuid_fiscal`/`folio` reales del motor y mapea nombre de archivo por posición en `CxpCfdiModal.tsx`; D2: `construirPayloadConfirmarDuplicado` reenvía `payloadEnvio` intacto con `subtotal`, `impuestos_trasladados`, `impuestos_retenidos`, `descuento` y `partidas`; D3: eliminado refiltrado local en `CxpFacturasTab.tsx` para que búsqueda por RFC/razón social no vacíe la tabla; D4: `verificarPosibleFacturaDuplicada` filtra importe ±0.01 en SQL antes de `limit(20)` y propaga errores; D5: `calcularFiltrosTrasCrearFactura` limpia filtros que oculten la factura nueva y `?proveedor=`, y `handleSeleccionarProveedorParaFacturas` actualiza URL y `page=1`; D6: debounce 300ms + `AbortController` + secuencia en Facturas, Abonos y Reporte; D7: inactivos filtrados en `GenerarRequisicionModal` y `CxpConciliacionTab`; D8: `3_verificar.sql` unificado en 1 sola tabla con columna `ok`; D9: búsqueda de Abonos sin corte en 200 facturas y errores de `provsMatch`/`pagosData` propagados; 4 pruebas en `cxpPantallaHelpers.test.ts` + 7 en `proveedores_cxp_rutas.test.ts` + 12/12 mutaciones muertas)  
+**Rama:** `proveedores-cxp-2026-11-27`  
+**Referencia auditoría:** `PROMPT_ANTY_PROVEEDORES_CXP_R2_2026-11-28.md`, `COORDINACION/REVISIONES/PROVEEDORES_CXP_REVISION_CLAUDE.md`, `COORDINACION/REPORTES/PROVEEDORES_CXP_REPORTE_ANTY.md`  
+**Archivos tocados:**  
+- `supabase/functions/make-server-feea4382/motor/cuentas_por_pagar.ts`, `supabase/functions/make-server-feea4382/proveedores_cxp_rutas.test.ts`
+- `src/app/utils/cxpPantallaHelpers.ts`, `src/app/utils/cxpPantallaHelpers.test.ts`
+- `src/app/components/Finanzas/{CxpCfdiModal,CxpFacturasTab,CuentasPorPagarMain,CxpPagosTab,CxpReporteFacturacionTab,CxpConciliacionTab}.tsx`, `src/app/components/Cotizaciones/GenerarRequisicionModal.tsx`
+- `COORDINACION/SQL_PARA_LUIS/2026-11-27-PROVEEDORES/3_verificar.sql`, `scripts/dev/test_proveedores_cxp_mutaciones.cjs`, `COORDINACION/REPORTES/PROVEEDORES_CXP_REPORTE_ANTY.md`, `CHANGELOG_ANTIGRAVITY.md`
+**Acciones manuales pendientes:**  
+- Aprobar merge de `proveedores-cxp-2026-11-27` a `main`.
+- Ejecutar `COORDINACION/SQL_PARA_LUIS/2026-11-27-PROVEEDORES/2_proveedores_cxp.sql` (y verificar con `3_verificar.sql`) en el SQL Editor de Supabase **antes** del Rebuild.
+- Rebuild de `remolques-api` y después `remolques-web` en EasyPanel.
+
+## 2026-11-27 - Bloque URGENTE "Proveedores y Cuentas por Pagar" (filtros/paginación CxP en BD, totales >1000, navegación /cxp, desactivar/409 proveedores, detalles XML, alerta duplicado y RLS pagos-proveedor)
+**Herramienta:** Antigravity  
+**Tipo:** fix / feat (migración idempotente `20261127_03_proveedores_cxp.sql` agregando `proveedores.activo` e índices de orden/org; `listarFacturas` sobre `v_facturas_proveedor_saldo` con filtros/búsqueda en BD antes de paginar, orden default `recientes`, total exacto y resaltado de factura recién creada; `obtenerReporteFacturacion` sumando en lotes de 1000 con tabla paginada y CSV completo `?exportar=1`; `listarPagos` paginado sin corte en 200; nuevo `motor/proveedores_pagos.ts` con filtro de organización y 404/409 con conteo en `/proveedores/:id`, desactivar/reactivar, y `/pagos-proveedor` filtrando en BD e inyectando `organizacion_id`+`usuario_id` server-side; `ProveedoresList.tsx` corrige `/cuentas-por-pagar` → `/cxp`, muestra errores y confirmación explícita de cascada; `CuentasPorPagarMain` lee `?proveedor=`; `CxpCfdiModal` muestra detalle por archivo y no cierra si falla; alerta 409 `posible_factura_duplicada` sin doble toast; `rutas_navegacion.test.ts` + rutas HTTP en `scripts/verificar.mjs`; PG 17 con 1,050 facturas en 2 orgs + RLS `pagos_proveedor` OK + 11/11 mutaciones muertas)  
+**Rama:** `proveedores-cxp-2026-11-27`  
+**Referencia auditoría:** `PROMPT_ANTY_PROVEEDORES_CXP_2026-11-27.md`, `COORDINACION/REPORTES/PROVEEDORES_CXP_REPORTE_ANTY.md`  
+**Archivos tocados:**  
+- `supabase/migrations/20261127_03_proveedores_cxp.sql`, `COORDINACION/SQL_PARA_LUIS/2026-11-27-PROVEEDORES/{2_proveedores_cxp,3_verificar}.sql`
+- `supabase/functions/make-server-feea4382/index.ts`, `motor/cuentas_por_pagar.ts`, `motor/cuentas_por_pagar.test.ts`, `motor/proveedores_pagos.ts`, `proveedores_cxp_rutas.test.ts`
+- `src/app/types/index.ts`, `src/app/utils/rutas_navegacion.test.ts`, `src/app/components/Proveedores/ProveedoresList.tsx`, `src/app/components/Finanzas/{CuentasPorPagarMain,CxpFacturasTab,CxpPagosTab,CxpReporteFacturacionTab,CxpCfdiModal,CuentasPorPagar}.tsx`
+- `scripts/verificar.mjs`, `scripts/dev/test_proveedores_cxp_mutaciones.cjs`, `COORDINACION/REPORTES/PROVEEDORES_CXP_REPORTE_ANTY.md`, `CHANGELOG_ANTIGRAVITY.md`
+**Acciones manuales pendientes:**  
+- Aprobar merge de `proveedores-cxp-2026-11-27` a `main`.
+- Ejecutar `COORDINACION/SQL_PARA_LUIS/2026-11-27-PROVEEDORES/2_proveedores_cxp.sql` en el SQL Editor de Supabase.
+- Rebuild de `remolques-api` y después `remolques-web` en EasyPanel.
+
+## 2026-11-27 - Proxy de Supabase: permitir los encabezados de supabase-js
+**Herramienta:** Claude Code  
+**Tipo:** fix  
+**Rama:** `fix-cors-rol-2026-11-27`  
+**Archivos tocados:** `nginx-supa.conf`  
+**Qué cambió y por qué:** el preflight no permitía `accept-profile`, que supabase-js manda al leer tablas. El navegador bloqueaba la lectura del rol en `perfiles_organizacion`, así que tras el bloque de cuentas todos quedarían como `usuario`. Se amplía la lista de encabezados permitidos.  
+**Acciones manuales pendientes:** Rebuild de `remolques-supa`.
+
+## 2026-11-27 - Cuentas y permisos (Ronda 2: D1–D5 — merge con main, trigger auth.users sin DROP, cierre plantillas_cotizacion, pruebas de rutas/mutaciones en index.ts y protección al borrar clientes con equipos)
+**Herramienta:** Antigravity  
+**Tipo:** security / fix (D1: merge de `main` `87bc64e` con `equipos-gestion` resuelto limpiamente en `index.ts` y `CHANGELOG_ANTIGRAVITY.md`; D2: eliminado `DROP TRIGGER` sobre `auth.users` en `20261127_02_cuentas_permisos.sql`, creando `on_auth_user_created_trigger` solo si no existe en `pg_trigger` y probado en PG 17 bajo rol `NOSUPERUSER` que no es dueño de `auth.users`; D3: cierre idempotente de políticas abiertas en `plantillas_cotizacion` + auditoría global en `verificacion_cuentas_permisos.sql` exigiendo filtro de organización/usuario en toda política de `public`; D4: suite de rutas HTTP reales `cuentas_permisos_rutas.test.ts` 8/8 contra `app` exportado de `index.ts` + mutaciones 16/16 muertas incluyendo 6/6 directamente sobre `index.ts`; D5: FK `ordenes_trabajo.cliente_id` cambiada a `ON DELETE NO ACTION`, `DELETE /clientes/:id` con `eliminarClienteSeguro` devolviendo 409 con conteo de equipos activos/cancelados, toast claro en `App.tsx` y validación completa en PG 17)  
+**Rama:** `cuentas-permisos-2026-11-27`  
+**Referencia auditoría:** `PROMPT_ANTY_CUENTAS_R2_2026-11-27.md`, `PROMPT_ANTY_CUENTAS_PERMISOS_2026-11-27.md` (punto 10), `COORDINACION/REPORTES/CUENTAS_PERMISOS_REPORTE_ANTY.md`  
+**Archivos tocados:**  
+- `supabase/migrations/20261127_02_cuentas_permisos.sql`, `docs/cuentas/verificacion_cuentas_permisos.sql`
+- `supabase/functions/make-server-feea4382/index.ts`, `supabase/functions/make-server-feea4382/cuentas_permisos_rutas.test.ts`, `supabase/functions/make-server-feea4382/motor/cuentas_permisos.ts`, `supabase/functions/make-server-feea4382/motor/cuentas_permisos.test.ts`
+- `src/app/App.tsx`, `scripts/dev/test_cuentas_permisos_mutaciones.cjs`, `COORDINACION/REPORTES/CUENTAS_PERMISOS_REPORTE_ANTY.md`, `CHANGELOG_ANTIGRAVITY.md`
+**Acciones manuales pendientes:**  
+- Aprobar merge de `cuentas-permisos-2026-11-27` a `main`.
+- Ejecutar `supabase/migrations/20261127_02_cuentas_permisos.sql` en el SQL Editor de Supabase.
+- Rebuild de `remolques-api` y después `remolques-web` en EasyPanel.
+
+## 2026-11-27 - Bloque "Cuentas y permisos" (RLS invitaciones, trigger ordenes_trabajo, GET /equipo paginado, alta auth.users, cierre vista_saldo_cliente y rol real en front)
+**Herramienta:** Antigravity  
+**Tipo:** security / feat (migración idempotente `20261127_02_cuentas_permisos.sql`: helper `es_admin_o_propietario_org` + RLS `inv_insert`/`inv_delete` en `invitaciones_equipo` solo `admin`/`propietario` y prohibiendo `rol='propietario'`; trigger `trg_proteger_ordenes_trabajo_directo` `SECURITY INVOKER` bloqueando DELETE directo y UPDATE de campos protegidos para `authenticated`/`anon` sin afectar RPCs, edición normal ni `ON DELETE CASCADE`; función `on_auth_user_created` versión 20260616 + trigger `on_auth_user_created_trigger` en `auth.users`; cierre de `vista_saldo_cliente` con `security_invoker=true` y `REVOKE` a `anon`/`public` + `obtener_siguiente_produccion()`; nuevo `motor/cuentas_permisos.ts` blindando `/invitaciones`, `/organizaciones/*` y paginando `auth.admin.listUsers` de 50 en 50 en `GET /equipo` desde `service_role`; hook único `useRolOrganizacion` leyendo solo `perfiles_organizacion` sin `user_metadata`; `EquipoManager.tsx` oculta formulario a `usuario` con mensaje claro; `Login.tsx` quita "Regístrate" conservando recuperación de contraseña; PG 17 ×2 + `verificacion_cuentas_permisos.sql` OK + 8/8 mutaciones muertas)  
+**Rama:** `cuentas-permisos-2026-11-27`  
+**Referencia auditoría:** `PROMPT_ANTY_CUENTAS_PERMISOS_2026-11-27.md`, `COORDINACION/REPORTES/CUENTAS_PERMISOS_REPORTE_ANTY.md`  
+**Archivos tocados:**  
+- `supabase/migrations/20261127_02_cuentas_permisos.sql`, `docs/cuentas/verificacion_cuentas_permisos.sql`
+- `supabase/functions/make-server-feea4382/index.ts`, `motor/cuentas_permisos.ts`, `motor/cuentas_permisos.test.ts`
+- `src/app/hooks/useRolOrganizacion.ts`, `src/app/App.tsx`, `src/app/components/CatalogoCostos/CatalogoCostosMain.tsx`, `src/app/components/Equipo/EquipoManager.tsx`, `src/app/components/Auth/Login.tsx`
+- `scripts/dev/test_cuentas_permisos_mutaciones.cjs`, `COORDINACION/REPORTES/CUENTAS_PERMISOS_REPORTE_ANTY.md`
+**Acciones manuales pendientes:**  
+- Aprobar merge de `cuentas-permisos-2026-11-27` a `main`.
+- Ejecutar `supabase/migrations/20261127_02_cuentas_permisos.sql` en el SQL Editor de Supabase.
+- Rebuild de `remolques-api` y después `remolques-web` en EasyPanel.
+
+## 2026-11-27 - Gestión de equipos (Ronda 2: 5 ajustes de revisión)
+**Herramienta:** Antigravity  
+**Tipo:** fix (D1: filtro de equipos cancelados en vista `v_plan_parcialidades_estado` dentro de `20261127_01_equipos_gestion.sql` conservando `security_invoker` y permisos + exclusión en `motor/cobros.ts` `listarPlanesPago` + prueba SQL antes/cancelado/reactivado en `verificacion_equipos_gestion.sql`; D2: `CotizacionDetalle.tsx` usa `data.mensaje` cuando `ya_existian`; D3: columna "Equipo" en `OrdenesTrabajoList.tsx` prioriza `orden.modelo` solo en `origen === 'manual'`; D4: 13 pruebas unitarias en `motor/equipos_filtros_cancelados.test.ts` cubriendo los 12 filtros señalados + `listarPlanesPago`, con `test_equipos_gestion_mutaciones.cjs` matando **23/23 mutantes**; D5: aviso explícito en SQL y UI de anular entregas de material ANTES de cancelar si el material regresa al almacén)  
+**Rama:** `equipos-gestion-2026-11-27`  
+**Referencia auditoría:** `PROMPT_ANTY_EQUIPOS_R2_2026-11-27.md`, `COORDINACION/REVISIONES/EQUIPOS_GESTION_REVISION_CLAUDE.md`, `COORDINACION/REPORTES/EQUIPOS_GESTION_REPORTE_ANTY.md`  
+**Archivos tocados:**  
+- `supabase/migrations/20261127_01_equipos_gestion.sql`, `docs/equipos/verificacion_equipos_gestion.sql`
+- `supabase/functions/make-server-feea4382/motor/cobros.ts`, `motor/equipos_filtros_cancelados.test.ts`
+- `src/app/components/Cotizaciones/CotizacionDetalle.tsx`, `src/app/components/OrdenesTrabajo/OrdenesTrabajoList.tsx`
+- `scripts/dev/test_equipos_gestion_mutaciones.cjs`, `COORDINACION/REPORTES/EQUIPOS_GESTION_REPORTE_ANTY.md`, `CHANGELOG_ANTIGRAVITY.md`
+**Acciones manuales pendientes:**  
+- Aprobar merge de `equipos-gestion-2026-11-27` a `main`.
+- Orden de despliegue: SQL Bloque G (si pendiente) → SQL `20261127_01_equipos_gestion.sql` → Rebuild `remolques-api` → Rebuild `remolques-web`.
+
+## 2026-11-27 - Bloque "Gestión de equipos" (cancelar/reactivar sin borrar, cambiar cliente manual, fecha de pedido)
+**Herramienta:** Antigravity  
+**Tipo:** feat (migración idempotente `20261127_01_equipos_gestion.sql` con `cancelada_el`, `cancelada_por`, `motivo_cancelacion`, `fecha_pedido` en `ordenes_trabajo` sin alterar el CHECK de `estado`, tabla de bitácora `orden_cambios` con RLS SELECT por organización y escritura exclusiva `service_role`, RPCs atómicas `SECURITY DEFINER` `cancelar_orden_trabajo`, `reactivar_orden_trabajo` y `cambiar_cliente_orden_trabajo` con `FOR UPDATE`; vistas `v_orden_despiece_avance`, `v_cobranza_equipo` y `resumen_calidad_ordenes` filtrando `cancelada_el IS NULL`; blindaje de escrituras SQL sobre equipos cancelados en fases, despiece/entregas, plan semanal, calidad y cobranza con `FOR UPDATE` serializable; nuevo `motor/equipos_gestion.ts` con validación de rol `admin`/`propietario` en servidor; UI en Órdenes de trabajo con filtro `"Ver cancelados"`, diálogos Cancelar/Reactivar/Cambiar cliente y `fecha_pedido` en Órdenes de trabajo, Nuevo equipo y Detalle del tablero; pruebas PG 17 ×2, RLS 2 orgs, concurrencia 2 sesiones, 66/66 Deno, 10/10 mutaciones y E2E navegador con capturas)  
+**Rama:** `equipos-gestion-2026-11-27`  
+**Referencia auditoría:** `PROMPT_ANTY_EQUIPOS_GESTION_2026-11-27.md`, `COORDINACION/REPORTES/EQUIPOS_GESTION_REPORTE_ANTY.md`  
+**Archivos tocados:**  
+- `supabase/migrations/20261127_01_equipos_gestion.sql`, `docs/equipos/verificacion_equipos_gestion.sql`
+- `supabase/functions/make-server-feea4382/index.ts`, `motor/equipos_gestion.ts`, `motor/equipos_gestion.test.ts`, `motor/generar_ordenes_cotizacion.ts`, `motor/generar_ordenes_cotizacion.test.ts`, `motor/tablero_produccion.ts`, `motor/tablero_produccion.test.ts`, `motor/plan_produccion.ts`, `motor/checklist_almacen.ts`, `motor/calidad.ts`, `motor/cobros.ts`
+- `src/app/types/index.ts`, `src/app/utils/equiposGestionApi.ts`, `src/app/utils/tableroApi.ts`, `src/app/App.tsx`, `src/app/components/OrdenesTrabajo/OrdenesTrabajoList.tsx`, `src/app/components/TableroProduccion/NuevoEquipoModal.tsx`, `src/app/components/TableroProduccion/OrdenTrabajoDetalleSheet.tsx`, `src/app/components/TableroProduccion/TableroProduccionPage.tsx`, `src/app/components/Cotizaciones/CotizacionesList.tsx`
+- `scripts/dev/local_supabase_bridge.cjs`, `scripts/dev/seed_equipos_gestion.sql`, `scripts/dev/test_equipos_gestion_concurrencia.cjs`, `scripts/dev/test_equipos_gestion_mutaciones.cjs`, `scripts/dev/test_equipos_gestion_browser.cjs`
+- `COORDINACION/REPORTES/EQUIPOS_GESTION_REPORTE_ANTY.md`, `COORDINACION/EVIDENCIA/equipos_gestion_*.png`
+**Acciones manuales pendientes:**  
+- Revisar y aprobar merge de `equipos-gestion-2026-11-27` a `main`.
+- Ejecutar `supabase/migrations/20261127_01_equipos_gestion.sql` en el SQL Editor de Supabase.
+- Rebuild de `remolques-api` y después `remolques-web` en EasyPanel.
+
+## 2026-11-26 - Bloque G (Ronda 4: doble conteo inverso factura → compra)
+**Herramienta:** Antigravity  
+**Tipo:** fix (redefinición de `recibir_compra_proveedor(uuid, uuid, uuid, boolean DEFAULT false)` en `20261126_01_almacen_g.sql` tras `DROP FUNCTION` de la firma de 3 args para evitar sobrecarga ambigua; guardián inverso `factura_ya_recibida` tras `FOR UPDATE` de productos para recepciones activas ligadas (a) o mismo proveedor ±60d con producto compartido (b); mapeo `409` con folios y `confirmo_doble` booleano estricto en `motor/compras_recepcion.ts`; aviso con ícono, folios y casilla `"Confirmo que no es la misma mercancía"` en `ComprasProveedorList.tsx`; `verificacion_G.sql` 31/31 `PASA`, `rev_g_inverso.sql` bloqueado con stock=10, concurrencia 2 sesiones en ambos órdenes OK, `mutar_compras.cjs` 28/28)  
+**Rama:** `almacen-g-2026-11-24`  
+**Referencia auditoría:** `PROMPT_ANTY_G_DOBLE_CONTEO_2026-11-26.md`, `COORDINACION/REVISIONES/ALMACEN_G_REVISION_CLAUDE_R3.md`, `COORDINACION/REPORTES/ALMACEN_G_REPORTE_ANTY.md`  
+**Archivos tocados:**  
+- `supabase/migrations/20261126_01_almacen_g.sql`, `docs/almacen/verificacion_G.sql`
+- `supabase/functions/make-server-feea4382/motor/compras_recepcion.ts`, `motor/rev_compras_extra.test.ts`
+- `scripts/dev/local_supabase_bridge.cjs`
+- `src/app/hooks/useSupabaseData.ts`, `src/app/App.tsx`, `src/app/components/ComprasProveedor/ComprasProveedorList.tsx`
+- `COORDINACION/REPORTES/ALMACEN_G_REPORTE_ANTY.md`
+**Acciones manuales pendientes:**  
+- Aprobar merge de `almacen-g-2026-11-24` a `main`.
+- Ejecutar `supabase/migrations/20261126_01_almacen_g.sql` en el SQL Editor de Supabase (F y compras ya están aplicadas).
+- Rebuild de `remolques-api` y después `remolques-web` en EasyPanel.
+
+## 2026-11-26 - Bloque G integrado sobre `main` (`f9e4912`) + cierre de R1 (compras)
+**Herramienta:** Antigravity  
+**Tipo:** chore / fix (merge de `main` `f9e4912` en `almacen-g-2026-11-24` resolviendo únicamente `CHANGELOG_ANTIGRAVITY.md` y aplicando `normalizarProductoNumerico` al refresco de `productos` tras recibir compra; commit aparte `4ed3e51` cerrando R1 de `COMPRAS_RECEPCION_REVISION_CLAUDE_R2.md` con guarda `.eq("estado", prevCompra.estado)` aun cuando se repite el mismo estado + prueba `R-C6`; verificación PG 17 en orden `F → compras → G ×2` sin errores y compra fraccionaria `2.5 + 0.1` dejando `stock_actual = 3.8500` exacto)  
+**Rama:** `almacen-g-2026-11-24`  
+**Referencia auditoría:** `PROMPT_ANTY_G_REBASE_2026-11-26.md`, `COORDINACION/REVISIONES/COMPRAS_RECEPCION_REVISION_CLAUDE_R2.md`, `COORDINACION/REPORTES/ALMACEN_G_REPORTE_ANTY.md`  
+**Archivos tocados:**  
+- `CHANGELOG_ANTIGRAVITY.md`, `src/app/hooks/useSupabaseData.ts` (merge)
+- `supabase/functions/make-server-feea4382/motor/compras_recepcion.ts`, `motor/rev_compras_extra.test.ts` (R1)
+- `COORDINACION/REPORTES/ALMACEN_G_REPORTE_ANTY.md`
+**Acciones manuales pendientes:**  
+- Aprobar merge de `almacen-g-2026-11-24` a `main`.
+- Ejecutar `supabase/migrations/20261126_01_almacen_g.sql` en el SQL Editor de Supabase (F y compras ya están aplicadas).
+- Rebuild de `remolques-api` y después `remolques-web` en EasyPanel.
+
+## 2026-11-25 - Bloque G (Ronda 2: D1, D2, O1 y O2 de revisión Claude)
+**Herramienta:** Antigravity  
+**Tipo:** fix (D1 FK `ON DELETE RESTRICT` en `almacen_recepciones.factura_id` y `almacen_recepcion_lineas.partida_id` con `partida_id_original` para permitir editar partidas tras anular sin perder trazabilidad; 409 en `PUT /cxp/facturas/:id/partidas`, `guardarFacturaConPartidasMotor` y mapeo `23503` en `mapearErrorRpcAlmacen` y `formatearErrorRespuesta`; edición en sitio permitida si solo cambia descripción; O2 `cancelarFactura` exige anular recepción activa primero; D2/O1 pruebas en `motor/almacen_recepcion.test.ts` matando 34/38 mutantes de `arnes_revision_g/mutar_g.cjs`, dejando solo los 4 equivalentes M19/M26/M32/M34; `verificacion_G.sql` 23/23 `PASA`, `i_rpc_real.sql` bloqueado con `23503` y stock en 10, `rev_g.sql` 67/67 + FK `RESTRICT`)  
+**Rama:** `almacen-g-2026-11-24`  
+**Referencia auditoría:** `COORDINACION/REVISIONES/ALMACEN_G_REVISION_CLAUDE.md`, `COORDINACION/REPORTES/ALMACEN_G_REPORTE_ANTY.md`  
+**Archivos tocados:**  
+- `supabase/migrations/20261126_01_almacen_g.sql`
+- `docs/almacen/verificacion_G.sql`
+- `supabase/functions/make-server-feea4382/index.ts`, `motor/cuentas_por_pagar.ts`, `motor/almacen_recepcion.ts`, `motor/almacen_recepcion.test.ts`
+- `COORDINACION/REPORTES/ALMACEN_G_REPORTE_ANTY.md`
+**Acciones manuales pendientes:**  
+- Rebasar sobre `compras-recepcion-2026-11-24` una vez mergeado a `main` y aprobar el merge de Bloque G.
+- Ejecutar `supabase/migrations/20261126_01_almacen_g.sql` en el SQL Editor de Supabase.
+- Rebuild de `remolques-api` y `remolques-web` en EasyPanel.
+
+## 2026-11-25 - Bloque G: Recibir factura en almacén (XML → entradas de inventario)
+**Herramienta:** Antigravity  
+**Tipo:** feat (migración `20261126_01_almacen_g.sql` con `NUMERIC(14,4)` en existencias/movimientos, `ultimo_costo_compra*` de referencia en `productos`, `catalogo_alias_factura.destino_id` a `TEXT`, tablas `almacen_recepciones` / `almacen_recepcion_lineas` con RLS, RPCs `recibir_factura_almacen` con guardián de doble conteo (a)+(b) 60 días y `anular_recepcion_almacen`; motor `motor/almacen_recepcion.ts` + 4 endpoints `/almacen/*`; modal `RecibirFacturaAlmacenModal` en CxP Facturas; columna "Último costo compra (s/IVA)", modal "Recepciones" con anulación y `parseFloat` en ajuste manual en `InventarioList`; normalización centralizada `NUMERIC -> Number()` en `useSupabaseData.ts` + `formatearCantidadStock`; insignia solo-lectura de existencia en `ChecklistDespiecePanel`; verificación PG 17 19/19, no-regresión Bloque F 18/18 + 7/7, concurrencia 2 sesiones, mutación 19/19, Deno 17/17 y E2E navegador real con 5 capturas)  
+**Rama:** `almacen-g-2026-11-24`  
+**Referencia auditoría:** `COORDINACION/REPORTES/ALMACEN_G_REPORTE_ANTY.md`, `docs/almacen/contrato_esquema_real.md`, `docs/almacen/verificacion_G.sql`  
+**Archivos tocados:**  
+- `supabase/migrations/20261126_01_almacen_g.sql`
+- `docs/almacen/contrato_esquema_real.md`, `docs/almacen/verificacion_G.sql`
+- `supabase/functions/make-server-feea4382/motor/almacen_recepcion.ts`, `motor/almacen_recepcion.test.ts`, `motor/acero_cfdi.ts`, `index.ts`
+- `src/app/types/index.ts`, `src/app/hooks/useSupabaseData.ts`, `src/app/utils/almacenApi.ts`, `src/app/App.tsx`
+- `src/app/components/Inventario/RecibirFacturaAlmacenModal.tsx`, `InventarioList.tsx`
+- `src/app/components/Finanzas/CxpFacturasTab.tsx`, `CuentasPorPagarMain.tsx`
+- `src/app/components/OrdenesTrabajo/ChecklistDespiecePanel.tsx`, `src/app/components/Cotizaciones/GenerarOrdenProduccionModal.tsx`
+- `scripts/dev/local_supabase_bridge.cjs`, `scripts/dev/seed_almacen_g.sql`, `scripts/dev/test_almacen_g_browser.cjs`
+- `COORDINACION/EVIDENCIA/almacen_g_01..05_*.png`, `COORDINACION/REPORTES/ALMACEN_G_REPORTE_ANTY.md`
+**Acciones manuales pendientes:**  
+- Rebasar sobre `compras-recepcion-2026-11-24` una vez mergeado a `main` y aprobar el merge de Bloque G.
+- Ejecutar `supabase/migrations/20261126_01_almacen_g.sql` en el SQL Editor de Supabase.
+- Rebuild de `remolques-api` y `remolques-web` en EasyPanel.
+
+## 2026-11-25 - Compras recepción (Ronda 2: O1 UPDATE condicional y O2 pruebas 28/28 mutantes)
+**Herramienta:** Antigravity  
+**Tipo:** fix (O1 `UPDATE` condicional `AND estado = <previo>` en `actualizarCompraProveedorMotor` devolviendo `409` `"La compra cambió de estado; recarga e inténtalo de nuevo"` si cambió entre lectura y actualización; O2 incorporación de `motor/rev_compras_extra.test.ts` con `R-C1`..`R-C5`, matando 28/28 mutantes en `arnes_revision_compras/mutar_compras.cjs` con `EXTRA=1` y 15/15 en `test_compras_recepcion_mutaciones.cjs`; sin migración nueva)  
+**Rama:** `compras-recepcion-2026-11-24`  
+**Referencia auditoría:** `COORDINACION/REVISIONES/COMPRAS_RECEPCION_REVISION_CLAUDE.md`, `COORDINACION/REPORTES/COMPRAS_RECEPCION_REPORTE_ANTY.md`  
+**Archivos tocados:**  
+- `supabase/functions/make-server-feea4382/motor/compras_recepcion.ts`, `motor/rev_compras_extra.test.ts`
+- `COORDINACION/REPORTES/COMPRAS_RECEPCION_REPORTE_ANTY.md`
+**Acciones manuales pendientes:**  
+- Correr consulta de solo lectura O3 (`pg_proc` `ajustar_stock`) y `diagnostico_stock_vs_movimientos.sql` en Supabase SQL Editor.
+- Ejecutar `supabase/migrations/20261125_02_compras_recepcion.sql` en el SQL Editor de Supabase (antes de publicar API/Web).
+- Rebuild de `remolques-api` y después `remolques-web` en EasyPanel.
+
+## 2026-11-25 - Arreglo: Recepción de compras atómica (`ajustar_stock` rota)
+**Herramienta:** Antigravity  
+**Tipo:** fix (migración `20261125_02_compras_recepcion.sql` con `DROP FUNCTION ajustar_stock(uuid, numeric)` y nueva RPC atómica idempotente `recibir_compra_proveedor(uuid, uuid, uuid)` con `FOR UPDATE`, detección dinámica `INT` vs `NUMERIC` compatible con Bloque G, permisos solo `service_role`; motor `motor/compras_recepcion.ts` con lista blanca, validación de transiciones, mapeo de errores, eliminación de compra fantasma en `POST /compras-proveedor` y campo `aviso` si falla `calcularRequisicion`; diálogo de confirmación, bloqueo anti-doble clic, manejo de error con `Reintentar` y refresco de inventario sin recargar en `ComprasProveedorList.tsx` + `useSupabaseData.ts`; diagnóstico solo-lectura `scripts/sql/diagnostico_stock_vs_movimientos.sql`; 11/11 SQL PG17, 15/15 mutantes, concurrencia 2 sesiones y E2E navegador real con 4 capturas)  
+**Rama:** `compras-recepcion-2026-11-24`  
+**Referencia auditoría:** `COORDINACION/REPORTES/COMPRAS_RECEPCION_REPORTE_ANTY.md`, `docs/compras/verificacion_compras_recepcion.sql`  
+**Archivos tocados:**  
+- `supabase/migrations/20261125_02_compras_recepcion.sql`, `20260918_01_flujo_aprobacion_produccion.sql`
+- `docs/compras/verificacion_compras_recepcion.sql`, `scripts/sql/diagnostico_stock_vs_movimientos.sql`
+- `supabase/functions/make-server-feea4382/motor/compras_recepcion.ts`, `motor/compras_recepcion.test.ts`, `index.ts`
+- `src/app/hooks/useSupabaseData.ts`, `src/app/components/ComprasProveedor/ComprasProveedorList.tsx`
+- `scripts/dev/local_supabase_bridge.cjs`, `scripts/dev/seed_compras_recepcion.sql`, `scripts/dev/repro_recepcion_compra.cjs`, `scripts/dev/test_compras_recepcion_mutaciones.cjs`, `scripts/dev/test_compras_recepcion_browser.cjs`
+- `COORDINACION/EVIDENCIA/compras_recepcion_01..04_*.png`, `COORDINACION/REPORTES/COMPRAS_RECEPCION_REPORTE_ANTY.md`
+**Acciones manuales pendientes:**  
+- Correr consultas de solo lectura (`diagnostico_stock_vs_movimientos.sql`) en Supabase SQL Editor.
+- Ejecutar `supabase/migrations/20261125_02_compras_recepcion.sql` en el SQL Editor de Supabase (antes de publicar API/Web).
+- Rebuild de `remolques-api` y después `remolques-web` en EasyPanel.
+
+## 2026-11-24 - Bloque F (Ronda 3: N1-N3 de revisión Claude R2)
+**Herramienta:** Antigravity  
+**Tipo:** fix (N1 resolución case-insensitive de proveedor existente en `aplicar_precios_acero_cfdi` y `renombrar_proveedor_acero` para no duplicar proveedores con mayúsculas mezcladas como `REFERENCIA (Excel costeo)`; N2 `renombrar_proveedor_acero` falla con `proveedor_no_encontrado` 404 cuando el origen no existe; N3 pruebas en `motor/acero_cfdi.test.ts` para las 3 reglas de contradicción de `sugerirMaterial` + casos de `sug.ts`, ruta de IVA en `obtenerPropuestaAceroCfdi` y default `factor_confirmado=true`, matando 14/14 mutantes en `mutar_f3.cjs`)  
+**Rama:** `acero-f-2026-11-23`  
+**Referencia auditoría:** `COORDINACION/REVISIONES/ACERO_F_REVISION_CLAUDE_R2.md`, `COORDINACION/REPORTES/ACERO_F_REPORTE_ANTY.md`  
+**Archivos tocados:**  
+- `supabase/migrations/20261125_01_acero_f.sql`
+- `supabase/functions/make-server-feea4382/motor/acero_cfdi.ts`, `motor/acero_cfdi.test.ts`
+- `COORDINACION/REPORTES/ACERO_F_REPORTE_ANTY.md`
+**Acciones manuales pendientes:**  
+- Ejecutar `supabase/migrations/20261125_01_acero_f.sql` en el SQL Editor de Supabase (cuando se apruebe el merge).
+- Rebuild de `remolques-api` y `remolques-web` en EasyPanel (cuando se apruebe el merge).
+
+## 2026-11-24 - Bloque F (Ronda 2: D1-D4 y O1-O8 de revisión Claude)
+**Herramienta:** Antigravity  
+**Tipo:** fix (D1 base común sin IVA `acero_precio_base_sin_iva` / `precioBaseSinIva` con `TASA_IVA_ACERO = 0.16` en SQL, motor y modal; D2 `renombrar_proveedor_acero` actualiza también `acero_precios_historial` y `acero_precios_cfdi_aplicados`; D3 exigencia en servidor de factor explícito en `KGM/GRM/TNE/LBR` con error `factor_requerido` 400 y eliminación de fallback silencioso `: 1` en modal; D4 pruebas con cliente simulado para propuesta/alias/paginación/aislamiento matando 24/25 mutantes aplicables de `mutar_f2.cjs` (1 vivo equivalente IEEE-754 justificado: M5); O1 etiqueta del comparador `"Mostrar resultados con IVA / sin IVA"` + prueba dorada; O2 normalización `UPPER(TRIM)` de proveedor en RPC; O3 descarte de contradicciones de calibre/medida/acabado en `sugerirMaterial` con 0 errores en `sug.ts`; O4 documentación de `descuento` en `precioDesdeConcepto`; O6 bloqueo ordenado `ORDER BY id FOR UPDATE` + mapeo `40P01` a 409; O7 `proveedorOverride` en `obtenerPropuestaAceroCfdi`; O8 `scripts/dev/seed_acero_f.sql` con alias Placa->Placa y `scripts/dev/test_acero_f_browser.cjs`)  
+**Rama:** `acero-f-2026-11-23`  
+**Referencia auditoría:** `COORDINACION/REVISIONES/ACERO_F_REVISION_CLAUDE.md`, `COORDINACION/REPORTES/ACERO_F_REPORTE_ANTY.md`  
+**Archivos tocados:**  
+- `supabase/migrations/20261125_01_acero_f.sql`
+- `supabase/functions/make-server-feea4382/motor/acero_cfdi.ts`, `motor/acero_cfdi.test.ts`
+- `src/app/utils/aceroApi.ts`, `src/app/components/Calculadora/AplicarPreciosAceroCfdiModal.tsx`, `src/app/components/Calculadora/ComparadorAcero.tsx`
+- `scripts/dev/seed_acero_f.sql`, `scripts/dev/test_acero_f_browser.cjs`
+- `COORDINACION/EVIDENCIA/acero_f_01..05_*.png`, `COORDINACION/REPORTES/ACERO_F_REPORTE_ANTY.md`
+**Acciones manuales pendientes:**  
+- Ejecutar `supabase/migrations/20261125_01_acero_f.sql` en el SQL Editor de Supabase (cuando se apruebe el merge).
+- Rebuild de `remolques-api` y `remolques-web` en EasyPanel (cuando se apruebe el merge).
+
+## 2026-11-24 - Bloque F: Acero (XML de factura a precios, editor de material y alias compartidos)
+**Herramienta:** Antigravity  
+**Tipo:** feat + fix (migración idempotente `20261125_01_acero_f.sql` con `catalogo_alias_factura` compartida con Bloque G, `acero_precios_cfdi_aplicados`, columnas aditivas en `acero_precios_historial` y RPCs `aplicar_precios_acero_cfdi` / `renombrar_proveedor_acero`; motor `motor/acero_cfdi.ts` + rutas `/acero/cfdi/:id/propuesta`, `/acero/cfdi/:id/aplicar`, `/acero/proveedores/renombrar`, `/catalogo-alias`; editor de `tipo` sin sobrescribir al renombrar en `motor/acero.ts`; fix de IVA mixto en `compararProveedores` de `aceroCalc.ts`; modal `AplicarPreciosAceroCfdiModal` en CxP, `GestionAliasAceroModal`, editor de material/IVA/renombre en `PreciosAcero`, nota del factor ×1.5 en `CosteoPlaca`; puente local `scripts/dev/local_supabase_bridge.cjs`)  
+**Rama:** `acero-f-2026-11-23`  
+**Referencia auditoría:** `COORDINACION/REPORTES/ACERO_F_REPORTE_ANTY.md`, `COORDINACION/EVIDENCIA/acero_f_01..05_*.png`  
+**Archivos tocados:**  
+- `supabase/migrations/20261125_01_acero_f.sql`, `docs/acero/verificacion_F.sql`, `docs/acero/contrato_esquema_real.md`
+- `supabase/functions/make-server-feea4382/motor/acero_cfdi.ts`, `motor/acero_cfdi.test.ts`, `motor/acero.ts`, `motor/acero.test.ts`, `index.ts`
+- `src/app/utils/aceroCalc.ts`, `src/app/utils/aceroApi.ts`
+- `src/app/components/Calculadora/AplicarPreciosAceroCfdiModal.tsx`, `GestionAliasAceroModal.tsx`, `PreciosAcero.tsx`, `CosteoPlaca.tsx`, `src/app/components/Finanzas/CxpFacturasTab.tsx`
+- `scripts/dev/local_supabase_bridge.cjs`
+- `COORDINACION/EVIDENCIA/acero_f_01..05_*.png`, `COORDINACION/REPORTES/ACERO_F_REPORTE_ANTY.md`
+**Acciones manuales pendientes:**  
+- Ejecutar `supabase/migrations/20261125_01_acero_f.sql` en el SQL Editor de Supabase (cuando se apruebe el merge).
+- Rebuild de `remolques-api` y `remolques-web` en EasyPanel (cuando se apruebe el merge).
+
 ## 2026-11-23 - Bloque E2: Seguimiento de cobranza y cartera vencida
 **Herramienta:** Antigravity  
 **Tipo:** feat (migración idempotente `20261124_01_cobranza_e2.sql` con `cobranza_seguimientos`, vistas `v_cartera_parcialidades` y `v_cartera_cotizacion` sobre E1 y RPCs `registrar_seguimiento_cobranza` / `anular_seguimiento_cobranza`; motor `motor/cartera.ts` y rutas `/cartera`, `/cartera/cliente/:clienteId`, `/cobranza/seguimientos`; limpieza menor E1 §5; utilidades `cartera.ts`; vista `CarteraVencidaView`, `ClienteCarteraSheet`, `RegistrarSeguimientoModal`, exportación Excel e insignia no bloqueante en `ModernLayout`)  

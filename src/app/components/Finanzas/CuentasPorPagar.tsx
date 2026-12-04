@@ -5,7 +5,8 @@ import { Input } from '../ui/input';
 import { Label } from '../ui/label';
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from '../ui/dialog';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '../ui/select';
-import { DollarSign, Calendar, FileText, CheckCircle, AlertTriangle } from 'lucide-react';
+import { DollarSign, Calendar, FileText, CheckCircle, AlertTriangle, Loader2 } from 'lucide-react';
+import { toast } from 'sonner';
 import { CompraProveedor, PagoProveedor, Proveedor, Producto } from '../../types';
 import { formatearMoneda } from '../../utils/calculations';
 
@@ -21,6 +22,7 @@ interface CuentasPorPagarProps {
 export function CuentasPorPagar({ compras, pagos, proveedores, productos, loading, onCrearPago }: CuentasPorPagarProps) {
   const [modalOpen, setModalOpen] = useState(false);
   const [compraSeleccionada, setCompraSeleccionada] = useState<any>(null);
+  const [guardandoPago, setGuardandoPago] = useState(false);
   const [formData, setFormData] = useState({
     monto: 0,
     metodo_pago: 'Transferencia',
@@ -72,7 +74,12 @@ export function CuentasPorPagar({ compras, pagos, proveedores, productos, loadin
   };
 
   const confirmarPago = async () => {
-    if (!compraSeleccionada || formData.monto <= 0) return;
+    if (!compraSeleccionada || guardandoPago) return;
+    if (!Number.isFinite(formData.monto) || formData.monto <= 0) {
+      toast.error('El monto a pagar debe ser mayor a 0');
+      return;
+    }
+    setGuardandoPago(true);
     try {
       await onCrearPago({
         compra_id: compraSeleccionada.id,
@@ -81,9 +88,15 @@ export function CuentasPorPagar({ compras, pagos, proveedores, productos, loadin
         referencia: formData.referencia,
         fecha_pago: new Date().toISOString()
       });
+      toast.success('Pago registrado con éxito');
       setModalOpen(false);
-    } catch (e) {
+    } catch (e: any) {
       console.error(e);
+      toast.error('No se pudo registrar el pago', {
+        description: e?.detalle || (e instanceof Error ? e.message : String(e)),
+      });
+    } finally {
+      setGuardandoPago(false);
     }
   };
 
@@ -191,8 +204,11 @@ export function CuentasPorPagar({ compras, pagos, proveedores, productos, loadin
             </div>
           </div>
           <DialogFooter>
-            <Button variant="outline" onClick={() => setModalOpen(false)}>Cancelar</Button>
-            <Button onClick={confirmarPago}>Confirmar Pago</Button>
+            <Button variant="outline" onClick={() => setModalOpen(false)} disabled={guardandoPago}>Cancelar</Button>
+            <Button onClick={confirmarPago} disabled={guardandoPago}>
+              {guardandoPago && <Loader2 className="w-4 h-4 mr-2 animate-spin" />}
+              {guardandoPago ? 'Registrando...' : 'Confirmar Pago'}
+            </Button>
           </DialogFooter>
         </DialogContent>
       </Dialog>
