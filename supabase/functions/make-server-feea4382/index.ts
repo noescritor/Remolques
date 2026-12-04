@@ -81,6 +81,10 @@ import {
   listarCambiosOrdenMotor,
 } from "./motor/equipos_gestion.ts";
 import {
+  AceroKilosError,
+  obtenerReporteKilosAceroMotor,
+} from "./motor/acero_kilos.ts";
+import {
   PendientesCompletarError,
   obtenerPendientesCompletar,
 } from "./motor/pendientes_completar.ts";
@@ -3464,7 +3468,11 @@ app.get("/proveedores", async (c) => {
     const supabase = c.get("supabase") as any;
     const orgId = c.get("organizacionId") as string;
     const soloActivos = c.req.query("solo_activos");
-    const data = await listarProveedoresMotor(supabase, orgId, { solo_activos: soloActivos });
+    const soloAcero = c.req.query("solo_acero");
+    const data = await listarProveedoresMotor(supabase, orgId, {
+      solo_activos: soloActivos,
+      solo_acero: soloAcero,
+    });
     return c.json(data);
   } catch (error: any) {
     if (error instanceof ProveedoresPagosError) {
@@ -4860,6 +4868,27 @@ app.post("/cxp/cfdi/previsualizar", async (c) => {
     const resultado = await previsualizarCFDIsMotor(supabase, orgId, body.archivos);
     return c.json(resultado);
   } catch (err: any) {
+    const { status, body } = formatearErrorRespuesta(err);
+    return c.json(body, status as any);
+  }
+});
+
+app.get("/cxp/acero/kilos", async (c) => {
+  try {
+    const supabase = (c as any).get("supabase") as any;
+    const orgId = (c as any).get("organizacionId") as string;
+    const serviceClient = getServiceClient();
+    const q = c.req.query();
+    const data = await obtenerReporteKilosAceroMotor(supabase, orgId, {
+      desde: q.desde || undefined,
+      hasta: q.hasta || undefined,
+      serviceClient,
+    });
+    return c.json(data);
+  } catch (err: any) {
+    if (err instanceof AceroKilosError) {
+      return c.json({ error: err.message, codigo: err.codigo }, err.status as any);
+    }
     const { status, body } = formatearErrorRespuesta(err);
     return c.json(body, status as any);
   }

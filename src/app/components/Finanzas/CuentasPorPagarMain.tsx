@@ -10,6 +10,7 @@ import { CxpFacturasTab } from './CxpFacturasTab';
 import { CxpPagosTab } from './CxpPagosTab';
 import { CxpConciliacionTab } from './CxpConciliacionTab';
 import { CxpReporteFacturacionTab } from './CxpReporteFacturacionTab';
+import { CxpAceroKilosTab } from './CxpAceroKilosTab';
 import { CuentasPorPagar } from './CuentasPorPagar';
 import { CompraProveedor, PagoProveedor, Proveedor, Producto } from '../../types';
 import { fechaLocalISO } from '../../utils/cuentasPorPagar';
@@ -32,7 +33,7 @@ export function CuentasPorPagarMain(props: CuentasPorPagarMainProps) {
   // Tab activo sincronizado con URL
   const tabUrl = searchParams.get('tab') || 'resumen';
   const [activeTab, setActiveTab] = useState<string>(
-    ['resumen', 'facturas', 'pagos', 'conciliacion', 'reporte', 'compras'].includes(tabUrl) ? tabUrl : 'resumen'
+    ['resumen', 'facturas', 'pagos', 'conciliacion', 'reporte', 'acero', 'compras'].includes(tabUrl) ? tabUrl : 'resumen'
   );
 
   // Filtro de proveedor (sincronizado con ?proveedor= en URL)
@@ -72,7 +73,7 @@ export function CuentasPorPagarMain(props: CuentasPorPagarMainProps) {
 
   useEffect(() => {
     const tabFromUrl = searchParams.get('tab');
-    if (tabFromUrl && ['resumen', 'facturas', 'pagos', 'conciliacion', 'reporte', 'compras'].includes(tabFromUrl)) {
+    if (tabFromUrl && ['resumen', 'facturas', 'pagos', 'conciliacion', 'reporte', 'acero', 'compras'].includes(tabFromUrl)) {
       setActiveTab(tabFromUrl);
     }
     const provFromUrl = searchParams.get('proveedor');
@@ -421,6 +422,18 @@ export function CuentasPorPagarMain(props: CuentasPorPagarMainProps) {
     setSearchParams(params, { replace: true });
   };
 
+  const handleAbrirFacturaDesdeAcero = (pId: string, folio: string) => {
+    setProveedorFiltro(pId);
+    setBusquedaFacturas(folio || '');
+    setBusquedaFacturasDebounced(folio || '');
+    setPageFacturas(1);
+    setActiveTab('facturas');
+    const params = new URLSearchParams(searchParams);
+    params.set('tab', 'facturas');
+    if (pId && pId !== 'todos') params.set('proveedor', pId);
+    setSearchParams(params, { replace: true });
+  };
+
   return (
     <div className="space-y-6">
       {/* Encabezado del Módulo */}
@@ -476,6 +489,14 @@ export function CuentasPorPagarMain(props: CuentasPorPagarMainProps) {
           >
             <BarChart3 className="h-4 w-4" />
             Reporte de Facturación
+          </TabsTrigger>
+
+          <TabsTrigger
+            value="acero"
+            className="flex items-center gap-2 py-2 px-4 text-xs font-medium data-[state=active]:bg-background data-[state=active]:text-foreground data-[state=active]:shadow-sm rounded-md transition-all"
+          >
+            <Scale className="h-4 w-4" />
+            Kilos de acero
           </TabsTrigger>
 
           <TabsTrigger
@@ -562,6 +583,10 @@ export function CuentasPorPagarMain(props: CuentasPorPagarMainProps) {
             proveedores={props.proveedores || []}
             getAuthToken={getAuthToken}
           />
+        </TabsContent>
+
+        <TabsContent value="acero" className="mt-0 focus-visible:outline-none focus-visible:ring-0">
+          <CxpAceroKilosTab onAbrirFactura={handleAbrirFacturaDesdeAcero} />
         </TabsContent>
 
         <TabsContent value="compras" className="mt-0 focus-visible:outline-none focus-visible:ring-0">

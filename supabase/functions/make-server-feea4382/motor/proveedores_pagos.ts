@@ -36,12 +36,13 @@ const CAMPOS_PROVEEDOR_EDITABLES = [
   "condiciones_pago",
   "notas_credito",
   "activo",
+  "es_acero",
 ] as const;
 
 export async function listarProveedoresMotor(
   supabase: any,
   orgId: string,
-  opciones: { solo_activos?: boolean | string } = {}
+  opciones: { solo_activos?: boolean | string; solo_acero?: boolean | string } = {}
 ) {
   if (!orgId) {
     throw new ProveedoresPagosError(403, "sin_organizacion", "Organización no identificada.");
@@ -51,6 +52,10 @@ export async function listarProveedoresMotor(
     opciones.solo_activos === true ||
     opciones.solo_activos === "1" ||
     opciones.solo_activos === "true";
+  const soloAcero =
+    opciones.solo_acero === true ||
+    opciones.solo_acero === "1" ||
+    opciones.solo_acero === "true";
 
   const acumulado: any[] = [];
   const BATCH = 1000;
@@ -64,6 +69,9 @@ export async function listarProveedoresMotor(
 
     if (soloActivos) {
       q = q.eq("activo", true);
+    }
+    if (soloAcero) {
+      q = q.eq("es_acero", true);
     }
 
     q = q.order("created_at", { ascending: false });
@@ -109,6 +117,9 @@ function sanitizarCamposProveedor(raw: Record<string, any>): Record<string, any>
   }
   if ("activo" in limpio) {
     limpio.activo = Boolean(limpio.activo);
+  }
+  if ("es_acero" in limpio) {
+    limpio.es_acero = Boolean(limpio.es_acero);
   }
   return limpio;
 }

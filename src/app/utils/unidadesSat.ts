@@ -85,3 +85,19 @@ export function etiquetaUnidadSat(clave: string | null | undefined): string {
 export function tipoPartidaLlevaUnidad(tipo: string | null | undefined): boolean {
   return tipo !== 'impuesto_trasladado' && tipo !== 'retencion' && tipo !== 'descuento';
 }
+
+/** Unidades SAT de peso que cuentan kilos en el reporte de acero. */
+export const UNIDADES_PESO_ACERO: ReadonlySet<string> = new Set(['KGM', 'GRM', 'TNE', 'LBR']);
+
+/** Unidades SAT de servicio cuyos conceptos entran a otros cargos (flete, maniobras) en compras de acero. */
+export const UNIDADES_SERVICIO_ACERO: ReadonlySet<string> = new Set(['E48', 'ACT']);
+
+/**
+ * Indica si un concepto de un proveedor de acero quedaría en "Por revisar"
+ * (ni unidad de peso ni unidad de servicio).
+ */
+export function esUnidadConceptoAceroPorRevisar(clave: string | null | undefined): boolean {
+  const norm = normalizarClaveUnidadSat(clave);
+  if (!norm) return true;
+  return !UNIDADES_PESO_ACERO.has(norm) && !UNIDADES_SERVICIO_ACERO.has(norm);
+}

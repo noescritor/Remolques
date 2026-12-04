@@ -3,6 +3,31 @@
 Bitácora obligatoria para cualquier cambio hecho con Antigravity o Claude Code.
 Formato: entradas nuevas **arriba**.
 
+## 2026-12-04 - Kilos de acero por mes: Ronda 2 (D1–D4 y menores)
+**Herramienta:** Antigravity  
+**Tipo:** fix (D1: regla única de unidades en `motor/acero_kilos.ts` con `UNIDADES_SERVICIO_ACERO = {E48, ACT}` antes que piezas y todo lo demás —incl. `MTR`, `LTR`, `XBX`— a `por_revisar` con `motivo: unidad_no_peso | sin_kilos_solo_cargos` mostrado en pantalla y Excel; D2: listas de peso y servicio centralizadas en `src/app/utils/unidadesSat.ts` para que el aviso de `CxpFacturasTab.tsx` no salte con `E48`/`ACT`; D3: `aplicarCalculadoraKilos` llama a `recalcularTotalPartidas(copia)`; D4: eliminada copia muerta de `handleAbrirFacturaDesdeAcero` en `CuentasPorPagarMain.tsx`; menores: excluidos `_piezas`/`_kgPorPieza` de `payloadEnvio.partidas` y comentario de `serviceClient` en `acero_kilos.ts`; `revisar_columnas.py` salida vacía)  
+**Rama:** `acero-kilos-2026-12-04`  
+**Referencia auditoría:** `COORDINACION/REVISIONES/ACERO_KILOS_REVISION_CLAUDE.md`, `COORDINACION/REPORTES/ACERO_KILOS_REPORTE_ANTY.md`  
+**Archivos tocados:**  
+- `supabase/functions/make-server-feea4382/motor/acero_kilos.ts`, `motor/acero_kilos.test.ts`
+- `src/app/utils/unidadesSat.ts`, `src/app/components/Finanzas/CxpFacturasTab.tsx`, `src/app/components/Finanzas/CxpAceroKilosTab.tsx`, `src/app/components/Finanzas/CuentasPorPagarMain.tsx`
+- `COORDINACION/REPORTES/ACERO_KILOS_REPORTE_ANTY.md`, `CHANGELOG_ANTIGRAVITY.md`
+**Acciones manuales pendientes:**  
+- Mismo despliegue de Ronda 1: `diagnostico.sql` → `20261204_01_proveedores_acero.sql` → Rebuild `remolques-api` → Rebuild `remolques-web` → marcar proveedores de acero.
+
+## 2026-12-04 - Kilos de acero comprados por mes
+**Herramienta:** Antigravity  
+**Tipo:** feat (migración idempotente `20261204_01_proveedores_acero.sql` con `proveedores.es_acero` + `diagnostico.sql` de solo lectura; casilla "Proveedor de acero" y filtro en `ProveedoresList.tsx` + `es_acero` en `CAMPOS_PROVEEDOR_EDITABLES` de `motor/proveedores_pagos.ts`; calculadora opcional "Piezas × kg/pza" para KGM/TNE y aviso no bloqueante en `CxpFacturasTab.tsx`; nuevo motor `motor/acero_kilos.ts` reutilizando `UNIDADES_PESO`/`clasificarUnidadCfdi` y `cargarTodosEnLotes`/`rangoDePeriodo` + ruta `GET /cxp/acero/kilos`; nueva pestaña "Kilos de acero" con exportación Excel de 4 hojas en `CxpAceroKilosTab.tsx`; pruebas con simulador estricto, rutas reales y `revisar_columnas.py` con salida vacía)  
+**Rama:** `acero-kilos-2026-12-04`  
+**Referencia auditoría:** `COORDINACION/REPORTES/ACERO_KILOS_REPORTE_ANTY.md`  
+**Archivos tocados:**  
+- `supabase/migrations/20261204_01_proveedores_acero.sql`, `COORDINACION/SQL_PARA_LUIS/2026-12-04-ACERO-KILOS/diagnostico.sql`
+- `supabase/functions/make-server-feea4382/motor/acero_kilos.ts`, `motor/proveedores_pagos.ts`, `motor/conciliacion_cxp.ts`, `index.ts`
+- `supabase/functions/make-server-feea4382/motor/acero_kilos.test.ts`, `acero_kilos_rutas.test.ts`
+- `src/app/types/index.ts`, `src/app/components/Proveedores/ProveedoresList.tsx`, `src/app/components/Finanzas/CxpFacturasTab.tsx`, `src/app/components/Finanzas/CxpAceroKilosTab.tsx`, `src/app/components/Finanzas/CuentasPorPagarMain.tsx`
+- `COORDINACION/REPORTES/ACERO_KILOS_REPORTE_ANTY.md`, `CHANGELOG_ANTIGRAVITY.md`
+**Acciones manuales pendientes:**  
+- Despliegue al aprobar PR/merge a `main`: 1) Correr `diagnostico.sql` (solo lectura) en SQL Editor; 2) Correr `20261204_01_proveedores_acero.sql`; 3) Rebuild `remolques-api`; 4) Rebuild `remolques-web`; 5) Marcar proveedores de acero en la pantalla Proveedores.
 ## 2026-12-04 - Hotfix: aviso "Error 404 en conciliación" al abrir la pestaña Conciliación de CxP
 **Herramienta:** Claude Code
 **Tipo:** fix (front)

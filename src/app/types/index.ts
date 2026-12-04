@@ -162,6 +162,7 @@ export interface Proveedor {
   tiempo_entrega_dias?: number;
   condiciones_pago?: string;
   activo?: boolean;
+  es_acero?: boolean;
   materiales?: ProveedorMaterial[];
 }
 
