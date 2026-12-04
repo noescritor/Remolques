@@ -19,6 +19,7 @@ import { ComprasProveedorList } from './components/ComprasProveedor/ComprasProve
 import { CuentasPorCobrar } from './components/Finanzas/CuentasPorCobrar';
 import { CuentasPorPagarMain } from './components/Finanzas/CuentasPorPagarMain';
 import { TableroProduccionPage } from './components/TableroProduccion/TableroProduccionPage';
+import { PendientesCompletarPage } from './components/Pendientes/PendientesCompletarPage';
 import { ExpedienteEquipoPage } from './components/Expediente/ExpedienteEquipoPage';
 import { ProyectosPage } from './components/Proyectos/ProyectosPage';
 import { ProyectoDetallePage } from './components/Proyectos/ProyectoDetallePage';
@@ -487,6 +488,7 @@ export default function App() {
     if (path.startsWith('/cxp')) return 'cxp';
     if (path.startsWith('/produccion') || path.startsWith('/ordenes-trabajo')) return 'produccion';
     if (path.startsWith('/tablero-produccion')) return 'tablero-produccion';
+    if (path.startsWith('/pendientes-completar')) return 'pendientes-completar';
     if (path.startsWith('/calidad')) return 'calidad';
     if (path.startsWith('/plan-semanal')) return 'plan-semanal';
     if (path.startsWith('/presupuestos')) return 'presupuestos';
@@ -730,6 +732,12 @@ export default function App() {
             <TableroProduccionPage
               session={session}
               ajustes={ajustes}
+            />
+          } />
+          <Route path="/pendientes-completar" element={
+            <PendientesCompletarPage
+              session={session}
+              onRecargarOrdenes={loadData}
             />
           } />
           <Route path="/expediente/:ordenId" element={
