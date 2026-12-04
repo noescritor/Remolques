@@ -76,6 +76,7 @@ function ModernSideNav({ currentPage, onNavigate, session, organizacion, loading
     { id: 'proyectos',    label: 'Proyectos',     icon: FolderKanban,    isActive: currentPage === 'proyectos' },
     { id: 'cotizaciones', label: 'Cotizaciones',  icon: FileText,        isActive: currentPage === 'cotizaciones', visible: modulos.cotizaciones !== false },
         { id: 'tablero-produccion', label: 'Tablero Producción', icon: LayoutDashboard, isActive: currentPage === 'tablero-produccion' },
+    { id: 'pendientes-completar', label: 'Pendientes', icon: ClipboardCheck, isActive: currentPage === 'pendientes-completar' },
     { id: 'calidad',            label: 'Calidad',            icon: ClipboardCheck,  isActive: currentPage === 'calidad' },
     { id: 'plan-semanal', label: 'Plan semanal', icon: Calendar, isActive: currentPage === 'plan-semanal' },
     { id: 'trazabilidad', label: 'Trazabilidad',  icon: ClipboardList,   isActive: currentPage === 'trazabilidad' },

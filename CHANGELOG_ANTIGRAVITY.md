@@ -3,6 +3,32 @@
 Bitácora obligatoria para cualquier cambio hecho con Antigravity o Claude Code.
 Formato: entradas nuevas **arriba**.
 
+## 2026-12-03 - Carga de equipos, ronda 3 (clientes duplicados)
+**Herramienta:** Antigravity  
+**Tipo:** fix (soporte en `scripts/generar_carga_equipos.cjs` para columnas `Cliente en sistema` y `Cliente nuevo (nombre corregido)` con validación anti-conflicto, reemplazo de nombres corregidos en etiquetas y proyectos y corrección `Dolly Amaillo` → `Dolly Amarillo`; aborto en `2_carga.sql` con `RAISE EXCEPTION` si un `Cliente en sistema` que no crea el lote no existe en BD; nuevo script de solo lectura `0_clientes_parecidos.sql` sin extensiones que detecta los 11 casos de la revisión por prefijo, ≥2 palabras comunes o 1 letra; nueva hoja `Clientes` en `PROYECTOS_PROPUESTOS_2026-12-03.xlsx`; precarga de las decisiones de Luis en `PROPUESTA_CARGA_2026-11-26.xlsx` reduciendo clientes a crear de 39 a 27 y proyectos de 62 a 60)  
+**Rama:** `carga-equipos-r2-2026-12-03`  
+**Referencia auditoría:** `COORDINACION/REVISIONES/CARGA_R2_PROYECTOS_REVISION_CLAUDE.md`, `COORDINACION/REPORTES/CARGA_R2_PROYECTOS_REPORTE_ANTY.md`  
+**Archivos tocados:**  
+- `scripts/generar_carga_equipos.cjs`
+- `COORDINACION/SQL_PARA_LUIS/2026-11-28-CARGA/{0_clientes_parecidos.sql,1_antes.sql,2_carga.sql,3_verificar.sql,4_deshacer.sql}`
+- `supabase/functions/make-server-feea4382/motor/carga_proyectos_agrupacion.test.ts`
+- `COORDINACION/REPORTES/CARGA_R2_PROYECTOS_REPORTE_ANTY.md`, `CHANGELOG_ANTIGRAVITY.md`
+**Acciones manuales pendientes:**  
+- Orden de despliegue al aprobar PR/merge a `main`: 1) Implementar `remolques-api`; 2) Implementar `remolques-web`; 3) Correr `0_clientes_parecidos.sql` en producción (si hace falta ajustar el Excel, regenerar SQL); 4) Correr `1_antes.sql`, `2_carga.sql` y `3_verificar.sql`.
+
+## 2026-12-03 - Carga de equipos, ronda 2 (ajuste a Proyectos)
+**Herramienta:** Antigravity  
+**Tipo:** feat (integración de `ed39308` sobre `main` `fafa075` conservando `scripts/verificar.mjs` de `main`; agrupación de los 102 equipos en 62 proyectos `proyectos_pedido` —21 multi-equipo y 31 `· POR CONFIRMAR`— con soporte de columna manual `Proyecto` e invariante anti-mezcla de clientes; generación de `COORDINACION/CARGA_EQUIPOS_2026-11-26/PROYECTOS_PROPUESTOS_2026-12-03.xlsx`; regeneración de `1_antes.sql`, `2_carga.sql`, `3_verificar.sql` y `4_deshacer.sql` probados en PG17 local con idempotencia 2x, corte a mitad + reanudación, reversión parcial con actividad y continuidad de folios; nueva sección "Proyectos por confirmar" en `Pendientes por completar` y corrección de columnas reales de `productos` validada con `revisar_columnas.py` salida vacía)  
+**Rama:** `carga-equipos-r2-2026-12-03`  
+**Referencia auditoría:** `COORDINACION/REPORTES/CARGA_R2_PROYECTOS_REPORTE_ANTY.md`  
+**Archivos tocados:**  
+- `scripts/generar_carga_equipos.cjs`, `COORDINACION/SQL_PARA_LUIS/2026-11-28-CARGA/{1_antes.sql,2_carga.sql,3_verificar.sql,4_deshacer.sql}`
+- `supabase/functions/make-server-feea4382/index.ts`, `motor/pendientes_completar.ts`, `motor/pendientes_completar.test.ts`, `motor/carga_proyectos_agrupacion.test.ts`, `pendientes_completar_rutas.test.ts`
+- `src/app/App.tsx`, `src/app/components/ModernLayout.tsx`, `src/app/components/Pendientes/PendientesCompletarPage.tsx`, `src/app/utils/pendientesApi.ts`
+- `COORDINACION/REPORTES/CARGA_R2_PROYECTOS_REPORTE_ANTY.md`, `CHANGELOG_ANTIGRAVITY.md`
+**Acciones manuales pendientes:**  
+- Orden de despliegue al aprobar PR/merge a `main`: 1) Rebuild de `remolques-api` en EasyPanel; 2) Rebuild de `remolques-web` en EasyPanel; 3) En SQL Editor de Supabase producción correr `1_antes.sql`, luego `2_carga.sql` y verificar con `3_verificar.sql` (con `4_deshacer.sql` disponible solo para reversión).
+
 ## 2026-12-03 - Pendientes menores de CxP y Proyectos
 **Herramienta:** Antigravity  
 **Tipo:** fix (1. `recibido_por` incluido en los SELECT de `pagos_factura` en `motor/cuentas_por_pagar.ts` y mostrado en la pestaña Abonos `CxpPagosTab.tsx`; 2. `asociarCompraProyectoMotor` rechaza con 409 `compra_por_cotizacion` desasociar compras con `cotizacion_id` y `ProyectoDetallePage.tsx` muestra badge "Por cotización" sin botón Desasociar; 3. bitácora de Proyectos muestra el folio de la cotización en lugar del UUID y `ProyectoDetallePage.tsx` formatea todas las fechas de calendario como `23 oct 2026` en UTC; 4. importación Excel de pagos CxP lee columna `Recibió`, valida folio y `recibido_por` en `efectivo` desde la previsualización y pasa `recibido_por` a `registrarPagoProveedorMotor`; 4 pruebas de ruta end-to-end con `app.request(...)` en `pendientes_menores_rutas.test.ts` y `revisar_columnas.py` con salida vacía)  

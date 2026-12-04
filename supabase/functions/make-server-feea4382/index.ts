@@ -81,6 +81,10 @@ import {
   listarCambiosOrdenMotor,
 } from "./motor/equipos_gestion.ts";
 import {
+  PendientesCompletarError,
+  obtenerPendientesCompletar,
+} from "./motor/pendientes_completar.ts";
+import {
   ProveedoresPagosError,
   listarProveedoresMotor,
   crearProveedorMotor,
@@ -5888,6 +5892,26 @@ app.put("/proyecto-facturas-cliente/:id/cancelar", async (c) => {
     return c.json(res);
   } catch (err: any) {
     return responderErrorProyecto(c, err, "PUT /proyecto-facturas-cliente/:id/cancelar");
+  }
+});
+
+// ─── Pendientes por completar (solo lectura, paginado >1000 filas) ──────────
+app.get("/pendientes-completar", async (c) => {
+  try {
+    const supabase = (c as any).get("supabase") as any;
+    const serviceClient = getServiceClient();
+    const orgId = (c as any).get("organizacionId") as string;
+    const resultado = await obtenerPendientesCompletar(supabase, orgId, serviceClient);
+    return c.json(resultado);
+  } catch (error: any) {
+    if (error instanceof PendientesCompletarError) {
+      return c.json({ error: error.message, codigo: error.codigo }, error.status as any);
+    }
+    console.error("[make-server] Error en GET /pendientes-completar:", error);
+    return c.json(
+      { error: error?.message || "No se pudieron consultar los pendientes por completar." },
+      500
+    );
   }
 });
 
