@@ -3,6 +3,19 @@
 Bitácora obligatoria para cualquier cambio hecho con Antigravity o Claude Code.
 Formato: entradas nuevas **arriba**.
 
+## 2026-12-04 - Reporte de CxP por proveedor con periodos rápidos y PDF
+**Herramienta:** Antigravity  
+**Tipo:** feat (periodos rápidos `1d/3d/1s/15d/1m/3m/6m/1a/todo/rango` con función pura `rangoDePeriodo` y persistencia en URL `?periodo=`; ampliación de `obtenerConciliacionGeneralMotor` y `obtenerDetalleConciliacionProveedorMotor` en `motor/conciliacion_cxp.ts` con conteos de facturas compradas/pagadas/con abono/sin pagar/canceladas, pagos, notas de crédito, pedidos con partidas y facturas ligadas, movimientos cronológicos hasta `debe_al_corte` y modo `exportar=1` sin tope de 50; generación de PDF general horizontal y PDF del proveedor vertical con `@react-pdf/renderer` en `CxpReportePDF.tsx`; pruebas unitarias con simulador estricto, pruebas de rutas reales con `app.request(...)` y `revisar_columnas.py` con salida vacía)  
+**Rama:** `reporte-proveedores-pdf-2026-12-03`  
+**Referencia auditoría:** `COORDINACION/REPORTES/REPORTE_PROVEEDORES_PDF_REPORTE_ANTY.md`  
+**Archivos tocados:**  
+- `supabase/functions/make-server-feea4382/motor/conciliacion_cxp.ts`, `index.ts`
+- `supabase/functions/make-server-feea4382/motor/reporte_proveedores.test.ts`, `reporte_proveedores_rutas.test.ts`
+- `src/app/utils/periodosCxp.ts`, `src/app/components/Finanzas/CxpReportePDF.tsx`, `src/app/components/Finanzas/CxpConciliacionContablePanel.tsx`
+- `COORDINACION/REPORTES/REPORTE_PROVEEDORES_PDF_REPORTE_ANTY.md`, `CHANGELOG_ANTIGRAVITY.md`
+**Acciones manuales pendientes:**  
+- Sin migración SQL. Al aprobar merge a `main`: Rebuild de `remolques-api` primero y luego Rebuild de `remolques-web` en EasyPanel.
+
 ## 2026-12-03 - Pendientes menores de CxP y Proyectos
 **Herramienta:** Antigravity  
 **Tipo:** fix (1. `recibido_por` incluido en los SELECT de `pagos_factura` en `motor/cuentas_por_pagar.ts` y mostrado en la pestaña Abonos `CxpPagosTab.tsx`; 2. `asociarCompraProyectoMotor` rechaza con 409 `compra_por_cotizacion` desasociar compras con `cotizacion_id` y `ProyectoDetallePage.tsx` muestra badge "Por cotización" sin botón Desasociar; 3. bitácora de Proyectos muestra el folio de la cotización en lugar del UUID y `ProyectoDetallePage.tsx` formatea todas las fechas de calendario como `23 oct 2026` en UTC; 4. importación Excel de pagos CxP lee columna `Recibió`, valida folio y `recibido_por` en `efectivo` desde la previsualización y pasa `recibido_por` a `registrarPagoProveedorMotor`; 4 pruebas de ruta end-to-end con `app.request(...)` en `pendientes_menores_rutas.test.ts` y `revisar_columnas.py` con salida vacía)  
