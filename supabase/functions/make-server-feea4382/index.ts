@@ -129,6 +129,15 @@ import {
   eliminarPlanPago,
 } from "./motor/cobros.ts";
 import {
+  CarteraError,
+  obtenerResumenCartera,
+  obtenerCartera,
+  obtenerCarteraCliente,
+  listarSeguimientosPaginado,
+  registrarSeguimiento,
+  anularSeguimiento,
+} from "./motor/cartera.ts";
+import {
   exportarPrecios,
   previsualizarCambios,
   aplicarLote,
@@ -2671,6 +2680,88 @@ app.delete("/planes-pago/:id", async (c) => {
     return c.json(res);
   } catch (error) {
     return responderErrorCobros(c, error, "Error eliminando plan de pago");
+  }
+});
+
+const responderErrorCartera = (c: any, error: unknown, fallback: string) => {
+  if (error instanceof CarteraError) {
+    return c.json({ error: error.message, codigo: error.codigo }, error.status);
+  }
+  console.error(`[make-server] ${fallback}:`, error);
+  return c.json({ error: fallback }, 500);
+};
+
+app.get("/cartera/resumen", async (c) => {
+  try {
+    const supabase = c.get("supabase") as SupabaseClient;
+    const organizacionId = c.get("organizacionId") as string;
+    const res = await obtenerResumenCartera(supabase, organizacionId);
+    return c.json(res);
+  } catch (error) {
+    return responderErrorCartera(c, error, "Error consultando resumen de cartera");
+  }
+});
+
+app.get("/cartera", async (c) => {
+  try {
+    const supabase = c.get("supabase") as SupabaseClient;
+    const organizacionId = c.get("organizacionId") as string;
+    const soloVencidos = c.req.query("solo_vencidos") === "1";
+    const q = c.req.query("q") || undefined;
+    const bucket = c.req.query("bucket") || undefined;
+    const res = await obtenerCartera(supabase, organizacionId, { soloVencidos, q, bucket });
+    return c.json(res);
+  } catch (error) {
+    return responderErrorCartera(c, error, "Error consultando cartera de cobranza");
+  }
+});
+
+app.get("/cartera/cliente/:clienteId", async (c) => {
+  try {
+    const supabase = c.get("supabase") as SupabaseClient;
+    const organizacionId = c.get("organizacionId") as string;
+    const clienteId = c.req.param("clienteId");
+    const res = await obtenerCarteraCliente(supabase, organizacionId, clienteId);
+    return c.json(res);
+  } catch (error) {
+    return responderErrorCartera(c, error, "Error consultando cartera del cliente");
+  }
+});
+
+app.get("/cobranza/seguimientos", async (c) => {
+  try {
+    const supabase = c.get("supabase") as SupabaseClient;
+    const organizacionId = c.get("organizacionId") as string;
+    const clienteId = c.req.query("cliente_id") || undefined;
+    const res = await listarSeguimientosPaginado(supabase, organizacionId, clienteId);
+    return c.json(res);
+  } catch (error) {
+    return responderErrorCartera(c, error, "Error listando seguimientos de cobranza");
+  }
+});
+
+app.post("/cobranza/seguimientos", async (c) => {
+  try {
+    const organizacionId = c.get("organizacionId") as string;
+    const user = c.get("user") as { id?: string } | undefined;
+    const body = await c.req.json();
+    const res = await registrarSeguimiento(getServiceClient(), organizacionId, user?.id ?? null, body);
+    return c.json(res, 201);
+  } catch (error) {
+    return responderErrorCartera(c, error, "Error registrando seguimiento de cobranza");
+  }
+});
+
+app.post("/cobranza/seguimientos/:id/anular", async (c) => {
+  try {
+    const organizacionId = c.get("organizacionId") as string;
+    const user = c.get("user") as { id?: string } | undefined;
+    const seguimientoId = c.req.param("id");
+    const body = await c.req.json();
+    const res = await anularSeguimiento(getServiceClient(), organizacionId, user?.id ?? null, seguimientoId, String(body?.motivo || ""));
+    return c.json(res);
+  } catch (error) {
+    return responderErrorCartera(c, error, "Error anulando seguimiento de cobranza");
   }
 });
 

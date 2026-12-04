@@ -1,15 +1,17 @@
 import { useState, useMemo } from 'react';
-import { Link } from 'react-router-dom';
+import { Link, useSearchParams } from 'react-router-dom';
 import { Card, CardContent, CardHeader, CardTitle } from '../ui/card';
 import { Button } from '../ui/button';
 import { Input } from '../ui/input';
 import { Label } from '../ui/label';
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from '../ui/dialog';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '../ui/select';
+import { Tabs, TabsContent, TabsList, TabsTrigger } from '../ui/tabs';
 import { DollarSign, AlertTriangle, Calendar, FileText, CheckCircle, ExternalLink } from 'lucide-react';
 import { Cotizacion, Pago, Cliente } from '../../types';
 import { formatearMoneda } from '../../utils/calculations';
 import { hoyMexicoIso, saldoCotizacion, traducirErrorCobros } from '../../utils/cobros';
+import { CarteraVencidaView } from '../Cobros/CarteraVencidaView';
 
 interface CuentasPorCobrarProps {
   cotizaciones: Cotizacion[];
@@ -20,6 +22,8 @@ interface CuentasPorCobrarProps {
 }
 
 export function CuentasPorCobrar({ cotizaciones, pagos, clientes, loading, onCrearPago }: CuentasPorCobrarProps) {
+  const [searchParams, setSearchParams] = useSearchParams();
+  const tabActiva = searchParams.get('tab') === 'cartera' ? 'cartera' : 'por-cobrar';
   const [modalOpen, setModalOpen] = useState(false);
   const [cotizacionSeleccionada, setCotizacionSeleccionada] = useState<Cotizacion | null>(null);
   const [formData, setFormData] = useState({
@@ -98,22 +102,42 @@ export function CuentasPorCobrar({ cotizaciones, pagos, clientes, loading, onCre
       <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
         <div>
           <h1 className="text-3xl font-bold font-sans">Cuentas por Cobrar</h1>
-          <p className="text-muted-foreground mt-1">Saldos pendientes de clientes por órdenes de compra.</p>
+          <p className="text-muted-foreground mt-1">Saldos pendientes, cartera vencida y seguimiento de cobranza.</p>
         </div>
       </div>
 
-      <div className="grid gap-4 md:grid-cols-3">
-        <Card className="bg-card/50 border-border/50">
-          <CardHeader className="pb-2 flex flex-row items-center justify-between">
-            <CardTitle className="text-lg text-foreground font-mono tracking-wide">Total por Cobrar</CardTitle>
-            <DollarSign className="text-accent-blue w-5 h-5" />
-          </CardHeader>
-          <CardContent>
-            <div className="text-3xl font-bold font-mono text-foreground">{formatearMoneda(totalPorCobrar)}</div>
-            <p className="text-xs text-muted-foreground mt-1">En {cuentas.length} órdenes pendientes</p>
-          </CardContent>
-        </Card>
-      </div>
+      <Tabs
+        value={tabActiva}
+        onValueChange={(v) => {
+          const next = new URLSearchParams(searchParams);
+          if (v === 'cartera') next.set('tab', 'cartera');
+          else next.delete('tab');
+          setSearchParams(next, { replace: true });
+        }}
+        className="w-full"
+      >
+        <TabsList className="bg-muted border border-border">
+          <TabsTrigger value="por-cobrar">Por cobrar</TabsTrigger>
+          <TabsTrigger value="cartera">Cartera vencida</TabsTrigger>
+        </TabsList>
+
+        <TabsContent value="cartera" className="mt-4">
+          <CarteraVencidaView />
+        </TabsContent>
+
+        <TabsContent value="por-cobrar" className="mt-4 space-y-6">
+          <div className="grid gap-4 md:grid-cols-3">
+            <Card className="bg-card/50 border-border/50">
+              <CardHeader className="pb-2 flex flex-row items-center justify-between">
+                <CardTitle className="text-lg text-foreground font-mono tracking-wide">Total por Cobrar</CardTitle>
+                <DollarSign className="text-accent-blue w-5 h-5" />
+              </CardHeader>
+              <CardContent>
+                <div className="text-3xl font-bold font-mono text-foreground">{formatearMoneda(totalPorCobrar)}</div>
+                <p className="text-xs text-muted-foreground mt-1">En {cuentas.length} órdenes pendientes</p>
+              </CardContent>
+            </Card>
+          </div>
 
       {cuentas.length === 0 ? (
         <div className="text-center py-20 bg-card/50 rounded-xl border border-border/50">
@@ -222,6 +246,8 @@ export function CuentasPorCobrar({ cotizaciones, pagos, clientes, loading, onCre
           </DialogFooter>
         </DialogContent>
       </Dialog>
+        </TabsContent>
+      </Tabs>
     </div>
   );
 }

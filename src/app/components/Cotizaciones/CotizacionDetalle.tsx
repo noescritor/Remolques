@@ -34,7 +34,7 @@ interface CotizacionDetalleProps {
   onExportPDF: (cotizacion: Cotizacion) => void;
   onVerPDF?: (cotizacion: Cotizacion) => void;
   onCambiarEstado: (id: string, estado: EstadoCotizacion) => void;
-  onCrearPago: (pago: Omit<Pago, 'id'>) => void;
+  onCrearPago: (pago: Omit<Pago, 'id'>) => Promise<boolean | void> | boolean | void;
   onGenerarTokenPortal?: (id: string) => Promise<{ token: string; expira: string; portalUrl: string }>;
   proveedores?: any[];
   comprasProveedor?: any[];
@@ -189,32 +189,40 @@ export function CotizacionDetalle({
     return errores;
   };
 
-  const manejarCrearPago = () => {
+  const manejarCrearPago = async () => {
     const erroresValidacion = validarPago();
     if (erroresValidacion.length > 0) {
       setErroresPago(erroresValidacion);
       return;
     }
-    
+
     setErroresPago([]);
-    
-    onCrearPago({
-      cotizacion_id: cotizacion.id,
-      tipo_pago: formPago.tipo_pago,
-      referencia: formPago.referencia,
-      descripcion_especie: formPago.tipo_pago === 'Especie' ? formPago.descripcion_especie.trim() : null,
-      monto: formPago.monto,
-      fecha: formPago.fecha,
-    });
-    
-    // Limpiar formulario
-    setFormPago({
-      tipo_pago: '' as any,
-      referencia: '',
-      descripcion_especie: '',
-      monto: 0,
-      fecha: hoyMexicoIso()
-    });
+
+    try {
+      const ok = await Promise.resolve(
+        onCrearPago({
+          cotizacion_id: cotizacion.id,
+          tipo_pago: formPago.tipo_pago,
+          referencia: formPago.referencia,
+          descripcion_especie: formPago.tipo_pago === 'Especie' ? formPago.descripcion_especie.trim() : null,
+          monto: formPago.monto,
+          fecha: formPago.fecha,
+        }),
+      );
+      if (ok === false) {
+        setErroresPago(['No se pudo registrar el pago. Revisa los datos e intenta de nuevo.']);
+        return;
+      }
+      setFormPago({
+        tipo_pago: '' as any,
+        referencia: '',
+        descripcion_especie: '',
+        monto: 0,
+        fecha: hoyMexicoIso()
+      });
+    } catch (err: any) {
+      setErroresPago([err?.message || 'No se pudo registrar el pago.']);
+    }
   };
 
   const puedeMarcarComoPagada = Math.abs(saldoPendiente) < 0.01 && cotizacion.estado !== 'Pagada';
