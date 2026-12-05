@@ -9,7 +9,7 @@ import { CheckCircle2, AlertTriangle, AlertCircle, RefreshCw, Save, DollarSign, 
 import { toast } from 'sonner';
 import { BASE_URL } from '../../utils/api';
 import { supabase } from '../../utils/supabase/client';
-import { formatearMonedaDe, fechaLocalISO } from '../../utils/cuentasPorPagar';
+import { formatearMonedaDe, fechaLocalISO, adaptarConciliacionProveedor, adaptarCreditoProveedor } from '../../utils/cuentasPorPagar';
 import { CxpConciliacionContablePanel } from './CxpConciliacionContablePanel';
 
 interface CxpConciliacionTabProps {
@@ -45,6 +45,8 @@ export function CxpConciliacionTab({ proveedores, proveedorInicial: proveedorIni
     notas_credito: '',
   });
   const [guardandoCredito, setGuardandoCredito] = useState(false);
+  // La ficha solo se puede guardar si se cargó bien; así no se sobrescribe con campos vacíos.
+  const [creditoCargado, setCreditoCargado] = useState(false);
 
   // Actualizar proveedor si cambia proveedorInicial
   useEffect(() => {
@@ -61,6 +63,7 @@ export function CxpConciliacionTab({ proveedores, proveedorInicial: proveedorIni
   const cargarConciliacion = useCallback(async () => {
     if (!proveedorId) return;
     setCargando(true);
+    setCreditoCargado(false);
     try {
       const { data: { session } } = await supabase.auth.getSession();
       const token = session?.access_token || '';
@@ -78,24 +81,19 @@ export function CxpConciliacionTab({ proveedores, proveedorInicial: proveedorIni
         throw new Error(`Error ${resConcil.status} en conciliación`);
       }
 
-      const dataConcil = await resConcil.json();
+      const dataConcil = adaptarConciliacionProveedor(await resConcil.json());
       setConciliacion(dataConcil);
 
       // Precargar saldos de captura si existen
-      if (dataConcil.monedas?.USD?.saldoProveedor !== null) {
-        setSaldoCapturaUSD(String(dataConcil.monedas.USD.saldoProveedor));
-      } else {
-        setSaldoCapturaUSD('');
-      }
+      const saldoProvUSD = dataConcil?.monedas?.USD?.saldoProveedor;
+      setSaldoCapturaUSD(saldoProvUSD !== null && saldoProvUSD !== undefined ? String(saldoProvUSD) : '');
 
-      if (dataConcil.monedas?.MXN?.saldoProveedor !== null) {
-        setSaldoCapturaMXN(String(dataConcil.monedas.MXN.saldoProveedor));
-      } else {
-        setSaldoCapturaMXN('');
-      }
+      const saldoProvMXN = dataConcil?.monedas?.MXN?.saldoProveedor;
+      setSaldoCapturaMXN(saldoProvMXN !== null && saldoProvMXN !== undefined ? String(saldoProvMXN) : '');
 
-      if (resCredito.ok) {
-        const dataCredito = await resCredito.json();
+      const dataCredito = resCredito.ok ? adaptarCreditoProveedor(await resCredito.json()) : null;
+      if (dataCredito) {
+        setCreditoCargado(true);
         setFichaCredito({
           razon_social: dataCredito.razon_social || '',
           rfc: dataCredito.rfc || '',
@@ -165,6 +163,10 @@ export function CxpConciliacionTab({ proveedores, proveedorInicial: proveedorIni
   // Guardar ficha de crédito del proveedor
   const handleGuardarCredito = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (!creditoCargado) {
+      toast.error('La ficha de crédito no se cargó; recarga antes de guardar para no borrar datos.');
+      return;
+    }
     setGuardandoCredito(true);
     try {
       const { data: { session } } = await supabase.auth.getSession();
@@ -672,7 +674,7 @@ export function CxpConciliacionTab({ proveedores, proveedorInicial: proveedorIni
                   type="submit"
                   size="sm"
                   className="w-full text-xs font-medium"
-                  disabled={guardandoCredito}
+                  disabled={guardandoCredito || !creditoCargado}
                 >
                   <Save className="h-4 w-4 mr-2" />
                   {guardandoCredito ? 'Guardando...' : 'Guardar Ficha de Crédito'}

@@ -12,6 +12,8 @@ import {
   formatearMonedaDe,
   fechaLocalISO,
   calcularImportesAPagar,
+  adaptarConciliacionProveedor,
+  adaptarCreditoProveedor,
   FacturaRef,
   PagoRef,
 } from "./cuentasPorPagar.ts";
@@ -471,3 +473,45 @@ Deno.test("cuentasPorPagar - 16. calcularImportesAPagar: Manejo de nulos y arreg
   assertEquals(calcularImportesAPagar([]), []);
 });
 
+
+// ── Hotfix 2026-12-04: forma real de GET /cxp/proveedores/:id/conciliacion y /credito ──
+
+Deno.test("adaptarConciliacionProveedor - traduce la forma real del API a la de la pantalla", () => {
+  const api = {
+    corte: "2026-12-04",
+    proveedor: { id: "p1", nombre: "PROV", moneda_default: "USD" },
+    usd: { saldoLeolca: 44595.87, saldoProveedor: null, fechaEstadoCuenta: null, diferencia: null, estado: "sin_estado_cuenta" },
+    mxn: { saldoLeolca: 1200.5, saldoProveedor: 1000, fechaEstadoCuenta: "2026-11-30", diferencia: 200.5, estado: "leolca_mayor" },
+    facturasAbiertas: [
+      { id: "f1", folio: "1", sucursal: null, fecha_emision: "2026-11-01", fecha_vencimiento: "2026-12-01", moneda: "USD", importe: 100, pagado: 40, notas_credito: 0, saldo: 60, dias_atraso: 3, concepto: null },
+    ],
+  };
+  const a = adaptarConciliacionProveedor(api);
+  assertEquals(a.monedas.USD.saldoLeolca, 44595.87);
+  assertEquals(a.monedas.USD.saldoProveedor, null);
+  assertEquals(a.monedas.USD.estado, "sin_estado_cuenta");
+  assertEquals(a.monedas.MXN.saldoProveedor, 1000);
+  assertEquals(a.monedas.MXN.fechaProveedor, "2026-11-30");
+  assertEquals(a.monedas.MXN.estado, "leolca_mayor");
+  assertEquals(a.facturas_abiertas.length, 1);
+  assertEquals(a.facturas_abiertas[0].pagado_a_fecha, 40);
+  assertEquals(a.facturas_abiertas[0].saldo_a_fecha, 60);
+  assertEquals(a.corte, "2026-12-04");
+});
+
+Deno.test("adaptarConciliacionProveedor - sin monedas ni facturas no truena", () => {
+  const a = adaptarConciliacionProveedor({ corte: "2026-12-04" });
+  assertEquals(a.monedas.USD, null);
+  assertEquals(a.monedas.MXN, null);
+  assertEquals(a.facturas_abiertas, []);
+  assertEquals(adaptarConciliacionProveedor(null), null);
+});
+
+Deno.test("adaptarCreditoProveedor - desenvuelve { credito }", () => {
+  const c = adaptarCreditoProveedor({ credito: { razon_social: "PROV SA", rfc: "AAA010101AAA", moneda_default: "USD", dias_credito: 30, limite_credito: 10000, limite_credito_moneda: "USD", notas_credito: null } });
+  assertEquals(c.razon_social, "PROV SA");
+  assertEquals(c.moneda_default, "USD");
+  assertEquals(c.limite_credito, 10000);
+  assertEquals(adaptarCreditoProveedor({ credito: null }), null);
+  assertEquals(adaptarCreditoProveedor({ razon_social: "PLANO" }).razon_social, "PLANO");
+});

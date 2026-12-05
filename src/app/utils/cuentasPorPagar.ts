@@ -473,3 +473,42 @@ export function calcularImportesAPagar<T extends PartidaCxpRef>(
   });
 }
 
+
+// ── Adaptadores de la respuesta del API para "Estado de Cuenta y Crédito" ──
+// El servidor (GET /cxp/proveedores/:id/conciliacion) responde { usd, mxn, facturasAbiertas }
+// con fechaEstadoCuenta, pagado y saldo; la pantalla usa { monedas: { USD, MXN }, facturas_abiertas }
+// con fechaProveedor, pagado_a_fecha y saldo_a_fecha. GET /credito responde { credito: {...} }.
+
+function adaptarMonedaConciliacion(m: any) {
+  if (!m) return null;
+  return {
+    ...m,
+    saldoProveedor: m.saldoProveedor ?? null,
+    diferencia: m.diferencia ?? null,
+    fechaProveedor: m.fechaProveedor ?? m.fechaEstadoCuenta ?? null,
+  };
+}
+
+export function adaptarConciliacionProveedor(raw: any) {
+  if (!raw || typeof raw !== 'object') return null;
+  const monedas = raw.monedas ?? {
+    USD: adaptarMonedaConciliacion(raw.usd),
+    MXN: adaptarMonedaConciliacion(raw.mxn),
+  };
+  const facturas = raw.facturas_abiertas ?? raw.facturasAbiertas ?? [];
+  return {
+    ...raw,
+    monedas,
+    facturas_abiertas: (Array.isArray(facturas) ? facturas : []).map((f: any) => ({
+      ...f,
+      pagado_a_fecha: f.pagado_a_fecha ?? f.pagado ?? 0,
+      saldo_a_fecha: f.saldo_a_fecha ?? f.saldo ?? 0,
+    })),
+  };
+}
+
+export function adaptarCreditoProveedor(raw: any) {
+  if (!raw || typeof raw !== 'object') return null;
+  const c = raw.credito !== undefined ? raw.credito : raw;
+  return c && typeof c === 'object' ? c : null;
+}
