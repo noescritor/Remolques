@@ -3,6 +3,19 @@
 Bitácora obligatoria para cualquier cambio hecho con Antigravity o Claude Code.
 Formato: entradas nuevas **arriba**.
 
+## 2026-12-04 - Bloque Áreas y avisos entre áreas
+**Herramienta:** Antigravity  
+**Tipo:** feat (migración idempotente `20261207_01_areas_avisos.sql` que actualiza `perfiles_organizacion.area_operativa` al catálogo oficial de 10 áreas o `NULL`, elimina `DEFAULT 'Ventas'`, traduce valores legados sin borrar `'Ventas'` en segundas corridas, refuerza privilegios/RLS de `perfiles_organizacion` sin tocar `produccion_areas`, y crea `avisos_area` + `avisos_lecturas` con dedup única y RLS estricto; motor `motor/avisos.ts` y rutas `/equipo/:usuarioId/area`, `/avisos/conteo`, `/avisos`, `/avisos/:id/leer`, `/avisos/leer-todos` + 4 eventos automáticos fuera de transacción con `clave_dedup` en Almacén/Compras, Cotizaciones→Órdenes, Gestión de equipos y Tablero de Producción; UI con campana en `ModernLayout` con sondeo 60s pausado en `document.hidden` y estado de error explícito, modal `AvisarModal`, botón "Avisar" en expediente, oferta "Avisar a Producción" en recepciones sin equipo ligado y selector de área en `EquipoManager` solo para admin/propietario; validado en PG17 x2, `revisar_columnas.py` salida vacía, 19/19 pruebas Deno, 5/5 mutantes matados y E2E en Chrome headless incluyendo 320px)  
+**Rama:** `areas-avisos-2026-12-04`  
+**Referencia auditoría:** `COORDINACION/REPORTES/AREAS_AVISOS_REPORTE_ANTY.md`  
+**Archivos tocados:**  
+- `supabase/migrations/20261207_01_areas_avisos.sql`, `docs/avisos/verificacion_areas_avisos.sql`
+- `supabase/functions/make-server-feea4382/motor/avisos.ts`, `motor/avisos.test.ts`, `avisos_rutas.test.ts`, `index.ts`
+- `src/app/components/Avisos/{avisosApi.ts,AvisarModal.tsx,AvisosBell.tsx}`, `src/app/components/ModernLayout.tsx`, `src/app/components/Equipo/EquipoManager.tsx`, `src/app/components/Expediente/ExpedienteEquipoPage.tsx`, `src/app/components/Inventario/RecibirFacturaAlmacenModal.tsx`, `src/app/components/ComprasProveedor/ComprasProveedorList.tsx`
+- `COORDINACION/REPORTES/AREAS_AVISOS_REPORTE_ANTY.md`, `COORDINACION/EVIDENCIA/areas_avisos_*.png`, `CHANGELOG_ANTIGRAVITY.md`  
+**Acciones manuales pendientes:**  
+- Orden de despliegue al aprobar PR/merge a `main`: 1) Ejecutar `supabase/migrations/20261207_01_areas_avisos.sql` en el SQL Editor de Supabase; 2) Rebuild de `remolques-api` en EasyPanel; 3) Rebuild de `remolques-web` en EasyPanel.
+
 ## 2026-12-04 - Bloque D1 Reparaciones (Ronda 2: D1–D4 y N1)
 **Herramienta:** Antigravity  
 **Tipo:** fix (D1: nueva RPC atómica `guardar_cotizacion_reparacion` en `20261206_01_reparaciones_d1.sql` con `FOR UPDATE` sobre la reparación, validación de `cancelada`/`entregada`, numeración segura en concurrencia y actualización en una sola transacción desde `motor/reparaciones.ts`; D2: normalización previa de `horas`/`tarifa_hora`/`precio_unitario` a 2 decimales y `cantidad` a 4 en `reparaciones_calc.ts` y `reparacionesCalc.ts`, rechazo de horas/cantidades redondeadas a 0 y mapeo de `22003` a `400 numero_fuera_de_rango`; D3: retirado botón "Enviar a planta" y `reparacionesApi.enviarAPlanta` dejando propuesta para pregunta 11; D4: pruebas de aislamiento por organización en `GET /reparaciones`, detalle y cotizaciones; N1: `.maybeSingle()` y `404` estable en `PUT /equipos-cliente/:id` y `PUT /reparacion-tipos/:id`; 8/8 mutantes Ronda 2 matados y `revisar_columnas.py` salida vacía)  

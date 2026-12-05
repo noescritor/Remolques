@@ -26,6 +26,7 @@ import { toast } from 'sonner';
 import { Button } from './ui/button';
 import { supabase } from '../utils/supabase/client';
 import { CARTERA_ACTUALIZADA_EVENT, carteraApi } from './Cobros/carteraApi';
+import { AvisosBell } from './Avisos/AvisosBell';
 
 interface ModernLayoutProps {
   session?: any;
@@ -231,29 +232,38 @@ export function ModernLayout({ children, currentPage, onNavigate, session, organ
 
       {/* Main Content */}
       <div className="flex-1 flex flex-col overflow-hidden w-full">
-        {/* Mobile Header */}
-        <div className="lg:hidden flex items-center justify-between px-4 py-3 bg-card border-b border-border/50">
-          <div className="flex items-center gap-3">
+        {/* Top Header (Desktop & Mobile) */}
+        <div className="flex items-center justify-between px-4 py-2.5 bg-card border-b border-border/50 gap-2">
+          <div className="flex items-center gap-3 lg:hidden">
             <LogoIdeally size={28} />
             <div>
               <h1 className="font-bold text-lg text-foreground">Cotizador</h1>
             </div>
           </div>
-          
-          <Sheet open={mobileMenuOpen} onOpenChange={setMobileMenuOpen}>
-            <SheetTrigger asChild>
-              <Button variant="ghost" size="icon" className="lg:hidden">
-                <Menu className="h-6 w-6" />
-              </Button>
-            </SheetTrigger>
-            <SheetContent side="left" className="w-64 p-0">
-              <SheetTitle className="sr-only">Menú de navegación</SheetTitle>
-              <SheetDescription className="sr-only">
-                Navega entre las diferentes secciones de la aplicación
-              </SheetDescription>
-              <ModernSideNav currentPage={currentPage} onNavigate={handleNavigate} session={session} organizacion={organizacion} loading={loading} />
-            </SheetContent>
-          </Sheet>
+
+          <div className="hidden lg:flex items-center text-xs text-muted-foreground">
+            {organizacion?.nombre ? (
+              <span className="font-medium text-foreground">{organizacion.nombre}</span>
+            ) : null}
+          </div>
+
+          <div className="flex items-center gap-2 ml-auto">
+            <AvisosBell />
+            <Sheet open={mobileMenuOpen} onOpenChange={setMobileMenuOpen}>
+              <SheetTrigger asChild>
+                <Button variant="ghost" size="icon" className="lg:hidden" aria-label="Abrir menú de navegación">
+                  <Menu className="h-6 w-6" />
+                </Button>
+              </SheetTrigger>
+              <SheetContent side="left" className="w-64 p-0">
+                <SheetTitle className="sr-only">Menú de navegación</SheetTitle>
+                <SheetDescription className="sr-only">
+                  Navega entre las diferentes secciones de la aplicación
+                </SheetDescription>
+                <ModernSideNav currentPage={currentPage} onNavigate={handleNavigate} session={session} organizacion={organizacion} loading={loading} />
+              </SheetContent>
+            </Sheet>
+          </div>
         </div>
 
         {/* Main Content Area */}

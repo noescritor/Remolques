@@ -3,6 +3,7 @@ import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import {
   AlertTriangle,
   ArrowLeft,
+  BellPlus,
   Calendar,
   CheckCircle2,
   CreditCard,
@@ -28,6 +29,7 @@ import { calidadApi } from '../Calidad/calidadApi';
 import { CobranzaTabPanel } from '../Cobros/CobranzaTabPanel';
 import type { CobranzaEquipoDto } from '../../utils/cobros';
 import { expedienteApi, ResumenEntregaOrdenDto } from './expedienteApi';
+import { AvisarModal } from '../Avisos/AvisarModal';
 import {
   estadoVacioPestana,
   extraerTareasPlan,
@@ -137,6 +139,7 @@ export function ExpedienteEquipoPage({
   const [materialFaltanteTablero, setMaterialFaltanteTablero] = useState<string | null>(null);
   const [fechaCompromisoTablero, setFechaCompromisoTablero] = useState<string | null>(null);
   const [etiquetaTablero, setEtiquetaTablero] = useState<string | null>(null);
+  const [avisarOpen, setAvisarOpen] = useState(false);
 
   const [modalPdfAbierto, setModalPdfAbierto] = useState(false);
 
@@ -525,8 +528,30 @@ export function ExpedienteEquipoPage({
                   {fechaCompromiso && <span>Compromiso: {fechaCompromiso}</span>}
                 </div>
               </div>
+              <div className="shrink-0">
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  onClick={() => setAvisarOpen(true)}
+                  data-testid="expediente-avisar-btn"
+                  className="gap-1.5"
+                >
+                  <BellPlus className="w-4 h-4" />
+                  Avisar
+                </Button>
+              </div>
             </div>
           </div>
+
+          <AvisarModal
+            open={avisarOpen}
+            onOpenChange={setAvisarOpen}
+            ordenTrabajoIdInicial={orden.id}
+            ordenTrabajoEtiqueta={orden.nomenclatura_id || orden.etiqueta || orden.id.slice(0, 8)}
+            proyectoIdInicial={(orden as any).proyecto_id || null}
+            bloquearEquipo
+          />
 
           {estadoOrden === 'error' && (
             <div className="rounded-md border border-destructive/40 bg-destructive/10 px-3 py-1.5 text-xs text-destructive flex items-center justify-between gap-2">

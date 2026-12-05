@@ -89,6 +89,18 @@ import {
   obtenerPendientesCompletar,
 } from "./motor/pendientes_completar.ts";
 import {
+  AvisosError,
+  mapearErrorAvisos,
+  actualizarAreaMiembroMotor,
+  contarAvisosNoLeidosMotor,
+  listarAvisosMotor,
+  crearAvisoManualMotor,
+  marcarAvisoLeidoMotor,
+  marcarTodosAvisosLeidosMotor,
+  emitirAvisoAutomaticoSeguro,
+  resolverEquiposVinculadosRecepcion,
+} from "./motor/avisos.ts";
+import {
   ProveedoresPagosError,
   listarProveedoresMotor,
   crearProveedorMotor,
@@ -1104,6 +1116,40 @@ app.post("/almacen/facturas/:facturaId/recibir", async (c) => {
     const confirmoDoble = Boolean(payload?.confirmo_doble);
     const notas = payload?.notas ?? null;
     const data = await recibirFacturaAlmacen(adminClient, orgId, user?.id || null, facturaId, lineas, confirmoDoble, notas);
+
+    // Aviso automático (fuera de transacción): material recibido ligado a cotización/equipo -> Producción
+    let equiposVinculados: Array<{ id: string; nomenclatura_id: string | null; etiqueta: string | null; proyecto_id: string | null }> = [];
+    try {
+      const resEq = await resolverEquiposVinculadosRecepcion(adminClient, orgId, { facturaId });
+      equiposVinculados = resEq.equipos;
+      if (equiposVinculados.length > 0) {
+        const nombres = equiposVinculados
+          .map((e) => e.nomenclatura_id || e.etiqueta || e.id.slice(0, 8))
+          .slice(0, 6)
+          .join(", ");
+        const extra = equiposVinculados.length > 6 ? ` (+${equiposVinculados.length - 6} más)` : "";
+        const refFac = resEq.folioReferencia ? `Factura ${resEq.folioReferencia}` : "Factura recibida";
+        const recepcionKey = (data as any)?.recepcion_id || facturaId;
+        await emitirAvisoAutomaticoSeguro(adminClient, {
+          orgId,
+          autorId: user?.id || null,
+          autorNombre: user?.email || "Almacén",
+          areasDestino: ["Producción"],
+          eventoCodigo: "material_recibido",
+          claveDedupBase: `material_recibido_factura:${recepcionKey}`,
+          titulo: `Material recibido (${refFac})`,
+          mensaje: `Llegó material en almacén (${refFac}) para equipo(s): ${nombres}${extra}.`,
+          ordenTrabajoId: equiposVinculados.length === 1 ? equiposVinculados[0].id : null,
+          proyectoId: resEq.proyectoId,
+        });
+      }
+    } catch (avisoErr) {
+      console.error("[POST /almacen/facturas/:facturaId/recibir] Aviso no bloqueante falló:", avisoErr);
+    }
+
+    if (data && typeof data === "object" && !Array.isArray(data)) {
+      return c.json({ ...(data as Record<string, unknown>), equipos_vinculados: equiposVinculados }, 201);
+    }
     return c.json(data, 201);
   } catch (error: any) {
     const status = error instanceof AlmacenRecepcionError ? error.status : (error.status || 400);
@@ -3451,6 +3497,29 @@ app.get("/equipo", async (c) => {
   }
 });
 
+app.put("/equipo/:usuarioId/area", async (c) => {
+  try {
+    const supabase = c.get("supabase") as any;
+    void supabase;
+    const orgId = c.get("organizacionId") as string;
+    const user = c.get("user") as any;
+    const usuarioId = c.req.param("usuarioId");
+    const body = await c.req.json().catch(() => ({}));
+    const serviceClient = getServiceClient();
+
+    const resultado = await actualizarAreaMiembroMotor(serviceClient, {
+      orgId,
+      actorId: user?.id,
+      usuarioId,
+      areaOperativa: body?.area_operativa ?? null,
+    });
+    return c.json(resultado);
+  } catch (error: any) {
+    const mapped = mapearErrorAvisos(error);
+    return c.json({ error: mapped.message, codigo: mapped.codigo }, mapped.status as any);
+  }
+});
+
 app.get("/invitaciones", async (c) => {
   try {
     const supabase = c.get("supabase") as SupabaseClient;
@@ -3912,6 +3981,46 @@ app.put("/compras-proveedor/:id", async (c) => {
         registrarEvento,
       },
     );
+
+    // Aviso automático (fuera de transacción): compra recibida ligada a cotización/equipo -> Producción
+    if (payload?.estado === "Recibida" && !(compra as any)?.recepcion?.ya_recibida) {
+      let equiposVinculados: Array<{ id: string; nomenclatura_id: string | null; etiqueta: string | null; proyecto_id: string | null }> = [];
+      try {
+        const resEq = await resolverEquiposVinculadosRecepcion(serviceClient, orgId, {
+          compraId: id,
+          ordenTrabajoId: (compra as any)?.orden_trabajo_id ?? null,
+          cotizacionId: (compra as any)?.cotizacion_id ?? null,
+          proyectoId: (compra as any)?.proyecto_id ?? null,
+        });
+        equiposVinculados = resEq.equipos;
+        if (equiposVinculados.length > 0) {
+          const nombres = equiposVinculados
+            .map((e) => e.nomenclatura_id || e.etiqueta || e.id.slice(0, 8))
+            .slice(0, 6)
+            .join(", ");
+          const extra = equiposVinculados.length > 6 ? ` (+${equiposVinculados.length - 6} más)` : "";
+          const folioCompra = (compra as any)?.folio || resEq.folioReferencia || id.slice(0, 8);
+          await emitirAvisoAutomaticoSeguro(serviceClient, {
+            orgId,
+            autorId: userId,
+            autorNombre: (c.get("user") as any)?.email || "Compras",
+            areasDestino: ["Producción"],
+            eventoCodigo: "material_recibido",
+            claveDedupBase: `material_recibido_compra:${id}`,
+            titulo: `Material recibido (Compra ${folioCompra})`,
+            mensaje: `Se recibió la compra ${folioCompra} para equipo(s): ${nombres}${extra}.`,
+            ordenTrabajoId: equiposVinculados.length === 1 ? equiposVinculados[0].id : null,
+            proyectoId: resEq.proyectoId,
+          });
+        }
+      } catch (avisoErr) {
+        console.error("[PUT /compras-proveedor/:id] Aviso no bloqueante falló:", avisoErr);
+      }
+      if (compra && typeof compra === "object") {
+        (compra as Record<string, unknown>).equipos_vinculados = equiposVinculados;
+      }
+    }
+
     return c.json(compra);
   } catch (err: any) {
     if (err instanceof ComprasRecepcionError) {
@@ -4153,6 +4262,27 @@ app.post("/ordenes-trabajo/:id/cancelar", async (c) => {
       motivo: body?.motivo ?? "",
       confirmoMaterialEntregado: Boolean(body?.confirmo_material_entregado),
     });
+
+    if (!(resultado as any)?.ya_cancelada) {
+      const ord = (resultado as any)?.orden || {};
+      const nom = ord.nomenclatura_id || ord.etiqueta || id.slice(0, 8);
+      const motivoTxt = String(body?.motivo || "").trim();
+      await emitirAvisoAutomaticoSeguro(serviceClient, {
+        orgId,
+        autorId: user?.id || null,
+        autorNombre: user?.email || "Sistema",
+        areasDestino: ["Producción", "Almacén", "Cuentas por cobrar"],
+        eventoCodigo: "equipo_cancelado",
+        claveDedupBase: `equipo_cancelado:${id}:${ord.cancelada_el || "1"}`,
+        titulo: `Equipo cancelado: ${nom}`,
+        mensaje: motivoTxt
+          ? `Se canceló el equipo ${nom}. Motivo: ${motivoTxt}.`
+          : `Se canceló el equipo ${nom}.`,
+        ordenTrabajoId: id,
+        proyectoId: ord.proyecto_id ?? null,
+      });
+    }
+
     return c.json(resultado);
   } catch (error: any) {
     console.error("[make-server] Error cancelando orden_trabajo:", error);
@@ -4176,6 +4306,27 @@ app.post("/ordenes-trabajo/:id/reactivar", async (c) => {
       ordenId: id,
       motivo: body?.motivo ?? null,
     });
+
+    if (!(resultado as any)?.ya_activa) {
+      const ord = (resultado as any)?.orden || {};
+      const nom = ord.nomenclatura_id || ord.etiqueta || id.slice(0, 8);
+      const motivoTxt = String(body?.motivo || "").trim();
+      await emitirAvisoAutomaticoSeguro(serviceClient, {
+        orgId,
+        autorId: user?.id || null,
+        autorNombre: user?.email || "Sistema",
+        areasDestino: ["Producción", "Almacén", "Cuentas por cobrar"],
+        eventoCodigo: "equipo_reactivado",
+        claveDedupBase: `equipo_reactivado:${id}:${(resultado as any)?.cambio_id || ord.updated_at || "1"}`,
+        titulo: `Equipo reactivado: ${nom}`,
+        mensaje: motivoTxt
+          ? `Se reactivó el equipo ${nom}. Motivo: ${motivoTxt}.`
+          : `Se reactivó el equipo ${nom}.`,
+        ordenTrabajoId: id,
+        proyectoId: ord.proyecto_id ?? null,
+      });
+    }
+
     return c.json(resultado);
   } catch (error: any) {
     console.error("[make-server] Error reactivando orden_trabajo:", error);
@@ -4201,6 +4352,27 @@ app.put("/ordenes-trabajo/:id/cliente", async (c) => {
       etiqueta: body?.etiqueta ?? null,
       motivo: body?.motivo ?? null,
     });
+
+    if (!(resultado as any)?.sin_cambios) {
+      const ord = (resultado as any)?.orden || {};
+      const nom = ord.nomenclatura_id || ord.etiqueta || id.slice(0, 8);
+      const motivoTxt = String(body?.motivo || "").trim();
+      await emitirAvisoAutomaticoSeguro(serviceClient, {
+        orgId,
+        autorId: user?.id || null,
+        autorNombre: user?.email || "Sistema",
+        areasDestino: ["Producción", "Almacén", "Cuentas por cobrar"],
+        eventoCodigo: "equipo_cambio_cliente",
+        claveDedupBase: `equipo_cambio_cliente:${id}:${(resultado as any)?.cambio_id || ord.cliente_id || ord.etiqueta || "1"}`,
+        titulo: `Cambio de cliente en equipo: ${nom}`,
+        mensaje: motivoTxt
+          ? `Cambió el cliente asignado al equipo ${nom}. Motivo: ${motivoTxt}.`
+          : `Cambió el cliente asignado al equipo ${nom}.`,
+        ordenTrabajoId: id,
+        proyectoId: ord.proyecto_id ?? null,
+      });
+    }
+
     return c.json(resultado);
   } catch (error: any) {
     console.error("[make-server] Error cambiando cliente de orden_trabajo:", error);
@@ -4503,6 +4675,29 @@ app.post("/cotizaciones/:id/generar-ordenes", async (c) => {
       force: !!body.force
     });
 
+    // Aviso automático (fuera de transacción): cotización aprobada y equipos creados -> Producción, Almacén
+    if (!resultado.ya_existian && resultado.creadas > 0) {
+      const ords = Array.isArray(resultado.ordenes) ? resultado.ordenes : [];
+      const nombres = ords
+        .map((o: any) => o.nomenclatura_id || o.etiqueta || String(o.id || "").slice(0, 8))
+        .slice(0, 6)
+        .join(", ");
+      const extra = ords.length > 6 ? ` (+${ords.length - 6} más)` : "";
+      const primerOrd = ords[0] || null;
+      await emitirAvisoAutomaticoSeguro(supabase, {
+        orgId,
+        autorId: user?.id || null,
+        autorNombre: user?.email || "Ventas",
+        areasDestino: ["Producción", "Almacén"],
+        eventoCodigo: "cotizacion_aprobada",
+        claveDedupBase: `cotizacion_ordenes:${cotizacionId}`,
+        titulo: `Nuevos equipos de cotización (${resultado.creadas})`,
+        mensaje: `Se aprobaron y crearon ${resultado.creadas} equipo(s) en planta: ${nombres}${extra}.`,
+        ordenTrabajoId: ords.length === 1 ? (primerOrd?.id ?? null) : null,
+        proyectoId: primerOrd?.proyecto_id ?? null,
+      });
+    }
+
     return c.json(resultado);
   } catch (error: any) {
     const msg = error?.message || "Error al generar órdenes de trabajo";
@@ -4568,6 +4763,41 @@ app.put("/produccion/ordenes/:id/fases/:faseId", async (c) => {
       user?.id || null,
       serviceClient
     );
+
+    // Aviso automático (fuera de transacción): equipo termina su última fase -> Ventas, Cuentas por cobrar
+    const estadoOrden = (resultado as any)?.orden?.estado;
+    const estadoKanban = (resultado as any)?.orden?.estado_kanban;
+    if (body?.estado === "terminada" && (estadoOrden === "Terminado" || estadoKanban === "completada")) {
+      let nom = id.slice(0, 8);
+      let proyectoId: string | null = null;
+      try {
+        const { data: ordInfo } = await serviceClient
+          .from("ordenes_trabajo")
+          .select("nomenclatura_id, etiqueta, proyecto_id")
+          .eq("id", id)
+          .eq("organizacion_id", orgId)
+          .maybeSingle();
+        if (ordInfo) {
+          nom = ordInfo.nomenclatura_id || ordInfo.etiqueta || nom;
+          proyectoId = ordInfo.proyecto_id ?? null;
+        }
+      } catch {
+        // continuar con identificador corto
+      }
+      await emitirAvisoAutomaticoSeguro(serviceClient, {
+        orgId,
+        autorId: user?.id || null,
+        autorNombre: user?.email || "Producción",
+        areasDestino: ["Ventas", "Cuentas por cobrar"],
+        eventoCodigo: "equipo_terminado",
+        claveDedupBase: `equipo_terminado:${id}`,
+        titulo: `Equipo terminado: ${nom}`,
+        mensaje: `El equipo ${nom} terminó su última fase de producción y está listo para cierre/entrega.`,
+        ordenTrabajoId: id,
+        proyectoId,
+      });
+    }
+
     return c.json(resultado);
   } catch (err: any) {
     const status = err.status || 400;
@@ -6265,6 +6495,115 @@ app.get("/pendientes-completar", async (c) => {
       { error: error?.message || "No se pudieron consultar los pendientes por completar." },
       500
     );
+  }
+});
+
+// ─── Avisos entre áreas ─────────────────────────────────────────────────────
+app.get("/avisos/conteo", async (c) => {
+  try {
+    const supabase = c.get("supabase") as any;
+    void supabase;
+    const orgId = c.get("organizacionId") as string;
+    const user = c.get("user") as any;
+    const serviceClient = getServiceClient();
+
+    const data = await contarAvisosNoLeidosMotor(serviceClient, {
+      orgId,
+      usuarioId: user?.id,
+    });
+    return c.json(data);
+  } catch (error: any) {
+    const mapped = mapearErrorAvisos(error);
+    return c.json({ error: mapped.message, codigo: mapped.codigo }, mapped.status as any);
+  }
+});
+
+app.get("/avisos", async (c) => {
+  try {
+    const supabase = c.get("supabase") as any;
+    void supabase;
+    const orgId = c.get("organizacionId") as string;
+    const user = c.get("user") as any;
+    const limite = c.req.query("limite") ? Number(c.req.query("limite")) : 50;
+    const soloNoLeidos = c.req.query("solo_no_leidos") === "true";
+    const serviceClient = getServiceClient();
+
+    const data = await listarAvisosMotor(serviceClient, {
+      orgId,
+      usuarioId: user?.id,
+      limite,
+      soloNoLeidos,
+    });
+    return c.json(data);
+  } catch (error: any) {
+    const mapped = mapearErrorAvisos(error);
+    return c.json({ error: mapped.message, codigo: mapped.codigo }, mapped.status as any);
+  }
+});
+
+app.post("/avisos", async (c) => {
+  try {
+    const supabase = c.get("supabase") as any;
+    void supabase;
+    const orgId = c.get("organizacionId") as string;
+    const user = c.get("user") as any;
+    const body = await c.req.json().catch(() => ({}));
+    const serviceClient = getServiceClient();
+
+    const data = await crearAvisoManualMotor(serviceClient, {
+      orgId,
+      autorId: user?.id,
+      autorNombre: user?.user_metadata?.nombre || user?.email || null,
+      areasDestino: body?.areas_destino ?? body?.area_destino,
+      mensaje: body?.mensaje,
+      titulo: body?.titulo,
+      ordenTrabajoId: body?.orden_trabajo_id ?? null,
+      proyectoId: body?.proyecto_id ?? null,
+    });
+    return c.json(data, 201);
+  } catch (error: any) {
+    const mapped = mapearErrorAvisos(error);
+    return c.json({ error: mapped.message, codigo: mapped.codigo }, mapped.status as any);
+  }
+});
+
+app.post("/avisos/:id/leer", async (c) => {
+  try {
+    const supabase = c.get("supabase") as any;
+    void supabase;
+    const orgId = c.get("organizacionId") as string;
+    const user = c.get("user") as any;
+    const avisoId = c.req.param("id");
+    const serviceClient = getServiceClient();
+
+    const data = await marcarAvisoLeidoMotor(serviceClient, {
+      orgId,
+      usuarioId: user?.id,
+      avisoId,
+    });
+    return c.json(data);
+  } catch (error: any) {
+    const mapped = mapearErrorAvisos(error);
+    return c.json({ error: mapped.message, codigo: mapped.codigo }, mapped.status as any);
+  }
+});
+
+app.post("/avisos/leer-todos", async (c) => {
+  try {
+    const supabase = c.get("supabase") as any;
+    void supabase;
+    const orgId = c.get("organizacionId") as string;
+    const user = c.get("user") as any;
+    const serviceClient = getServiceClient();
+
+    const data = await marcarTodosAvisosLeidosMotor(serviceClient, {
+      orgId,
+      usuarioId: user?.id,
+    });
+    return c.json(data);
+  } catch (error: any) {
+    const mapped = mapearErrorAvisos(error);
+    return c.json({ error: mapped.message, codigo: mapped.codigo }, mapped.status as any);
   }
 });
 
