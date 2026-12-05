@@ -48,6 +48,9 @@ export function mapearErrorAvisos(err: unknown): AvisosError {
   if (msg.includes("sin_acceso_org")) {
     return new AvisosError(403, "sin_acceso_org", "No tienes acceso a esta organización.");
   }
+  if (msg.includes("aviso_otra_area")) {
+    return new AvisosError(403, "aviso_otra_area", "El aviso no corresponde a tu área.");
+  }
   if (msg.includes("miembro_no_encontrado") || msg.includes("aviso_no_encontrado")) {
     return new AvisosError(404, msg.split(":")[0]?.trim() || "no_encontrado", msg);
   }

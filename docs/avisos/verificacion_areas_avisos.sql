@@ -115,12 +115,12 @@ BEGIN
     IF public.contar_avisos_no_leidos(v_org_a, v_u_prod_a) <> 1 THEN
         RAISE EXCEPTION 'FALLO: tras marcar 1 leído, Producción debió tener 1 no leído';
     END IF;
-    -- Producción NO puede marcar leído un aviso de Almacén
+    -- Producción NO puede marcar leído un aviso de Almacén (N4: mensaje claro de área, no de otra org)
     v_blocked := FALSE;
     BEGIN
         PERFORM public.marcar_aviso_leido(v_org_a, v_u_prod_a, v_av_alm);
     EXCEPTION WHEN OTHERS THEN
-        IF SQLERRM LIKE '%aviso_no_encontrado%' THEN v_blocked := TRUE; ELSE RAISE; END IF;
+        IF SQLERRM LIKE '%aviso_otra_area%' THEN v_blocked := TRUE; ELSE RAISE; END IF;
     END;
     IF NOT v_blocked THEN
         RAISE EXCEPTION 'FALLO: Producción pudo marcar leído un aviso de Almacén';

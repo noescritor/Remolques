@@ -20,6 +20,8 @@
 --      conteo liviano, lectura individual/masiva y asignación de área.
 -- ============================================================================
 
+BEGIN;
+
 -- 1. Actualizar catálogo y valores de perfiles_organizacion.area_operativa
 DO $$
 DECLARE
@@ -524,7 +526,7 @@ AS $$
 DECLARE
     v_rol TEXT;
     v_area TEXT;
-    v_visible BOOLEAN := FALSE;
+    v_aviso_area TEXT;
 BEGIN
     SELECT rol, area_operativa
     INTO v_rol, v_area
@@ -536,20 +538,22 @@ BEGIN
         RAISE EXCEPTION 'sin_acceso_org: El usuario no pertenece a la organización.';
     END IF;
 
-    SELECT EXISTS (
-        SELECT 1
-        FROM public.avisos_area a
-        WHERE a.id = p_aviso_id
-          AND a.organizacion_id = p_org
-          AND (
-              v_rol IN ('propietario', 'admin')
-              OR a.area_destino = 'Todos'
-              OR (v_area IS NOT NULL AND a.area_destino = v_area)
-          )
-    ) INTO v_visible;
+    SELECT a.area_destino
+    INTO v_aviso_area
+    FROM public.avisos_area a
+    WHERE a.id = p_aviso_id
+      AND a.organizacion_id = p_org;
 
-    IF NOT v_visible THEN
-        RAISE EXCEPTION 'aviso_no_encontrado: El aviso no existe o no corresponde a tu área.';
+    IF v_aviso_area IS NULL THEN
+        RAISE EXCEPTION 'aviso_no_encontrado: El aviso no existe en esta organización.';
+    END IF;
+
+    IF NOT (
+        v_rol IN ('propietario', 'admin')
+        OR v_aviso_area = 'Todos'
+        OR (v_area IS NOT NULL AND v_aviso_area = v_area)
+    ) THEN
+        RAISE EXCEPTION 'aviso_otra_area: El aviso no corresponde a tu área.';
     END IF;
 
     INSERT INTO public.avisos_lecturas (aviso_id, usuario_id, organizacion_id)
@@ -614,3 +618,5 @@ $$;
 
 REVOKE ALL ON FUNCTION public.marcar_todos_avisos_leidos(UUID, UUID) FROM PUBLIC, anon, authenticated;
 GRANT EXECUTE ON FUNCTION public.marcar_todos_avisos_leidos(UUID, UUID) TO service_role;
+
+COMMIT;

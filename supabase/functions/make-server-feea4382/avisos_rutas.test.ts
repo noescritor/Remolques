@@ -17,6 +17,7 @@ const PART_1 = "55550002-0000-4000-8000-000000000002";
 const COMP_1 = "66660001-0000-4000-8000-000000000001";
 const COT_1 = "77770001-0000-4000-8000-000000000001";
 const ORD_1 = "88880001-0000-4000-8000-000000000001";
+const FASE_INT = "99990000-0000-4000-8000-000000000000";
 const FASE_ULT = "99990001-0000-4000-8000-000000000001";
 
 interface MockEnvOpts {
@@ -28,6 +29,7 @@ interface MockEnvOpts {
   fallarCrearAviso?: boolean;
   facturaConEquipo?: boolean;
   cotizacionYaExistia?: boolean;
+  compraYaRecibida?: boolean;
   avisosEnBd?: Array<Record<string, unknown>>;
 }
 
@@ -47,6 +49,9 @@ async function conMockSupabase(
   const avisosCreados: Array<Record<string, unknown>> = [];
   const dedupKeys = new Set<string>();
   const rpcs: Array<{ name: string; body: any }> = [];
+  let ordenCancelada = false;
+  let cancelSeq = 0;
+  let clienteActual: string | null = "cli-A";
 
   const server = Deno.serve({ port: 0, hostname: "127.0.0.1", onListen: () => {} }, async (req) => {
     const url = new URL(req.url);
@@ -173,7 +178,7 @@ async function conMockSupabase(
         return json({ recepcion_id: "rec-1", total_lineas: 1, lineas: [] });
       }
       if (name === "recibir_compra_proveedor") {
-        return json({ ok: true, ya_recibida: false });
+        return json({ ok: true, ya_recibida: Boolean(opts.compraYaRecibida) });
       }
       if (name === "obtener_siguiente_produccion") {
         return json(101);
@@ -182,33 +187,62 @@ async function conMockSupabase(
         return json({ ok: true });
       }
       if (name === "cancelar_orden_trabajo") {
+        if (ordenCancelada) {
+          return json({
+            ok: true,
+            ya_cancelada: true,
+            orden: { id: ORD_1, nomenclatura_id: "01-CLI011226-1", cancelada_el: `2026-12-04T12:0${cancelSeq}:00Z`, proyecto_id: null },
+          });
+        }
+        ordenCancelada = true;
+        cancelSeq++;
         return json({
           ok: true,
           ya_cancelada: false,
-          orden: { id: ORD_1, nomenclatura_id: "01-CLI011226-1", cancelada_el: "2026-12-04T12:00:00Z", proyecto_id: null },
+          orden: { id: ORD_1, nomenclatura_id: "01-CLI011226-1", cancelada_el: `2026-12-04T12:0${cancelSeq}:00Z`, proyecto_id: null },
         });
       }
       if (name === "reactivar_orden_trabajo") {
+        if (!ordenCancelada) {
+          return json({
+            ok: true,
+            ya_activa: true,
+            orden: { id: ORD_1, nomenclatura_id: "01-CLI011226-1", proyecto_id: null },
+          });
+        }
+        ordenCancelada = false;
+        // Respuesta real de la RPC: NO trae cambio_id ni updated_at
         return json({
           ok: true,
           ya_activa: false,
-          cambio_id: "chg-reac-1",
           orden: { id: ORD_1, nomenclatura_id: "01-CLI011226-1", proyecto_id: null },
         });
       }
       if (name === "cambiar_cliente_orden_trabajo") {
+        const nuevoCli = body?.p_cliente_id ?? null;
+        if (nuevoCli === clienteActual) {
+          return json({
+            ok: true,
+            sin_cambios: true,
+            orden: { id: ORD_1, nomenclatura_id: "01-CLI011226-1", cliente_id: clienteActual, proyecto_id: null },
+          });
+        }
+        clienteActual = nuevoCli;
+        // Respuesta real de la RPC: NO trae cambio_id
         return json({
           ok: true,
           sin_cambios: false,
-          cambio_id: "chg-cli-1",
-          orden: { id: ORD_1, nomenclatura_id: "01-CLI011226-1", cliente_id: "cli-2", proyecto_id: null },
+          orden: { id: ORD_1, nomenclatura_id: "01-CLI011226-1", cliente_id: clienteActual, proyecto_id: null },
         });
       }
       if (name === "actualizar_fase_orden") {
+        const esUltima = body?.p_fase === FASE_ULT;
         return json({
           ok: true,
-          fase: { id: "of-1", fase_id: FASE_ULT, estado: "terminada" },
-          orden: { id: ORD_1, estado: "Terminado", estado_kanban: "completada" },
+          fase: { id: "of-1", fase_id: body?.p_fase, estado: body?.p_estado || "terminada" },
+          orden: esUltima
+            ? { id: ORD_1, estado: "Terminado", estado_kanban: "completada" }
+            : { id: ORD_1, estado: "En Proceso", estado_kanban: "en_proceso" },
           avisos: [],
         });
       }
@@ -488,5 +522,104 @@ Deno.test("POST /avisos y POST /avisos/leer-todos validan y responden correctame
 
     const rLeerTodos = await app.request("/avisos/leer-todos", { method: "POST", headers: HEADERS });
     assertEquals(rLeerTodos.status, 200);
+  });
+});
+
+Deno.test("D1: dos ciclos cancelar -> reactivar emiten 2 avisos de cada uno por área, y reactivar 2 veces seguidas no avisa", async () => {
+  await conMockSupabase({}, async ({ avisosCreados }) => {
+    // Ciclo 1: cancelar -> reactivar
+    const c1 = await app.request(`/ordenes-trabajo/${ORD_1}/cancelar`, {
+      method: "POST",
+      headers: HEADERS,
+      body: JSON.stringify({ motivo: "Cancelación 1" }),
+    });
+    assertEquals(c1.status, 200);
+    const r1 = await app.request(`/ordenes-trabajo/${ORD_1}/reactivar`, {
+      method: "POST",
+      headers: HEADERS,
+      body: JSON.stringify({ motivo: "Reactivación 1" }),
+    });
+    assertEquals(r1.status, 200);
+
+    // Reintento inmediato de reactivar: RPC responde ya_activa=true y NO emite avisos
+    const r1Dup = await app.request(`/ordenes-trabajo/${ORD_1}/reactivar`, {
+      method: "POST",
+      headers: HEADERS,
+      body: JSON.stringify({ motivo: "Doble clic" }),
+    });
+    assertEquals(r1Dup.status, 200);
+    assertEquals((await r1Dup.json()).ya_activa, true);
+    assertEquals(avisosCreados.filter((a) => a.evento_codigo === "equipo_reactivado").length, 3);
+
+    // Ciclo 2: cancelar -> reactivar nuevamente
+    const c2 = await app.request(`/ordenes-trabajo/${ORD_1}/cancelar`, {
+      method: "POST",
+      headers: HEADERS,
+      body: JSON.stringify({ motivo: "Cancelación 2" }),
+    });
+    assertEquals(c2.status, 200);
+    const r2 = await app.request(`/ordenes-trabajo/${ORD_1}/reactivar`, {
+      method: "POST",
+      headers: HEADERS,
+      body: JSON.stringify({ motivo: "Reactivación 2" }),
+    });
+    assertEquals(r2.status, 200);
+
+    // 2 cancelaciones * 3 áreas = 6; 2 reactivaciones * 3 áreas = 6
+    assertEquals(avisosCreados.filter((a) => a.evento_codigo === "equipo_cancelado").length, 6);
+    assertEquals(avisosCreados.filter((a) => a.evento_codigo === "equipo_reactivado").length, 6);
+  });
+});
+
+Deno.test("D1: cambio de cliente A -> B -> A -> B emite 3 avisos por área (9 total)", async () => {
+  await conMockSupabase({}, async ({ avisosCreados }) => {
+    for (const cli of ["cli-B", "cli-A", "cli-B"]) {
+      const r = await app.request(`/ordenes-trabajo/${ORD_1}/cliente`, {
+        method: "PUT",
+        headers: HEADERS,
+        body: JSON.stringify({ cliente_id: cli, motivo: `Cambio a ${cli}` }),
+      });
+      assertEquals(r.status, 200);
+    }
+    assertEquals(avisosCreados.filter((a) => a.evento_codigo === "equipo_cambio_cliente").length, 9);
+  });
+});
+
+Deno.test("D2: terminar una fase intermedia NO genera aviso; terminar la última fase sí avisa a Ventas y CxC", async () => {
+  await conMockSupabase({}, async ({ avisosCreados }) => {
+    // Fase intermedia: orden sigue "En Proceso" / "en_proceso"
+    const rInt = await app.request(`/produccion/ordenes/${ORD_1}/fases/${FASE_INT}`, {
+      method: "PUT",
+      headers: HEADERS,
+      body: JSON.stringify({ estado: "terminada" }),
+    });
+    assertEquals(rInt.status, 200);
+    const jInt = await rInt.json();
+    assertEquals(jInt.orden.estado, "En Proceso");
+    assertEquals(avisosCreados.length, 0);
+
+    // Última fase: orden pasa a "Terminado" / "completada"
+    const rUlt = await app.request(`/produccion/ordenes/${ORD_1}/fases/${FASE_ULT}`, {
+      method: "PUT",
+      headers: HEADERS,
+      body: JSON.stringify({ estado: "terminada" }),
+    });
+    assertEquals(rUlt.status, 200);
+    const jUlt = await rUlt.json();
+    assertEquals(jUlt.orden.estado, "Terminado");
+    assertEquals(avisosCreados.length, 2);
+    assertEquals(avisosCreados.map((a) => a.area_destino).sort(), ["Cuentas por cobrar", "Ventas"]);
+  });
+});
+
+Deno.test("N1: compra ya recibida enviada de nuevo como Recibida NO genera aviso", async () => {
+  await conMockSupabase({ compraYaRecibida: true }, async ({ avisosCreados }) => {
+    const r = await app.request(`/compras-proveedor/${COMP_1}`, {
+      method: "PUT",
+      headers: HEADERS,
+      body: JSON.stringify({ estado: "Recibida" }),
+    });
+    assertEquals(r.status, 200);
+    assertEquals(avisosCreados.length, 0);
   });
 });

@@ -4267,13 +4267,14 @@ app.post("/ordenes-trabajo/:id/cancelar", async (c) => {
       const ord = (resultado as any)?.orden || {};
       const nom = ord.nomenclatura_id || ord.etiqueta || id.slice(0, 8);
       const motivoTxt = String(body?.motivo || "").trim();
+      const eventoKey = ord.cancelada_el || crypto.randomUUID();
       await emitirAvisoAutomaticoSeguro(serviceClient, {
         orgId,
         autorId: user?.id || null,
         autorNombre: user?.email || "Sistema",
         areasDestino: ["Producción", "Almacén", "Cuentas por cobrar"],
         eventoCodigo: "equipo_cancelado",
-        claveDedupBase: `equipo_cancelado:${id}:${ord.cancelada_el || "1"}`,
+        claveDedupBase: `equipo_cancelado:${id}:${eventoKey}`,
         titulo: `Equipo cancelado: ${nom}`,
         mensaje: motivoTxt
           ? `Se canceló el equipo ${nom}. Motivo: ${motivoTxt}.`
@@ -4311,13 +4312,14 @@ app.post("/ordenes-trabajo/:id/reactivar", async (c) => {
       const ord = (resultado as any)?.orden || {};
       const nom = ord.nomenclatura_id || ord.etiqueta || id.slice(0, 8);
       const motivoTxt = String(body?.motivo || "").trim();
+      const eventoKey = crypto.randomUUID();
       await emitirAvisoAutomaticoSeguro(serviceClient, {
         orgId,
         autorId: user?.id || null,
         autorNombre: user?.email || "Sistema",
         areasDestino: ["Producción", "Almacén", "Cuentas por cobrar"],
         eventoCodigo: "equipo_reactivado",
-        claveDedupBase: `equipo_reactivado:${id}:${(resultado as any)?.cambio_id || ord.updated_at || "1"}`,
+        claveDedupBase: `equipo_reactivado:${id}:${eventoKey}`,
         titulo: `Equipo reactivado: ${nom}`,
         mensaje: motivoTxt
           ? `Se reactivó el equipo ${nom}. Motivo: ${motivoTxt}.`
@@ -4357,13 +4359,14 @@ app.put("/ordenes-trabajo/:id/cliente", async (c) => {
       const ord = (resultado as any)?.orden || {};
       const nom = ord.nomenclatura_id || ord.etiqueta || id.slice(0, 8);
       const motivoTxt = String(body?.motivo || "").trim();
+      const eventoKey = crypto.randomUUID();
       await emitirAvisoAutomaticoSeguro(serviceClient, {
         orgId,
         autorId: user?.id || null,
         autorNombre: user?.email || "Sistema",
         areasDestino: ["Producción", "Almacén", "Cuentas por cobrar"],
         eventoCodigo: "equipo_cambio_cliente",
-        claveDedupBase: `equipo_cambio_cliente:${id}:${(resultado as any)?.cambio_id || ord.cliente_id || ord.etiqueta || "1"}`,
+        claveDedupBase: `equipo_cambio_cliente:${id}:${eventoKey}`,
         titulo: `Cambio de cliente en equipo: ${nom}`,
         mensaje: motivoTxt
           ? `Cambió el cliente asignado al equipo ${nom}. Motivo: ${motivoTxt}.`

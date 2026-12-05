@@ -3,6 +3,7 @@ import {
   AREAS_OPERATIVAS,
   AREA_DESTINO_TODOS,
   AvisosError,
+  mapearErrorAvisos,
   normalizarAreasDestino,
   emitirAvisoAutomaticoSeguro,
   crearAvisoManualMotor,
@@ -265,4 +266,47 @@ Deno.test("resolverEquiposVinculadosRecepcion devuelve equipo ligado por orden_t
   const res = await resolverEquiposVinculadosRecepcion(mockClient, ORG_A, { ordenTrabajoId: ORD_1 });
   assertEquals(res.equipos.length, 1);
   assertEquals(res.equipos[0].nomenclatura_id, "01-LEO011226-1");
+});
+
+Deno.test("N2: listarAvisosMotor aplica tope máximo de 100 al parámetro limite", async () => {
+  let limiteAplicado: number | null = null;
+  const mockClient: any = {
+    from: (table: string) => {
+      if (table === "perfiles_organizacion") {
+        return {
+          select: () => ({
+            eq: () => ({
+              eq: () => ({
+                maybeSingle: () => Promise.resolve({ data: { rol: "admin", area_operativa: "Dirección" }, error: null }),
+              }),
+            }),
+          }),
+        };
+      }
+      if (table === "avisos_area") {
+        const chain: any = {
+          select: () => chain,
+          eq: () => chain,
+          order: () => chain,
+          limit: (n: number) => {
+            limiteAplicado = n;
+            return chain;
+          },
+          then: (resolve: any) => resolve({ data: [], error: null }),
+        };
+        return chain;
+      }
+      return {};
+    },
+  };
+
+  await listarAvisosMotor(mockClient, { orgId: ORG_A, usuarioId: USR_ADMIN, limite: 500 });
+  assertEquals(limiteAplicado, 100);
+});
+
+Deno.test("N4: mapearErrorAvisos traduce aviso_otra_area a 403 con mensaje de área", () => {
+  const mapped = mapearErrorAvisos({ message: "aviso_otra_area: El aviso no corresponde a tu área." });
+  assertEquals(mapped.status, 403);
+  assertEquals(mapped.codigo, "aviso_otra_area");
+  assertEquals(mapped.message, "El aviso no corresponde a tu área.");
 });
