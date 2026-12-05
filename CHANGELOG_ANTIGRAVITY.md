@@ -3,6 +3,32 @@
 Bitácora obligatoria para cualquier cambio hecho con Antigravity o Claude Code.
 Formato: entradas nuevas **arriba**.
 
+## 2026-12-04 - Bloque D1 Reparaciones (Ronda 2: D1–D4 y N1)
+**Herramienta:** Antigravity  
+**Tipo:** fix (D1: nueva RPC atómica `guardar_cotizacion_reparacion` en `20261206_01_reparaciones_d1.sql` con `FOR UPDATE` sobre la reparación, validación de `cancelada`/`entregada`, numeración segura en concurrencia y actualización en una sola transacción desde `motor/reparaciones.ts`; D2: normalización previa de `horas`/`tarifa_hora`/`precio_unitario` a 2 decimales y `cantidad` a 4 en `reparaciones_calc.ts` y `reparacionesCalc.ts`, rechazo de horas/cantidades redondeadas a 0 y mapeo de `22003` a `400 numero_fuera_de_rango`; D3: retirado botón "Enviar a planta" y `reparacionesApi.enviarAPlanta` dejando propuesta para pregunta 11; D4: pruebas de aislamiento por organización en `GET /reparaciones`, detalle y cotizaciones; N1: `.maybeSingle()` y `404` estable en `PUT /equipos-cliente/:id` y `PUT /reparacion-tipos/:id`; 8/8 mutantes Ronda 2 matados y `revisar_columnas.py` salida vacía)  
+**Rama:** `reparaciones-d1-2026-12-04`  
+**Referencia auditoría:** `COORDINACION/REVISIONES/REPARACIONES_D1_REVISION_CLAUDE.md`, `COORDINACION/REPORTES/REPARACIONES_D1_REPORTE_ANTY.md`  
+**Archivos tocados:**  
+- `supabase/migrations/20261206_01_reparaciones_d1.sql`, `docs/reparaciones/verificacion_D1.sql`, `docs/reparaciones/contrato_esquema_real_D1.sql`
+- `supabase/functions/make-server-feea4382/motor/reparaciones_calc.ts`, `motor/reparaciones.ts`, `motor/reparaciones_calc.test.ts`, `motor/reparaciones.test.ts`, `reparaciones_rutas.test.ts`
+- `src/app/utils/reparacionesCalc.ts`, `src/app/components/Reparaciones/{reparacionesApi.ts,ReparacionDetallePage.tsx,ReparacionCotizacionPDF.tsx}`
+- `COORDINACION/REPORTES/REPARACIONES_D1_REPORTE_ANTY.md`, `CHANGELOG_ANTIGRAVITY.md`  
+**Acciones manuales pendientes:**  
+- Mismo despliegue de Ronda 1 al aprobar PR/merge a `main`: 1) Ejecutar `supabase/migrations/20261206_01_reparaciones_d1.sql` en SQL Editor de Supabase; 2) Implementar/Rebuild `remolques-api`; 3) Implementar/Rebuild `remolques-web`.
+
+## 2026-12-04 - Bloque D1: Reparaciones de equipos de clientes (órdenes y cotización por reparación)
+**Herramienta:** Antigravity  
+**Tipo:** feat (módulo independiente de reparaciones: migración idempotente `20261206_01_reparaciones_d1.sql` con `equipos_cliente`, `reparacion_tipos` con 7 tipos semilla, `reparaciones`, `reparacion_equipos`, `reparacion_cotizaciones` inmutable al aprobar, `reparacion_cotizacion_mano_obra`, `reparacion_cotizacion_conceptos`, `reparacion_folios` y RPCs atómicas `crear_reparacion` / `cancelar_reparacion`; función pura `calcularCotizacionReparacion` reproduciendo 8/8 hojas reales de `REPARACIONES #9.xlsx` al centavo con paridad servidor/web; motor `motor/reparaciones.ts` y rutas `/equipos-cliente`, `/reparacion-tipos`, `/reparaciones` y `/reparaciones/:id/cotizaciones` con recálculo obligatorio en servidor y `revisar_columnas.py` salida vacía; pantallas `ReparacionesListPage`, `NuevaReparacionModal`, `ReparacionDetallePage` y `ReparacionCotizacionPDF` con membrete Armadora Leolca; script dry-run `scripts/importar_reparaciones.mjs` con reporte agregado `REPARACIONES_IMPORT_DRYRUN.md` y CSV fuera de git en `COORDINACION/REPARACIONES_IMPORT/`; pruebas con simulador estricto, rutas reales, 14/14 mutantes matados y E2E en navegador con capturas limpias)  
+**Rama:** `reparaciones-d1-2026-12-04`  
+**Referencia auditoría:** `COORDINACION/REPORTES/REPARACIONES_D1_REPORTE_ANTY.md`, `COORDINACION/REPORTES/REPARACIONES_IMPORT_DRYRUN.md`  
+**Archivos tocados:**  
+- `supabase/migrations/20261206_01_reparaciones_d1.sql`, `docs/reparaciones/verificacion_D1.sql`, `docs/reparaciones/contrato_esquema_real_D1.sql`
+- `supabase/functions/make-server-feea4382/motor/reparaciones_calc.ts`, `motor/reparaciones.ts`, `index.ts`, `motor/reparaciones_calc.test.ts`, `motor/reparaciones.test.ts`, `reparaciones_rutas.test.ts`
+- `src/app/utils/reparacionesCalc.ts`, `src/app/components/Reparaciones/{reparacionesApi.ts,ReparacionCotizacionPDF.tsx,NuevaReparacionModal.tsx,ReparacionesListPage.tsx,ReparacionDetallePage.tsx}`, `src/app/components/ModernLayout.tsx`, `src/app/App.tsx`
+- `scripts/importar_reparaciones.mjs`, `.gitignore`, `COORDINACION/EVIDENCIA/reparaciones_d1_01..05_*.png`, `COORDINACION/REPORTES/REPARACIONES_D1_REPORTE_ANTY.md`, `COORDINACION/REPORTES/REPARACIONES_IMPORT_DRYRUN.md`, `CHANGELOG_ANTIGRAVITY.md`  
+**Acciones manuales pendientes:**  
+- Orden de despliegue al aprobar PR/merge a `main`: 1) Ejecutar `supabase/migrations/20261206_01_reparaciones_d1.sql` en SQL Editor de Supabase; 2) Implementar/Rebuild `remolques-api` en EasyPanel; 3) Implementar/Rebuild `remolques-web` en EasyPanel.
+
 ## 2026-12-04 - Bloque E2 Cobranza (Ronda 2: sincronización con `main`, D1–D3 y O1–O6)
 **Herramienta:** Antigravity  
 **Tipo:** fix (merge con `main` `620ab0a` sin rebase y migración renombrada a `20261205_01_cobranza_e2.sql` validada 2x en PG17 sobre `20261127_01_equipos_gestion.sql` + `20261204_01_proveedores_acero.sql`; D1: `obtenerCartera` y `obtenerCarteraCliente` cuentan pagos en todas las cotizaciones del cliente incluidas las ya liquidadas + `motor/rev_promesa.test.ts`; D2: `manejarCrearPago` en `App.tsx` devuelve `boolean` y `CotizacionDetalle.tsx` conserva el formulario cuando el servidor rechaza el pago; D3: implementación única quitando funciones puras duplicadas de `src/app/utils/cartera.ts` y `bucketAntiguedad` sin uso de `motor/cartera.ts`, pruebas ampliadas + `cartera_rutas.test.ts` con `app.request(...)`, `mutar_e2.cjs` 23/24 aplicables matados + 1 equivalente M28, y oráculo independiente `docs/cobranza/oraculo_E2.mjs` con 0 divergencias en 240–1,000 cotizaciones; O1–O6: `GET /cartera/resumen` ligero y refresco de insignia por evento, pagos acotados a clientes con promesa activa, fechas inválidas → `400 fecha_invalida`, revocación de `INSERT` directo en `cobranza_seguimientos`, exclusión de `cliente_id IS NULL` con contador `cotizaciones_sin_cliente`, capturas limpias escritorio/375 px sin tour y `revisar_columnas.py` salida vacía)  
