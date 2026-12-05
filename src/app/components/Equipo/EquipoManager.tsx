@@ -1,6 +1,8 @@
 import React, { useState } from 'react';
 import { Mail, UserPlus, Trash2, Shield, User, Building, PlusCircle } from 'lucide-react';
 import { useSupabaseData } from '../../hooks/useSupabaseData';
+import { AREAS_OPERATIVAS, AreaOperativa, avisosApi } from '../Avisos/avisosApi';
+import { toast } from 'sonner';
 
 const ToggleSwitch: React.FC<{
   checked: boolean;
@@ -66,6 +68,32 @@ export const EquipoManager: React.FC<{
   const [loadingOrg, setLoadingOrg] = useState(false);
   const [errorOrg, setErrorOrg] = useState('');
   const [successOrg, setSuccessOrg] = useState('');
+
+  // Estados para cambio de área operativa por miembro (solo admin/propietario)
+  const [areasLocales, setAreasLocales] = useState<Record<string, string>>({});
+  const [guardandoAreaId, setGuardandoAreaId] = useState<string | null>(null);
+
+  const handleCambiarArea = async (miembro: any, valor: string) => {
+    const uid = String(miembro.usuario_id || '');
+    if (!uid) return;
+    const areaNueva = (valor.trim() || null) as AreaOperativa | null;
+    const prevValor = areasLocales[uid] ?? (miembro.area_operativa || '');
+    setAreasLocales((prev) => ({ ...prev, [uid]: valor }));
+    setGuardandoAreaId(uid);
+    try {
+      await avisosApi.actualizarAreaMiembro(uid, areaNueva);
+      toast.success(
+        areaNueva
+          ? `Área de ${miembro.email} actualizada a ${areaNueva}`
+          : `Área de ${miembro.email} dejada sin asignar`,
+      );
+    } catch (err: any) {
+      setAreasLocales((prev) => ({ ...prev, [uid]: prevValor }));
+      toast.error(err?.message || 'No se pudo actualizar el área del miembro');
+    } finally {
+      setGuardandoAreaId(null);
+    }
+  };
 
   const handleInvitar = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -302,30 +330,67 @@ export const EquipoManager: React.FC<{
             {equipo.length === 0 ? (
               <li className="p-4 text-sm text-muted-foreground text-center">No hay miembros registrados</li>
             ) : (
-              equipo.map((miembro) => (
+              equipo.map((miembro: any) => {
+                const uid = String(miembro.usuario_id || miembro.id || '');
+                const areaActual = areasLocales[uid] !== undefined ? areasLocales[uid] : (miembro.area_operativa || '');
+                return (
                 <li key={miembro.id} className="p-4 hover:bg-muted/50 transition-colors">
-                  <div className="flex items-center justify-between">
-                    <div className="flex items-center">
+                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                    <div className="flex items-center min-w-0">
                       <div className="flex-shrink-0">
                         <div className="h-10 w-10 rounded-full bg-accent-blue/20 flex items-center justify-center text-accent-blue font-bold">
                           {miembro.email?.charAt(0).toUpperCase() || 'U'}
                         </div>
                       </div>
-                      <div className="ml-4">
-                        <p className="text-sm font-medium text-foreground">{miembro.email}</p>
-                        <div className="flex items-center mt-1">
-                          {miembro.rol === 'propietario' || miembro.rol === 'admin' ? (
-                            <Shield className="flex-shrink-0 mr-1.5 h-4 w-4 text-accent-blue" />
-                          ) : (
-                            <User className="flex-shrink-0 mr-1.5 h-4 w-4 text-muted-foreground" />
+                      <div className="ml-4 min-w-0">
+                        <p className="text-sm font-medium text-foreground truncate">{miembro.email}</p>
+                        <div className="flex items-center flex-wrap gap-2 mt-1">
+                          <span className="inline-flex items-center">
+                            {miembro.rol === 'propietario' || miembro.rol === 'admin' ? (
+                              <Shield className="flex-shrink-0 mr-1.5 h-4 w-4 text-accent-blue" />
+                            ) : (
+                              <User className="flex-shrink-0 mr-1.5 h-4 w-4 text-muted-foreground" />
+                            )}
+                            <span className="text-xs text-muted-foreground capitalize">{miembro.rol}</span>
+                          </span>
+                          {!puedeAdministrar && (
+                            <span className="inline-flex items-center px-2 py-0.5 rounded-md text-[11px] font-medium bg-muted text-foreground border border-border">
+                              {areaActual || 'Sin área'}
+                            </span>
                           )}
-                          <p className="text-xs text-muted-foreground capitalize">{miembro.rol}</p>
                         </div>
                       </div>
                     </div>
+
+                    {puedeAdministrar && (
+                      <div className="flex items-center gap-2 sm:shrink-0">
+                        <label
+                          htmlFor={`area-miembro-${uid}`}
+                          className="text-xs text-muted-foreground whitespace-nowrap"
+                        >
+                          Área:
+                        </label>
+                        <select
+                          id={`area-miembro-${uid}`}
+                          aria-label={`Área operativa de ${miembro.email}`}
+                          value={areaActual}
+                          disabled={guardandoAreaId === uid}
+                          onChange={(e) => handleCambiarArea(miembro, e.target.value)}
+                          className="rounded-md border border-border bg-background px-2.5 py-1.5 text-xs text-foreground focus:outline-none focus:ring-2 focus:ring-primary disabled:opacity-50"
+                        >
+                          <option value="">Sin área</option>
+                          {AREAS_OPERATIVAS.map((area) => (
+                            <option key={area} value={area}>
+                              {area}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+                    )}
                   </div>
                 </li>
-              ))
+                );
+              })
             )}
           </ul>
         </div>

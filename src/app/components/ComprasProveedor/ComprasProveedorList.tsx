@@ -7,6 +7,7 @@ import {
   Check,
   FileText,
   AlertTriangle,
+  BellPlus,
   Loader2,
   RefreshCw,
   Plus,
@@ -27,6 +28,7 @@ import {
   DialogTitle,
 } from '../ui/dialog';
 import { CompraPDFTemplate } from './CompraPDFTemplate';
+import { AvisarModal } from '../Avisos/AvisarModal';
 import { toast } from 'sonner';
 
 interface ComprasProveedorListProps {
@@ -58,6 +60,8 @@ export function ComprasProveedorList({
     esDobleConteo?: boolean;
   } | null>(null);
   const [confirmoDoble, setConfirmoDoble] = useState(false);
+  const [compraSinEquipoAviso, setCompraSinEquipoAviso] = useState<{ folio: string } | null>(null);
+  const [avisarProdModalOpen, setAvisarProdModalOpen] = useState(false);
 
   // Modal nueva orden de compra con selector de proyecto y equipo (C7)
   const [modalNueva, setModalNueva] = useState(false);
@@ -165,6 +169,12 @@ export function ComprasProveedorList({
         toast.info(`La compra ${compra.folio} ya había sido recibida.`);
       } else {
         toast.success(`Compra ${compra.folio} recibida en inventario.`);
+        const eqVinc = Array.isArray((res as any)?.equipos_vinculados) ? (res as any).equipos_vinculados : [];
+        if (eqVinc.length === 0) {
+          setCompraSinEquipoAviso({ folio: compra.folio });
+        } else {
+          setCompraSinEquipoAviso(null);
+        }
       }
       setCompraAConfirmar(null);
       setConfirmoDoble(false);
@@ -652,6 +662,55 @@ export function ComprasProveedorList({
           </form>
         </DialogContent>
       </Dialog>
+
+      {compraSinEquipoAviso && (
+        <div className="fixed bottom-4 right-4 z-40 max-w-sm rounded-lg border border-border bg-card shadow-lg p-3.5 flex items-start justify-between gap-3">
+          <div className="space-y-1 text-xs">
+            <p className="font-semibold text-foreground">
+              Compra {compraSinEquipoAviso.folio} recibida sin equipo ligado
+            </p>
+            <p className="text-muted-foreground">
+              ¿Deseas avisar a Producción seleccionando el equipo?
+            </p>
+            <div className="flex items-center gap-2 pt-1">
+              <Button
+                type="button"
+                size="sm"
+                onClick={() => setAvisarProdModalOpen(true)}
+                data-testid="compra-avisar-produccion-btn"
+                className="h-7 text-xs gap-1"
+              >
+                <BellPlus className="w-3.5 h-3.5" />
+                Avisar a Producción
+              </Button>
+              <Button
+                type="button"
+                size="sm"
+                variant="ghost"
+                onClick={() => setCompraSinEquipoAviso(null)}
+                className="h-7 text-xs"
+              >
+                Omitir
+              </Button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      <AvisarModal
+        open={avisarProdModalOpen}
+        onOpenChange={(v) => {
+          setAvisarProdModalOpen(v);
+          if (!v) setCompraSinEquipoAviso(null);
+        }}
+        areasIniciales={['Producción']}
+        tituloInicial={compraSinEquipoAviso ? `Material recibido (Compra ${compraSinEquipoAviso.folio})` : 'Material recibido'}
+        mensajeInicial={
+          compraSinEquipoAviso
+            ? `Se recibió la compra ${compraSinEquipoAviso.folio} en inventario.`
+            : 'Se recibió material en inventario.'
+        }
+      />
     </div>
   );
 }

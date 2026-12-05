@@ -14,6 +14,7 @@ import { Checkbox } from '../ui/checkbox';
 import {
   AlertCircle,
   AlertTriangle,
+  BellPlus,
   BookmarkCheck,
   CheckCircle2,
   ExternalLink,
@@ -32,6 +33,7 @@ import {
   PropuestaRecepcionAlmacen,
   recibirFacturaAlmacenApi,
 } from '../../utils/almacenApi';
+import { AvisarModal } from '../Avisos/AvisarModal';
 
 interface RecibirFacturaAlmacenModalProps {
   open: boolean;
@@ -91,7 +93,9 @@ export function RecibirFacturaAlmacenModal({
       costo_unitario_mxn: number;
       costo_actualizado: boolean;
     }>;
+    equipos_vinculados?: Array<{ id: string; nomenclatura_id?: string | null; etiqueta?: string | null }>;
   } | null>(null);
+  const [avisarProdOpen, setAvisarProdOpen] = useState(false);
 
   const inicializarFilas = (data: PropuestaRecepcionAlmacen) => {
     const next: Record<string, EstadoFilaRecepcion> = {};
@@ -323,6 +327,7 @@ export function RecibirFacturaAlmacenModal({
         recepcion_id: res.recepcion_id,
         total_lineas: res.total_lineas,
         lineas: res.lineas || [],
+        equipos_vinculados: Array.isArray((res as any).equipos_vinculados) ? (res as any).equipos_vinculados : [],
       });
       toast.success(`Se recibieron ${res.total_lineas} partida(s) en almacén`);
       if (onRecibido) onRecibido();
@@ -343,6 +348,7 @@ export function RecibirFacturaAlmacenModal({
   };
 
   return (
+    <>
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent className="sm:max-w-[1100px] max-h-[90vh] flex flex-col bg-card border-border p-4 sm:p-6">
         <DialogHeader>
@@ -447,20 +453,35 @@ export function RecibirFacturaAlmacenModal({
                       Recepción registrada: {resumenExito.total_lineas} partida(s) ingresada(s) al inventario.
                     </span>
                   </div>
-                  {onIrAInventario && (
-                    <Button
-                      size="sm"
-                      variant="outline"
-                      onClick={() => {
-                        onOpenChange(false);
-                        onIrAInventario();
-                      }}
-                      className="gap-1.5 self-start sm:self-auto"
-                    >
-                      <ExternalLink className="h-3.5 w-3.5" />
-                      Ver en Inventario
-                    </Button>
-                  )}
+                  <div className="flex flex-wrap items-center gap-2 self-start sm:self-auto">
+                    {(!resumenExito.equipos_vinculados || resumenExito.equipos_vinculados.length === 0) && (
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="outline"
+                        onClick={() => setAvisarProdOpen(true)}
+                        data-testid="recepcion-avisar-produccion-btn"
+                        className="gap-1.5"
+                      >
+                        <BellPlus className="h-3.5 w-3.5" />
+                        Avisar a Producción
+                      </Button>
+                    )}
+                    {onIrAInventario && (
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        onClick={() => {
+                          onOpenChange(false);
+                          onIrAInventario();
+                        }}
+                        className="gap-1.5"
+                      >
+                        <ExternalLink className="h-3.5 w-3.5" />
+                        Ver en Inventario
+                      </Button>
+                    )}
+                  </div>
                 </div>
                 {resumenExito.lineas.length > 0 && (
                   <ul className="list-disc pl-5 space-y-0.5 text-[11px] text-muted-foreground">
@@ -778,5 +799,14 @@ export function RecibirFacturaAlmacenModal({
         </DialogFooter>
       </DialogContent>
     </Dialog>
+
+    <AvisarModal
+      open={avisarProdOpen}
+      onOpenChange={setAvisarProdOpen}
+      areasIniciales={['Producción']}
+      tituloInicial={`Material recibido (${facturaFolio || propuesta?.factura.folio || 'Almacén'})`}
+      mensajeInicial={`Llegó material en almacén (${facturaFolio || propuesta?.factura.folio || 'factura recibida'}).`}
+    />
+    </>
   );
 }
