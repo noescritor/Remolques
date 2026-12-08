@@ -2,7 +2,7 @@
 -- SOLO EN UNA BASE DESECHABLE (crea organizaciones y productos de prueba dentro de una
 -- transacción y termina con ROLLBACK, pero igual no la corras en producción).
 -- Cada caso lanza EXCEPTION si falla. Resultado esperado al final: una fila con
---   OK: 9 casos de precio automatico
+--   OK: 10 casos de precio automatico
 \set ON_ERROR_STOP 1
 BEGIN;
 
@@ -49,22 +49,37 @@ BEGIN
   IF v IS DISTINCT FROM 3.00 THEN RAISE EXCEPTION 'caso 7: manual cambio con el costo: %', v; END IF;
 
   -- 8. la RPC solo cambia no manuales con costo > 0 de SU organizacion y devuelve el conteo
-  UPDATE productos SET precio_unitario = 1 WHERE id IN ('pv-a1','pv-a3','pv-b1');
+  --    (se cambia el margen de A a 0.40: A1 = 123.45 x 1.40 = 172.83)
+  INSERT INTO parametros_costeo (organizacion_id, clave, valor)
+    VALUES ('aaaaaaaa-0000-0000-0000-00000000000a', 'margen_venta_pct', '{"general": 0.40}');
   n := recalcular_precios_venta('aaaaaaaa-0000-0000-0000-00000000000a');
   IF n <> 1 THEN RAISE EXCEPTION 'caso 8: la RPC debia cambiar 1 (A1), cambio %', n; END IF;
-  IF (SELECT precio_unitario FROM productos WHERE id='pv-a1') <> 166.66 THEN RAISE EXCEPTION 'caso 8: A1 no se recalculo'; END IF;
-  IF (SELECT precio_unitario FROM productos WHERE id='pv-a3') <> 1 THEN RAISE EXCEPTION 'caso 8: la RPC toco un manual'; END IF;
-  IF (SELECT precio_unitario FROM productos WHERE id='pv-b1') <> 1 THEN RAISE EXCEPTION 'caso 8: la RPC toco otra organizacion'; END IF;
+  IF (SELECT precio_unitario FROM productos WHERE id='pv-a1') <> 172.83 THEN RAISE EXCEPTION 'caso 8: A1 no se recalculo'; END IF;
+  IF (SELECT precio_unitario FROM productos WHERE id='pv-a3') <> 3 THEN RAISE EXCEPTION 'caso 8: la RPC toco un manual'; END IF;
+  IF (SELECT precio_unitario FROM productos WHERE id='pv-b1') <> 300 THEN RAISE EXCEPTION 'caso 8: la RPC toco otra organizacion'; END IF;
   IF (SELECT precio_unitario FROM productos WHERE id='pv-a2') <> 7 THEN RAISE EXCEPTION 'caso 8: la RPC toco costo 0'; END IF;
   -- segunda corrida: nada que cambiar
   n := recalcular_precios_venta('aaaaaaaa-0000-0000-0000-00000000000a');
   IF n <> 0 THEN RAISE EXCEPTION 'caso 8: segunda corrida cambio %', n; END IF;
+  -- regresar A a 0.35 para los casos siguientes
+  UPDATE parametros_costeo SET valor = '{"general": 0.35}'
+    WHERE organizacion_id = 'aaaaaaaa-0000-0000-0000-00000000000a' AND clave = 'margen_venta_pct';
+  n := recalcular_precios_venta('aaaaaaaa-0000-0000-0000-00000000000a');
+  IF (SELECT precio_unitario FROM productos WHERE id='pv-a1') <> 166.66 THEN RAISE EXCEPTION 'caso 8: A1 no regreso a 0.35'; END IF;
 
   -- 9. quitar precio_manual recalcula en ese momento
   UPDATE productos SET precio_manual = false WHERE id='pv-a3';
   SELECT precio_unitario INTO v FROM productos WHERE id='pv-a3';
   IF v IS DISTINCT FROM 675.00 THEN RAISE EXCEPTION 'caso 9: esperado 675.00, hubo %', v; END IF;
+
+  -- 10. nadie fija a mano el precio de un producto no manual; uno manual si se puede
+  UPDATE productos SET precio_unitario = 1 WHERE id='pv-a1';
+  SELECT precio_unitario INTO v FROM productos WHERE id='pv-a1';
+  IF v IS DISTINCT FROM 166.66 THEN RAISE EXCEPTION 'caso 10: el precio de un no manual quedo en %', v; END IF;
+  UPDATE productos SET precio_manual = true, precio_unitario = 42 WHERE id='pv-a3';
+  SELECT precio_unitario INTO v FROM productos WHERE id='pv-a3';
+  IF v IS DISTINCT FROM 42.00 THEN RAISE EXCEPTION 'caso 10: el manual no acepto 42, quedo %', v; END IF;
 END $$;
 
-SELECT 'OK: 9 casos de precio automatico' AS resultado;
+SELECT 'OK: 10 casos de precio automatico' AS resultado;
 ROLLBACK;

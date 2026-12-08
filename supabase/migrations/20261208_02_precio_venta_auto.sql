@@ -6,10 +6,12 @@
 --      sistema no toca el precio de ese producto.
 --   2. Parámetro margen_venta_pct = {"general": 0.35} en parametros_costeo,
 --      sembrado para cada organización que ya tenga parámetros (sin pisar).
---   3. Trigger BEFORE INSERT OR UPDATE OF costo, precio_manual en productos:
+--   3. Trigger BEFORE INSERT OR UPDATE OF costo, precio_manual, precio_unitario en productos:
 --      con precio_manual = false y costo > 0, precio_unitario =
 --      ROUND(costo * (1 + margen), 2). El margen sale de parametros_costeo de
 --      la organización del producto; 0.35 si no existe o es inválido.
+--      Incluye precio_unitario para que nadie fije a mano el precio de un producto
+--      no manual (el trigger lo regresa a costo x margen).
 --   4. RPC recalcular_precios_venta(p_org) (solo service_role): recalcula los
 --      productos no manuales con costo > 0 de esa organización y devuelve
 --      cuántos cambió.
@@ -80,7 +82,7 @@ REVOKE ALL ON FUNCTION productos_precio_venta_auto() FROM PUBLIC, anon, authenti
 
 DROP TRIGGER IF EXISTS trg_productos_precio_venta_auto ON productos;
 CREATE TRIGGER trg_productos_precio_venta_auto
-    BEFORE INSERT OR UPDATE OF costo, precio_manual ON productos
+    BEFORE INSERT OR UPDATE OF costo, precio_manual, precio_unitario ON productos
     FOR EACH ROW
     EXECUTE FUNCTION productos_precio_venta_auto();
 
@@ -101,7 +103,7 @@ BEGIN
 
     v_margen := margen_venta_vigente(p_org);
 
-    -- No toca costo ni precio_manual: el trigger no se dispara.
+    -- El trigger también se dispara aquí (UPDATE OF precio_unitario) y calcula el mismo valor.
     UPDATE productos
     SET precio_unitario = ROUND(costo * (1 + v_margen), 2),
         updated_at = now()

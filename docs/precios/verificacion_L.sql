@@ -2,7 +2,7 @@
 -- No crea ni modifica nada (solo consulta el catálogo y datos existentes).
 -- Resultado esperado (una línea): t|t|t|t|t|t
 --   1 columna precio_manual BOOLEAN NOT NULL DEFAULT false
---   2 trigger BEFORE INSERT OR UPDATE OF costo, precio_manual habilitado
+--   2 trigger BEFORE INSERT OR UPDATE OF costo, precio_manual, precio_unitario habilitado
 --   3 funciones SECURITY DEFINER con search_path fijo
 --   4 recalcular_precios_venta: EXECUTE solo para service_role
 --   5 margen_venta_vigente: EXECUTE solo para service_role
@@ -21,7 +21,7 @@ SELECT
             AND (SELECT array_agg(a.attname::text ORDER BY a.attname)
                    FROM pg_attribute a
                   WHERE a.attrelid=t.tgrelid AND a.attnum = ANY (t.tgattr))
-                = ARRAY['costo','precio_manual']) AS trigger_ok,
+                = ARRAY['costo','precio_manual','precio_unitario']) AS trigger_ok,
   (SELECT count(*)=3 FROM pg_proc p
     WHERE p.pronamespace='public'::regnamespace
       AND p.proname IN ('margen_venta_vigente','productos_precio_venta_auto','recalcular_precios_venta')
