@@ -2,12 +2,16 @@ import React, { useState, useEffect, useCallback, useMemo } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import {
   fetchMatrizProduccion,
+  fetchPorEntrarProduccion,
+  cambiarEtapaOrden,
   actualizarFaseOrden,
   actualizarPlaneacionOrden,
   sembrarTableroProduccion,
   MatrizRespuesta,
   FilaMatriz,
+  OrdenPorEntrar,
 } from '../../utils/tableroApi';
+import { notificarAvisosActualizados } from '../Avisos/avisosApi';
 import {
   obtenerHoyMexico,
   formatearFechaHoyCompleta,
@@ -19,7 +23,9 @@ import {
 import { MatrizProduccionView } from './MatrizProduccionView';
 import { OrdenTrabajoDetalleSheet } from './OrdenTrabajoDetalleSheet';
 import { VistaPorFase } from './VistaPorFase';
+import { PorEntrarView, EstadoCargaPorEntrar } from './PorEntrarView';
 import { NuevoEquipoModal } from './NuevoEquipoModal';
+import { descargarOCompartirPdfTablero } from './TableroProduccionPDF';
 import { Button } from '../ui/button';
 import { Input } from '../ui/input';
 import { Badge } from '../ui/badge';
@@ -34,6 +40,9 @@ import {
   PackageX,
   PauseCircle,
   Database,
+  Inbox,
+  Printer,
+  Share2,
 } from 'lucide-react';
 import { toast } from 'sonner';
 import { cn } from '../ui/utils';
@@ -59,9 +68,10 @@ export function TableroProduccionPage({ session, ajustes }: TableroProduccionPag
     ? lineaUrl
     : 'plataforma';
 
-  // Vista activa sincronizada con URL (?vista=matriz|fase)
+  // Vista activa sincronizada con URL (?vista=matriz|fase|por_entrar)
   const vistaUrl = searchParams.get('vista')?.toLowerCase() || 'matriz';
-  const vistaActiva = vistaUrl === 'fase' ? 'fase' : 'matriz';
+  const vistaActiva: 'matriz' | 'fase' | 'por_entrar' =
+    vistaUrl === 'fase' ? 'fase' : vistaUrl === 'por_entrar' ? 'por_entrar' : 'matriz';
 
   // Filtro de chips y búsqueda
   const [filtroChip, setFiltroChip] = useState<FiltroChip>('todos');
@@ -73,11 +83,17 @@ export function TableroProduccionPage({ session, ajustes }: TableroProduccionPag
   const [refrescando, setRefrescando] = useState<boolean>(false);
   const [errorCarga, setErrorCarga] = useState<string | null>(null);
 
+  // Datos "Por entrar" (estados explícitos cargando | error | ok, sin .catch(() => []))
+  const [estadoPorEntrar, setEstadoPorEntrar] = useState<EstadoCargaPorEntrar>('cargando');
+  const [errorPorEntrar, setErrorPorEntrar] = useState<string | null>(null);
+  const [ordenesPorEntrar, setOrdenesPorEntrar] = useState<OrdenPorEntrar[]>([]);
+
   // Orden seleccionada para panel de detalle (Bloque 2 paso 3)
   const [ordenSeleccionada, setOrdenSeleccionada] = useState<FilaMatriz | null>(null);
   // Modal nuevo equipo (Bloque 2 paso 4)
   const [modalNuevoEquipoAbierto, setModalNuevoEquipoAbierto] = useState<boolean>(false);
   const [calidadRefreshKey, setCalidadRefreshKey] = useState<number>(0);
+  const [generandoPdf, setGenerandoPdf] = useState<boolean>(false);
 
   const hoy = useMemo(() => obtenerHoyMexico(), []);
   const fechaHoyFormateada = useMemo(() => formatearFechaHoyCompleta(hoy), [hoy]);
@@ -95,7 +111,7 @@ export function TableroProduccionPage({ session, ajustes }: TableroProduccionPag
   };
 
   // Cambiar vista en URL
-  const cambiarVista = (nuevaVista: 'matriz' | 'fase') => {
+  const cambiarVista = (nuevaVista: 'matriz' | 'fase' | 'por_entrar') => {
     setSearchParams(
       (prev) => {
         const p = new URLSearchParams(prev);
@@ -105,6 +121,24 @@ export function TableroProduccionPage({ session, ajustes }: TableroProduccionPag
       { replace: true }
     );
   };
+
+  // Carga de "Por entrar" (independiente, nunca disfraza error como 0)
+  const cargarPorEntrar = useCallback(
+    async (silent: boolean = false) => {
+      try {
+        if (!silent) setEstadoPorEntrar('cargando');
+        setErrorPorEntrar(null);
+        const res = await fetchPorEntrarProduccion(lineaActiva, session?.access_token);
+        setOrdenesPorEntrar(Array.isArray(res.ordenes) ? res.ordenes : []);
+        setEstadoPorEntrar('ok');
+      } catch (err: any) {
+        console.error('[TableroProduccionPage] Error al cargar Por entrar:', err);
+        setErrorPorEntrar(err?.message || 'Error al consultar equipos por entrar');
+        setEstadoPorEntrar('error');
+      }
+    },
+    [lineaActiva, session?.access_token]
+  );
 
   // Carga de datos
   const cargarMatriz = useCallback(
@@ -133,13 +167,15 @@ export function TableroProduccionPage({ session, ajustes }: TableroProduccionPag
   // Carga al montar o cambiar línea
   useEffect(() => {
     cargarMatriz(false);
-  }, [cargarMatriz]);
+    cargarPorEntrar(false);
+  }, [cargarMatriz, cargarPorEntrar]);
 
   // Refresco automático: cada 60s y al recuperar foco en ventana
   useEffect(() => {
     const handleFocus = () => {
       if (!document.hidden) {
         cargarMatriz(true);
+        cargarPorEntrar(true);
       }
     };
 
@@ -148,6 +184,7 @@ export function TableroProduccionPage({ session, ajustes }: TableroProduccionPag
     const timer = setInterval(() => {
       if (!document.hidden) {
         cargarMatriz(true);
+        cargarPorEntrar(true);
       }
     }, 60000);
 
@@ -155,7 +192,48 @@ export function TableroProduccionPage({ session, ajustes }: TableroProduccionPag
       window.removeEventListener('focus', handleFocus);
       clearInterval(timer);
     };
-  }, [cargarMatriz]);
+  }, [cargarMatriz, cargarPorEntrar]);
+
+  const handleIngresarProduccion = async (orden: OrdenPorEntrar) => {
+    await cambiarEtapaOrden(orden.orden_id, 'en_produccion', session?.access_token);
+    notificarAvisosActualizados();
+    await Promise.all([cargarMatriz(true), cargarPorEntrar(true)]);
+  };
+
+  const handleRegresarPorEntrar = async (ordenId: string) => {
+    await cambiarEtapaOrden(ordenId, 'por_entrar', session?.access_token);
+    await Promise.all([cargarMatriz(true), cargarPorEntrar(true)]);
+  };
+
+  const handleExportarPdf = async (modo: 'descargar' | 'compartir') => {
+    if (!datosMatriz || generandoPdf) return;
+    setGenerandoPdf(true);
+    try {
+      const lineaObj = LINEAS_TABLERO.find((l) => l.clave === lineaActiva);
+      const res = await descargarOCompartirPdfTablero(
+        {
+          lineaClave: lineaActiva,
+          lineaNombre: datosMatriz.linea?.nombre || lineaObj?.nombre || lineaActiva,
+          fechaIso: hoy,
+          empresaNombre: ajustes?.nombre_empresa || ajustes?.empresa || 'Armadora Leolca',
+          fases: datosMatriz.fases,
+          filas: datosMatriz.filas,
+        },
+        modo
+      );
+      if (res === 'compartido') {
+        toast.success('Tablero PDF compartido');
+      } else {
+        toast.success('Tablero PDF descargado');
+      }
+    } catch (err: any) {
+      if (err?.name === 'AbortError') return;
+      console.error('[TableroProduccionPage] Error generando PDF:', err);
+      toast.error('No se pudo generar el PDF del tablero', { description: err?.message });
+    } finally {
+      setGenerandoPdf(false);
+    }
+  };
 
   // Sembrar líneas si la base está limpia
   const handleSembrar = async () => {
@@ -281,8 +359,12 @@ export function TableroProduccionPage({ session, ajustes }: TableroProduccionPag
 
   // Callback al crear nuevo equipo en planta
   const handleEquipoCreado = async (orden: any) => {
-    // Recargar datos actualizados
-    await cargarMatriz(false);
+    // Recargar datos actualizados (matriz y por-entrar)
+    await Promise.all([cargarMatriz(false), cargarPorEntrar(true)]);
+    if (orden?.etapa === 'por_entrar') {
+      cambiarVista('por_entrar');
+      return;
+    }
 
     // Abrir de inmediato su panel de detalle para capturar notas o fechas
     setOrdenSeleccionada({
@@ -319,7 +401,10 @@ export function TableroProduccionPage({ session, ajustes }: TableroProduccionPag
               variant="ghost"
               size="icon"
               className="h-8 w-8 text-muted-foreground hover:text-foreground"
-              onClick={() => cargarMatriz(true)}
+              onClick={() => {
+                cargarMatriz(true);
+                cargarPorEntrar(true);
+              }}
               disabled={refrescando || cargando}
               title="Refrescar tablero"
             >
@@ -345,6 +430,33 @@ export function TableroProduccionPage({ session, ajustes }: TableroProduccionPag
               className="pl-8 h-9 text-xs"
             />
           </div>
+
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            onClick={() => handleExportarPdf('descargar')}
+            disabled={generandoPdf || cargando || !datosMatriz}
+            data-testid="tablero-pdf-btn"
+            className="h-9 text-xs font-medium"
+          >
+            <Printer className="w-4 h-4 mr-1.5" />
+            {generandoPdf ? 'Generando...' : 'Imprimir / PDF'}
+          </Button>
+
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            onClick={() => handleExportarPdf('compartir')}
+            disabled={generandoPdf || cargando || !datosMatriz}
+            data-testid="tablero-compartir-pdf-btn"
+            className="h-9 text-xs font-medium"
+            title="Compartir PDF (o descargar si el navegador no soporta compartir archivos)"
+          >
+            <Share2 className="w-4 h-4 mr-1.5" />
+            Compartir
+          </Button>
 
           <Button
             type="button"
@@ -381,13 +493,13 @@ export function TableroProduccionPage({ session, ajustes }: TableroProduccionPag
             ))}
           </div>
 
-          {/* Selector de vista: Matriz / Por fase */}
-          <div className="flex items-center gap-1 p-1 bg-muted/50 rounded-lg border border-border/60">
+          {/* Selector de vista: Matriz / Por fase / Por entrar */}
+          <div className="flex items-center gap-1 p-1 bg-muted/50 rounded-lg border border-border/60 overflow-x-auto">
             <button
               type="button"
               onClick={() => cambiarVista('matriz')}
               className={cn(
-                'flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs font-medium transition-colors cursor-pointer',
+                'flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs font-medium transition-colors cursor-pointer shrink-0',
                 vistaActiva === 'matriz'
                   ? 'bg-card text-foreground shadow-xs font-semibold'
                   : 'text-muted-foreground hover:text-foreground'
@@ -401,7 +513,7 @@ export function TableroProduccionPage({ session, ajustes }: TableroProduccionPag
               type="button"
               onClick={() => cambiarVista('fase')}
               className={cn(
-                'flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs font-medium transition-colors cursor-pointer',
+                'flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs font-medium transition-colors cursor-pointer shrink-0',
                 vistaActiva === 'fase'
                   ? 'bg-card text-foreground shadow-xs font-semibold'
                   : 'text-muted-foreground hover:text-foreground'
@@ -409,6 +521,30 @@ export function TableroProduccionPage({ session, ajustes }: TableroProduccionPag
             >
               <Kanban className="w-3.5 h-3.5" />
               Por fase
+            </button>
+
+            <button
+              type="button"
+              onClick={() => cambiarVista('por_entrar')}
+              data-testid="tab-por-entrar"
+              className={cn(
+                'flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs font-medium transition-colors cursor-pointer shrink-0',
+                vistaActiva === 'por_entrar'
+                  ? 'bg-card text-foreground shadow-xs font-semibold'
+                  : 'text-muted-foreground hover:text-foreground'
+              )}
+            >
+              <Inbox className="w-3.5 h-3.5" />
+              Por entrar
+              {estadoPorEntrar === 'error' ? (
+                <Badge variant="destructive" className="px-1.5 py-0 text-[10px] h-4">
+                  !
+                </Badge>
+              ) : estadoPorEntrar === 'ok' ? (
+                <Badge variant="secondary" className="px-1.5 py-0 text-[10px] h-4">
+                  {ordenesPorEntrar.length}
+                </Badge>
+              ) : null}
             </button>
           </div>
         </div>
@@ -509,7 +645,17 @@ export function TableroProduccionPage({ session, ajustes }: TableroProduccionPag
       </div>
 
       {/* 3. CONTENIDO PRINCIPAL */}
-      {cargando ? (
+      {vistaActiva === 'por_entrar' ? (
+        <PorEntrarView
+          lineaNombre={LINEAS_TABLERO.find((l) => l.clave === lineaActiva)?.nombre || lineaActiva}
+          estado={estadoPorEntrar}
+          error={errorPorEntrar}
+          ordenes={ordenesPorEntrar}
+          busquedaGlobal={busqueda}
+          onReintentar={() => cargarPorEntrar(false)}
+          onIngresarProduccion={handleIngresarProduccion}
+        />
+      ) : cargando ? (
         <div className="flex flex-col items-center justify-center py-24 gap-3 bg-card/40 rounded-xl border border-border/50">
           <RefreshCw className="w-8 h-8 animate-spin text-primary" />
           <p className="text-sm text-muted-foreground">Cargando tablero de producción...</p>
@@ -578,6 +724,7 @@ export function TableroProduccionPage({ session, ajustes }: TableroProduccionPag
         lineaClave={lineaActiva}
         ajustes={ajustes}
         onCalidadActualizada={() => setCalidadRefreshKey((k) => k + 1)}
+        onRegresarPorEntrar={handleRegresarPorEntrar}
         onGuardarPlaneacion={handleGuardarPlaneacion}
       />
 

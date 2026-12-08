@@ -25,6 +25,57 @@ const CAMPOS_PLANEACION_PERMITIDOS = new Set([
   "material_faltante",
 ]);
 
+const ETAPAS_VALIDAS = new Set(["por_entrar", "en_produccion"]);
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const PAGE_SIZE_POR_ENTRAR = 1000;
+
+export type EtapaOrden = "por_entrar" | "en_produccion";
+
+export class TableroEtapaError extends Error {
+  status: number;
+  codigo: string;
+
+  constructor(status: number, codigo: string, message: string) {
+    super(message);
+    this.status = status;
+    this.codigo = codigo;
+  }
+}
+
+export function mapearErrorEtapa(err: unknown): TableroEtapaError {
+  if (err instanceof TableroEtapaError) return err;
+  const anyErr = err as { status?: number; codigo?: string; code?: string; message?: string };
+  const msg = String(anyErr?.message || err || "");
+  const pgCode = String(anyErr?.code || "");
+
+  if (msg.includes("etapa_invalida")) {
+    return new TableroEtapaError(400, "etapa_invalida", "La etapa indicada no es válida. Usa 'por_entrar' o 'en_produccion'.");
+  }
+  if (msg.includes("orden_con_avance")) {
+    return new TableroEtapaError(
+      409,
+      "orden_con_avance",
+      "No se puede regresar a Por entrar porque el equipo ya tiene fases iniciadas o terminadas."
+    );
+  }
+  if (msg.includes("orden_cancelada")) {
+    return new TableroEtapaError(409, "orden_cancelada", "No se puede cambiar la etapa de un equipo cancelado.");
+  }
+  if (msg.includes("orden_liberada")) {
+    return new TableroEtapaError(409, "orden_liberada", "No se puede cambiar la etapa de un equipo ya liberado.");
+  }
+  if (msg.includes("orden_no_encontrada") || pgCode === "P0002") {
+    return new TableroEtapaError(404, "orden_no_encontrada", "El equipo no existe o no pertenece a esta organización.");
+  }
+  if (msg.includes("parametro_invalido") || pgCode === "22P02" || pgCode === "22023") {
+    return new TableroEtapaError(400, "parametro_invalido", "Los datos enviados no son válidos.");
+  }
+  if (typeof anyErr?.status === "number" && anyErr.status >= 400 && anyErr.status < 500) {
+    return new TableroEtapaError(anyErr.status, anyErr.codigo || "solicitud_invalida", msg || "Solicitud inválida.");
+  }
+  return new TableroEtapaError(500, "error_interno", "No se pudo cambiar la etapa del equipo. Intenta de nuevo.");
+}
+
 /**
  * Obtiene la matriz completa del Tablero de Producción para una línea de producto.
  */
@@ -96,18 +147,19 @@ export async function obtenerMatrizProduccion(
   const totalTina = fasesTina.length;
   const tieneTina = totalTina > 0;
 
-  // 3. Órdenes de trabajo activas para esta línea (excluyendo Liberado y canceladas)
+  // 3. Órdenes de trabajo activas en producción para esta línea (excluyendo Liberado, canceladas y por_entrar)
   const { data: ordenes, error: errOrd } = await supabase
     .from("ordenes_trabajo")
     .select(`
       id, nomenclatura_id, etiqueta, cliente_id, cotizacion_id, modelo, tipo_equipo,
       origen, fecha_compromiso, fecha_pedido, fecha_inicio, material_faltante, estado, estado_kanban,
-      created_at,
+      etapa, ingresada_el, created_at,
       cliente:clientes(id, nombre_razon_social, nombre_contacto),
       cotizacion:cotizaciones(id, folio)
     `)
     .eq("organizacion_id", orgId)
     .eq("linea_producto_id", linea.id)
+    .eq("etapa", "en_produccion")
     .is("cancelada_el", null)
     .neq("estado", "Liberado")
     .order("created_at", { ascending: true });
@@ -241,6 +293,8 @@ export async function obtenerMatrizProduccion(
       material_faltante: ord.material_faltante || null,
       estado: ord.estado,
       estado_kanban: ord.estado_kanban,
+      etapa: ord.etapa || "en_produccion",
+      ingresada_el: ord.ingresada_el || null,
       semaforo,
       avance,
       tina,
@@ -572,9 +626,11 @@ export async function crearOrdenManualMotor(
     etiqueta?: string | null;
     fecha_compromiso?: string | null;
     fecha_pedido?: string | null;
+    etapa?: EtapaOrden;
     caracteristicas?: Record<string, any>;
   },
-  serviceClient?: any
+  serviceClient?: any,
+  usuarioId?: string | null
 ) {
   if (!payload || typeof payload !== "object") {
     const err = new Error("Payload inválido");
@@ -732,7 +788,15 @@ export async function crearOrdenManualMotor(
     proyectoIdNormalizado = pid;
   }
 
+  const etapaSolicitada = payload.etapa === undefined || payload.etapa === null
+    ? "por_entrar"
+    : String(payload.etapa).trim();
+  if (!ETAPAS_VALIDAS.has(etapaSolicitada)) {
+    throw new TableroEtapaError(400, "etapa_invalida", "La etapa indicada no es válida. Usa 'por_entrar' o 'en_produccion'.");
+  }
+
   // Insertar orden de trabajo
+  const ahoraIso = new Date().toISOString();
   const rowInsertOrden: Record<string, any> = {
     organizacion_id: orgId,
     cotizacion_id: null,
@@ -749,6 +813,9 @@ export async function crearOrdenManualMotor(
     estado: "Pendiente",
     estado_kanban: "pendiente",
     fase_actual_id: null,
+    etapa: etapaSolicitada,
+    ingresada_el: etapaSolicitada === "en_produccion" ? ahoraIso : null,
+    ingresada_por: etapaSolicitada === "en_produccion" ? (usuarioId || null) : null,
   };
   if (proyectoIdNormalizado) {
     rowInsertOrden.proyecto_id = proyectoIdNormalizado;
@@ -786,4 +853,139 @@ export async function sembrarTableroMotor(
   });
   if (error) throw error;
   return { ok: true, resultado: data };
+}
+
+/**
+ * Lista las órdenes en etapa 'por_entrar' de una línea de producto (paginado si supera 1,000 filas).
+ */
+export async function obtenerPorEntrarMotor(
+  supabase: any,
+  orgId: string,
+  lineaClaveParam?: string,
+  serviceClient?: any
+) {
+  const lineaClave = (lineaClaveParam || "plataforma").trim().toLowerCase();
+
+  let { data: linea } = await supabase
+    .from("lineas_producto")
+    .select("id, clave, nombre")
+    .eq("organizacion_id", orgId)
+    .eq("clave", lineaClave)
+    .maybeSingle();
+
+  if (!linea) {
+    const { count } = await supabase
+      .from("lineas_producto")
+      .select("id", { count: "exact", head: true })
+      .eq("organizacion_id", orgId);
+
+    if (!count || count === 0) {
+      const clientForRpc = serviceClient || supabase;
+      const { error: errSembrar } = await clientForRpc.rpc("sembrar_tablero_produccion", { p_org: orgId });
+      if (errSembrar) throw errSembrar;
+      const { data: lineaReintento } = await supabase
+        .from("lineas_producto")
+        .select("id, clave, nombre")
+        .eq("organizacion_id", orgId)
+        .eq("clave", lineaClave)
+        .maybeSingle();
+      linea = lineaReintento;
+    }
+  }
+
+  if (!linea) {
+    throw new TableroEtapaError(404, "linea_no_encontrada", `Línea de producción '${lineaClave}' no encontrada.`);
+  }
+
+  const acumuladas: any[] = [];
+  let offset = 0;
+  while (true) {
+    const { data: chunk, error } = await supabase
+      .from("ordenes_trabajo")
+      .select(`
+        id, nomenclatura_id, etiqueta, cliente_id, cotizacion_id, proyecto_id, modelo, tipo_equipo,
+        origen, fecha_compromiso, fecha_pedido, material_faltante, estado, etapa, created_at,
+        cliente:clientes(id, nombre_razon_social, nombre_contacto),
+        proyecto:proyectos_pedido(id, folio, nombre),
+        cotizacion:cotizaciones(id, folio)
+      `)
+      .eq("organizacion_id", orgId)
+      .eq("linea_producto_id", linea.id)
+      .eq("etapa", "por_entrar")
+      .is("cancelada_el", null)
+      .neq("estado", "Liberado")
+      .order("fecha_pedido", { ascending: true, nullsFirst: false })
+      .order("created_at", { ascending: true })
+      .order("id", { ascending: true })
+      .range(offset, offset + PAGE_SIZE_POR_ENTRAR - 1);
+
+    if (error) throw mapearErrorEtapa(error);
+    const rows = chunk || [];
+    acumuladas.push(...rows);
+    if (rows.length < PAGE_SIZE_POR_ENTRAR) break;
+    offset += PAGE_SIZE_POR_ENTRAR;
+  }
+
+  const ordenes = acumuladas.map((ord: any) => {
+    const cli = ord.cliente;
+    const clienteNombre = cli
+      ? cli.nombre_razon_social || cli.nombre_contacto || "Cliente"
+      : ord.etiqueta
+      ? ord.etiqueta
+      : "Inventario";
+
+    return {
+      orden_id: ord.id,
+      nomenclatura_id: ord.nomenclatura_id || null,
+      etiqueta: ord.etiqueta || clienteNombre,
+      cliente_nombre: clienteNombre,
+      proyecto_id: ord.proyecto_id || null,
+      proyecto_folio: ord.proyecto?.folio || null,
+      proyecto_nombre: ord.proyecto?.nombre || null,
+      cotizacion_folio: ord.cotizacion?.folio || (ord.origen === "manual" ? "Manual" : "Sin cotización"),
+      modelo: ord.modelo || null,
+      tipo_equipo: ord.tipo_equipo || null,
+      fecha_pedido: ord.fecha_pedido || null,
+      fecha_compromiso: ord.fecha_compromiso || null,
+      material_faltante: ord.material_faltante || null,
+      estado: ord.estado,
+      etapa: ord.etapa || "por_entrar",
+      created_at: ord.created_at,
+    };
+  });
+
+  return {
+    linea,
+    total: ordenes.length,
+    ordenes,
+  };
+}
+
+/**
+ * Cambia la etapa de una orden ('por_entrar' <-> 'en_produccion') vía RPC atómica.
+ */
+export async function cambiarEtapaOrdenMotor(
+  serviceClient: any,
+  orgId: string,
+  ordenId: string,
+  etapa: unknown,
+  usuarioId?: string | null
+) {
+  if (!UUID_RE.test(String(ordenId || ""))) {
+    throw new TableroEtapaError(400, "parametro_invalido", "El identificador del equipo no es válido.");
+  }
+  const etapaLimpia = String(etapa ?? "").trim();
+  if (!ETAPAS_VALIDAS.has(etapaLimpia)) {
+    throw new TableroEtapaError(400, "etapa_invalida", "La etapa indicada no es válida. Usa 'por_entrar' o 'en_produccion'.");
+  }
+
+  const { data, error } = await serviceClient.rpc("cambiar_etapa_orden", {
+    p_org: orgId,
+    p_orden: ordenId,
+    p_etapa: etapaLimpia,
+    p_usuario: usuarioId || null,
+  });
+
+  if (error) throw mapearErrorEtapa(error);
+  return data;
 }

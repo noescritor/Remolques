@@ -48,6 +48,7 @@ interface OrdenTrabajoDetalleSheetProps {
   lineaClave?: string;
   ajustes?: any;
   onCalidadActualizada?: () => void;
+  onRegresarPorEntrar?: (ordenId: string) => Promise<void>;
   onGuardarPlaneacion: (
     ordenId: string,
     cambios: {
@@ -67,6 +68,7 @@ export function OrdenTrabajoDetalleSheet({
   lineaClave,
   ajustes,
   onCalidadActualizada,
+  onRegresarPorEntrar,
   onGuardarPlaneacion,
 }: OrdenTrabajoDetalleSheetProps) {
   const navigate = useNavigate();
@@ -77,6 +79,7 @@ export function OrdenTrabajoDetalleSheet({
   const [fechaCompromiso, setFechaCompromiso] = useState('');
   const [materialFaltante, setMaterialFaltante] = useState('');
   const [guardando, setGuardando] = useState(false);
+  const [regresando, setRegresando] = useState(false);
 
   // Historial
   const [historial, setHistorial] = useState<HistorialFaseItem[]>([]);
@@ -104,6 +107,23 @@ export function OrdenTrabajoDetalleSheet({
   }, [fila, open, token]);
 
   if (!fila) return null;
+
+  const tieneAvanceFases = Object.values(fila.celdas || {}).some((c) => c.estado !== 'pendiente');
+
+  const handleRegresarPorEntrar = async () => {
+    if (!onRegresarPorEntrar || regresando || tieneAvanceFases) return;
+    if (!confirm(`¿Regresar "${fila.etiqueta}" a la lista "Por entrar"?`)) return;
+    try {
+      setRegresando(true);
+      await onRegresarPorEntrar(fila.orden_id);
+      toast.success(`"${fila.etiqueta}" regresó a Por entrar`);
+      onOpenChange(false);
+    } catch (err: any) {
+      toast.error('No se pudo regresar a Por entrar', { description: err.message });
+    } finally {
+      setRegresando(false);
+    }
+  };
 
   const handleGuardarCambios = async () => {
     try {
@@ -329,6 +349,28 @@ export function OrdenTrabajoDetalleSheet({
               <Save className="w-3.5 h-3.5 mr-1.5" />
               {guardando ? 'Guardando...' : 'Guardar cambios de planeación'}
             </Button>
+
+            {onRegresarPorEntrar && (
+              <div className="pt-2 border-t border-border/50 space-y-1">
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  disabled={tieneAvanceFases || regresando}
+                  onClick={handleRegresarPorEntrar}
+                  data-testid="regresar-por-entrar-btn"
+                  className="w-full text-xs h-8"
+                >
+                  <RotateCcw className="w-3.5 h-3.5 mr-1.5" />
+                  {regresando ? 'Regresando...' : 'Regresar a Por entrar'}
+                </Button>
+                {tieneAvanceFases && (
+                  <p className="text-[11px] text-muted-foreground">
+                    Deshabilitado: el equipo ya tiene fases iniciadas o terminadas.
+                  </p>
+                )}
+              </div>
+            )}
           </div>
 
           {/* HISTORIAL VERTICAL DE CAMBIOS DE FASE */}

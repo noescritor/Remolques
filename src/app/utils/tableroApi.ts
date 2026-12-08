@@ -36,6 +36,8 @@ export interface FilaMatriz {
   material_faltante: string | null;
   estado: string;
   estado_kanban: string;
+  etapa?: 'por_entrar' | 'en_produccion';
+  ingresada_el?: string | null;
   semaforo: 'en_tiempo' | 'por_vencer' | 'atrasado';
   avance: {
     terminadas: number;
@@ -65,6 +67,35 @@ export interface MatrizRespuesta {
   fases: FaseMatriz[];
   filas: FilaMatriz[];
   resumen: ResumenMatriz;
+}
+
+export interface OrdenPorEntrar {
+  orden_id: string;
+  nomenclatura_id: string | null;
+  etiqueta: string;
+  cliente_nombre: string;
+  proyecto_id: string | null;
+  proyecto_folio: string | null;
+  proyecto_nombre: string | null;
+  cotizacion_folio: string | null;
+  modelo: string | null;
+  tipo_equipo: string | null;
+  fecha_pedido: string | null;
+  fecha_compromiso: string | null;
+  material_faltante: string | null;
+  estado: string;
+  etapa: 'por_entrar' | 'en_produccion';
+  created_at: string;
+}
+
+export interface PorEntrarRespuesta {
+  linea: {
+    id: string;
+    clave: string;
+    nombre: string;
+  };
+  total: number;
+  ordenes: OrdenPorEntrar[];
 }
 
 export interface HistorialFaseItem {
@@ -132,6 +163,61 @@ export async function fetchMatrizProduccion(
 }
 
 /**
+ * 1b. GET /produccion/por-entrar?linea=<clave>
+ */
+export async function fetchPorEntrarProduccion(
+  lineaClave: string = 'plataforma',
+  tokenOrClient?: string | any
+): Promise<PorEntrarRespuesta> {
+  const headers = await getAuthHeaders(tokenOrClient);
+  const res = await fetch(`${BASE_URL}/produccion/por-entrar?linea=${encodeURIComponent(lineaClave)}`, {
+    headers,
+  });
+
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({}));
+    const error = new Error(err.error || `Error ${res.status} al cargar equipos por entrar de ${lineaClave}`) as Error & {
+      codigo?: string;
+      status?: number;
+    };
+    error.codigo = err.codigo;
+    error.status = res.status;
+    throw error;
+  }
+
+  return res.json();
+}
+
+/**
+ * 1c. POST /produccion/ordenes/:id/etapa
+ */
+export async function cambiarEtapaOrden(
+  ordenId: string,
+  etapa: 'por_entrar' | 'en_produccion',
+  tokenOrClient?: string | any
+): Promise<{ ok: boolean; sin_cambios: boolean; orden: any }> {
+  const headers = await getAuthHeaders(tokenOrClient);
+  const res = await fetch(`${BASE_URL}/produccion/ordenes/${encodeURIComponent(ordenId)}/etapa`, {
+    method: 'POST',
+    headers,
+    body: JSON.stringify({ etapa }),
+  });
+
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({}));
+    const error = new Error(err.error || `Error ${res.status} al cambiar etapa del equipo`) as Error & {
+      codigo?: string;
+      status?: number;
+    };
+    error.codigo = err.codigo;
+    error.status = res.status;
+    throw error;
+  }
+
+  return res.json();
+}
+
+/**
  * 2. POST /produccion/ordenes
  */
 export async function crearOrdenProduccion(
@@ -144,6 +230,7 @@ export async function crearOrdenProduccion(
     proyecto_id?: string | null;
     fecha_compromiso?: string | null;
     fecha_pedido?: string | null;
+    etapa?: 'por_entrar' | 'en_produccion';
     caracteristicas?: any;
   },
   tokenOrClient?: string | any
