@@ -1,5 +1,15 @@
 import React from 'react';
-import { Document, Page, Text, View, StyleSheet, pdf } from '@react-pdf/renderer';
+import { Document, Page, Text, View, pdf } from '@react-pdf/renderer';
+import {
+  pdfBase as st,
+  EncabezadoPdf,
+  PiePdf,
+  SeccionPdf,
+  TarjetaCifraPdf,
+  PastillaPdf,
+  acentoEstado,
+  COLOR,
+} from '../pdf/pdfTema';
 import { formatearMonedaDe } from '../../utils/cuentasPorPagar';
 import {
   PeriodoRapidoCxp,
@@ -24,149 +34,7 @@ export interface FiltrosPdfInfo {
   proveedor_nombre?: string;
 }
 
-const styles = StyleSheet.create({
-  pageLandscape: {
-    paddingTop: 24,
-    paddingBottom: 34,
-    paddingHorizontal: 22,
-    fontSize: 7.5,
-    fontFamily: 'Helvetica',
-    color: '#111827',
-    backgroundColor: '#ffffff',
-  },
-  pagePortrait: {
-    paddingTop: 26,
-    paddingBottom: 36,
-    paddingHorizontal: 24,
-    fontSize: 8,
-    fontFamily: 'Helvetica',
-    color: '#111827',
-    backgroundColor: '#ffffff',
-  },
-  header: {
-    borderBottomWidth: 1.5,
-    borderBottomColor: '#1f2937',
-    paddingBottom: 8,
-    marginBottom: 10,
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'flex-start',
-  },
-  headerLeft: {
-    width: '62%',
-  },
-  headerRight: {
-    width: '36%',
-    textAlign: 'right',
-  },
-  companyName: {
-    fontSize: 11,
-    fontFamily: 'Helvetica-Bold',
-    color: '#111827',
-    marginBottom: 2,
-  },
-  title: {
-    fontSize: 10,
-    fontFamily: 'Helvetica-Bold',
-    color: '#1d4ed8',
-    marginTop: 2,
-  },
-  metaText: {
-    fontSize: 7.5,
-    color: '#374151',
-    marginTop: 1.5,
-  },
-  sectionTitle: {
-    fontSize: 9,
-    fontFamily: 'Helvetica-Bold',
-    color: '#111827',
-    backgroundColor: '#f3f4f6',
-    paddingVertical: 4,
-    paddingHorizontal: 6,
-    marginTop: 10,
-    marginBottom: 4,
-    borderLeftWidth: 3,
-    borderLeftColor: '#1d4ed8',
-  },
-  tableHeader: {
-    flexDirection: 'row',
-    backgroundColor: '#1f2937',
-    color: '#ffffff',
-    fontFamily: 'Helvetica-Bold',
-    fontSize: 7,
-    paddingVertical: 4,
-    paddingHorizontal: 4,
-  },
-  tableRow: {
-    flexDirection: 'row',
-    borderBottomWidth: 0.5,
-    borderBottomColor: '#e5e7eb',
-    paddingVertical: 3.5,
-    paddingHorizontal: 4,
-    alignItems: 'center',
-  },
-  tableRowAlt: {
-    backgroundColor: '#f9fafb',
-  },
-  tableTotal: {
-    flexDirection: 'row',
-    backgroundColor: '#e5e7eb',
-    borderTopWidth: 1,
-    borderTopColor: '#1f2937',
-    fontFamily: 'Helvetica-Bold',
-    fontSize: 7.5,
-    paddingVertical: 4.5,
-    paddingHorizontal: 4,
-  },
-  cellLeft: { textAlign: 'left', paddingRight: 3 },
-  cellRight: { textAlign: 'right', paddingLeft: 3 },
-  cellCenter: { textAlign: 'center', paddingHorizontal: 2 },
-  muted: { color: '#6b7280', fontSize: 6.5 },
-  bold: { fontFamily: 'Helvetica-Bold' },
-  summaryGrid: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    gap: 6,
-    marginBottom: 8,
-  },
-  summaryCard: {
-    width: '23.5%',
-    borderWidth: 0.75,
-    borderColor: '#d1d5db',
-    borderRadius: 3,
-    padding: 5,
-    backgroundColor: '#f9fafb',
-  },
-  summaryLabel: {
-    fontSize: 6.5,
-    color: '#4b5563',
-    marginBottom: 2,
-  },
-  summaryValue: {
-    fontSize: 9,
-    fontFamily: 'Helvetica-Bold',
-    color: '#111827',
-  },
-  emptyMsg: {
-    fontSize: 7.5,
-    color: '#6b7280',
-    paddingVertical: 6,
-    paddingHorizontal: 4,
-  },
-  footer: {
-    position: 'absolute',
-    bottom: 14,
-    left: 22,
-    right: 22,
-    borderTopWidth: 0.5,
-    borderTopColor: '#d1d5db',
-    paddingTop: 4,
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    fontSize: 7,
-    color: '#6b7280',
-  },
-});
+// Estilos: tema PDF compartido (Moodboard Kit 3.0, variante Light) — components/pdf/pdfTema.tsx
 
 export function describirFiltros(filtros: FiltrosPdfInfo): string {
   const partes: string[] = [];
@@ -177,6 +45,49 @@ export function describirFiltros(filtros: FiltrosPdfInfo): string {
   if (filtros.busqueda && filtros.busqueda.trim()) partes.push(`Búsqueda: "${filtros.busqueda.trim()}"`);
   if (filtros.proveedor_nombre) partes.push(`Proveedor: ${filtros.proveedor_nombre}`);
   return partes.length > 0 ? partes.join(' · ') : 'Sin filtros adicionales';
+}
+
+// ── Piezas de tabla ──
+
+type Alineacion = 'izq' | 'der' | 'centro';
+
+function Th({ children, ancho, al = 'izq' }: { children: React.ReactNode; ancho: string; al?: Alineacion }) {
+  return <Text style={[st.th, st[al], { width: ancho }]}>{children}</Text>;
+}
+
+/** Celda de cifra: valor principal en mono y, opcional, una línea secundaria gris. */
+function CeldaCifra({
+  valor,
+  sub,
+  ancho,
+  fuerte = false,
+  al = 'der',
+}: {
+  valor: string;
+  sub?: string | null;
+  ancho: string;
+  fuerte?: boolean;
+  al?: Alineacion;
+}) {
+  return (
+    <View style={[st[al], { width: ancho }]}>
+      <Text style={[st.mono, { textAlign: al === 'der' ? 'right' : al === 'centro' ? 'center' : 'left' }, fuerte ? { fontWeight: 500 } : {}]}>
+        {valor}
+      </Text>
+      {sub ? (
+        <Text style={[st.muted, { textAlign: al === 'der' ? 'right' : al === 'centro' ? 'center' : 'left' }]}>
+          {sub}
+        </Text>
+      ) : null}
+    </View>
+  );
+}
+
+const guion = '—';
+
+/** Fechas en DM Mono siempre en mayúsculas (02-NOV-2026). */
+function fecha(v: string | null | undefined): string {
+  return formatearFechaCortaCxp(v).toUpperCase();
 }
 
 // ── 1. PDF GENERAL (todos los proveedores, separado por moneda) ──
@@ -201,139 +112,155 @@ export function CxpReporteGeneralPDF({
   const secciones = construirSeccionesGeneral(data, filtros);
   const periodoTexto = etiquetaPeriodoConFechas(filtros.periodo, filtros.desde, filtros.hasta);
 
+  const W = {
+    prov: '19%',
+    compradas: '11%',
+    pag: '5%',
+    abon: '5%',
+    spag: '5%',
+    canc: '5%',
+    pagos: '11%',
+    notas: '8%',
+    pedidos: '6%',
+    inicial: '8.5%',
+    debe: '9.5%',
+    favor: '7%',
+  };
+
   return (
     <Document title={`Reporte CxP Proveedores ${filtros.desde} a ${filtros.hasta}`}>
-      <Page size="LETTER" orientation="landscape" style={styles.pageLandscape}>
-        {/* Encabezado repetido en cada página */}
-        <View style={styles.header} fixed>
-          <View style={styles.headerLeft}>
-            <Text style={styles.companyName}>
-              {empresa?.nombre || 'Empresa'}
-            </Text>
-            {empresa?.rfc ? <Text style={styles.metaText}>RFC: {empresa.rfc}</Text> : null}
-            <Text style={styles.title}>Reporte de Cuentas por Pagar por Proveedor</Text>
-            <Text style={styles.metaText}>Periodo: {periodoTexto}</Text>
-            <Text style={styles.metaText}>Filtros: {describirFiltros(filtros)}</Text>
-          </View>
-          <View style={styles.headerRight}>
-            <Text style={styles.metaText}>Generado: {generadoEn}</Text>
-            <Text style={styles.metaText}>Por: {generadoPor || 'Usuario'}</Text>
-            <Text style={styles.metaText}>
-              Proveedores: {proveedoresAll.length}
-            </Text>
-            <Text style={styles.muted}>Monedas separadas (sin conversión)</Text>
-          </View>
+      <Page size="LETTER" orientation="landscape" style={st.paginaHorizontal}>
+        <EncabezadoPdf
+          empresa={empresa?.nombre}
+          titulo="Cuentas por pagar por proveedor"
+          subtitulo={periodoTexto}
+          lineas={[
+            `Filtros: ${describirFiltros(filtros)}`,
+            empresa?.rfc ? `RFC ${empresa.rfc}` : null,
+          ]}
+          meta={[
+            { etiqueta: 'Generado', valor: generadoEn },
+            { etiqueta: 'Por', valor: generadoPor || 'Usuario' },
+            { etiqueta: 'Proveedores', valor: String(proveedoresAll.length) },
+          ]}
+        />
+
+        {/* Resumen por moneda */}
+        <View style={st.tarjetas} wrap={false}>
+          {secciones.map(({ moneda: mon, filas, totales: tot }, i) => (
+            <React.Fragment key={`res-${mon}`}>
+              <TarjetaCifraPdf
+                etiqueta={`Debe al corte ${mon}`}
+                valor={formatearMonedaDe(tot.debe_al_corte || 0, mon)}
+                sub={`${filas.length} ${filas.length === 1 ? 'proveedor' : 'proveedores'}`}
+                acento="violeta"
+              />
+              <TarjetaCifraPdf
+                etiqueta={`Compras ${mon}`}
+                valor={formatearMonedaDe(tot.total_facturado || 0, mon)}
+                sub={`${tot.num_facturas || 0} facturas`}
+              />
+              <TarjetaCifraPdf
+                etiqueta={`Pagos ${mon}`}
+                valor={formatearMonedaDe(tot.total_pagado || 0, mon)}
+                sub={`${tot.num_pagos ?? 0} pagos`}
+                ultima={i === secciones.length - 1}
+              />
+            </React.Fragment>
+          ))}
         </View>
+        <Text style={[st.muted, { marginBottom: 2 }]}>Cada moneda se reporta por separado, sin conversión.</Text>
 
-        {secciones.map(({ moneda: mon, filas, totales: tot }) => {
-          return (
-            <View key={mon} wrap>
-              <Text style={styles.sectionTitle}>
-                Moneda {mon} ({filas.length} {filas.length === 1 ? 'proveedor' : 'proveedores'})
-              </Text>
+        {secciones.map(({ moneda: mon, filas, totales: tot }) => (
+          <View key={mon} wrap>
+            <SeccionPdf
+              titulo={`Proveedores en ${mon}`}
+              detalle={`${filas.length} ${filas.length === 1 ? 'proveedor' : 'proveedores'}`}
+            />
 
-              {/* Encabezado de tabla repetido en saltos de página */}
-              <View style={styles.tableHeader} fixed>
-                <Text style={[styles.cellLeft, { width: '17%' }]}>Proveedor</Text>
-                <Text style={[styles.cellRight, { width: '10%' }]}>Compradas</Text>
-                <Text style={[styles.cellCenter, { width: '4.5%' }]}>Pag.</Text>
-                <Text style={[styles.cellCenter, { width: '4.5%' }]}>Abon.</Text>
-                <Text style={[styles.cellCenter, { width: '4.5%' }]}>S/Pag</Text>
-                <Text style={[styles.cellCenter, { width: '4.5%' }]}>Canc.</Text>
-                <Text style={[styles.cellRight, { width: '11%' }]}>Pagos periodo</Text>
-                <Text style={[styles.cellRight, { width: '8.5%' }]}>Notas créd.</Text>
-                <Text style={[styles.cellCenter, { width: '6.5%' }]}>Pedidos</Text>
-                <Text style={[styles.cellRight, { width: '9.5%' }]}>Saldo inicial</Text>
-                <Text style={[styles.cellRight, { width: '10.5%' }]}>Debe al corte</Text>
-                <Text style={[styles.cellRight, { width: '9%' }]}>Saldo favor</Text>
-              </View>
-
-              {filas.length === 0 ? (
-                <Text style={styles.emptyMsg}>Sin movimientos en {mon} para el periodo seleccionado.</Text>
-              ) : (
-                filas.map((p, idx) => (
-                  <View
-                    key={`${p.proveedor_id}-${mon}`}
-                    style={[styles.tableRow, idx % 2 === 1 ? styles.tableRowAlt : {}]}
-                    wrap={false}
-                  >
-                    <View style={[styles.cellLeft, { width: '17%' }]}>
-                      <Text style={styles.bold}>{p.proveedor}</Text>
-                      {p.rfc ? <Text style={styles.muted}>{p.rfc}</Text> : null}
-                    </View>
-                    <View style={[styles.cellRight, { width: '10%' }]}>
-                      <Text>{p.num_facturas || 0} fac.</Text>
-                      <Text style={styles.muted}>{formatearMonedaDe(p.total_facturado || 0, mon)}</Text>
-                    </View>
-                    <Text style={[styles.cellCenter, { width: '4.5%' }]}>{p.facturas_pagadas ?? 0}</Text>
-                    <Text style={[styles.cellCenter, { width: '4.5%' }]}>{p.facturas_con_abono ?? 0}</Text>
-                    <Text style={[styles.cellCenter, { width: '4.5%' }]}>{p.facturas_sin_pagar ?? 0}</Text>
-                    <Text style={[styles.cellCenter, { width: '4.5%' }]}>{p.facturas_canceladas ?? 0}</Text>
-                    <View style={[styles.cellRight, { width: '11%' }]}>
-                      <Text>{p.num_pagos ?? 0} pag.</Text>
-                      <Text style={styles.muted}>{formatearMonedaDe(p.total_pagado || 0, mon)}</Text>
-                    </View>
-                    <View style={[styles.cellRight, { width: '8.5%' }]}>
-                      <Text>{p.num_notas_credito ?? 0}</Text>
-                      <Text style={styles.muted}>
-                        {(p.total_notas_credito || 0) > 0 ? formatearMonedaDe(p.total_notas_credito, mon) : '—'}
-                      </Text>
-                    </View>
-                    <Text style={[styles.cellCenter, { width: '6.5%' }]}>{p.pedidos}</Text>
-                    <Text style={[styles.cellRight, { width: '9.5%' }]}>
-                      {formatearMonedaDe(p.saldo_inicial || 0, mon)}
-                    </Text>
-                    <Text style={[styles.cellRight, styles.bold, { width: '10.5%' }]}>
-                      {formatearMonedaDe(p.debe_al_corte, mon)}
-                    </Text>
-                    <Text style={[styles.cellRight, { width: '9%' }]}>
-                      {(p.saldo_a_favor || 0) > 0 ? formatearMonedaDe(p.saldo_a_favor, mon) : '—'}
-                    </Text>
-                  </View>
-                ))
-              )}
-
-              {/* Fila de totales */}
-              <View style={styles.tableTotal} wrap={false}>
-                <Text style={[styles.cellLeft, { width: '17%' }]}>TOTAL {mon}</Text>
-                <View style={[styles.cellRight, { width: '10%' }]}>
-                  <Text>{tot.num_facturas || 0} fac.</Text>
-                  <Text>{formatearMonedaDe(tot.total_facturado || 0, mon)}</Text>
-                </View>
-                <Text style={[styles.cellCenter, { width: '4.5%' }]}>{tot.facturas_pagadas ?? 0}</Text>
-                <Text style={[styles.cellCenter, { width: '4.5%' }]}>{tot.facturas_con_abono ?? 0}</Text>
-                <Text style={[styles.cellCenter, { width: '4.5%' }]}>{tot.facturas_sin_pagar ?? 0}</Text>
-                <Text style={[styles.cellCenter, { width: '4.5%' }]}>{tot.facturas_canceladas ?? 0}</Text>
-                <View style={[styles.cellRight, { width: '11%' }]}>
-                  <Text>{tot.num_pagos ?? 0} pag.</Text>
-                  <Text>{formatearMonedaDe(tot.total_pagado || 0, mon)}</Text>
-                </View>
-                <View style={[styles.cellRight, { width: '8.5%' }]}>
-                  <Text>{tot.num_notas_credito ?? 0}</Text>
-                  <Text>{formatearMonedaDe(tot.total_notas_credito || 0, mon)}</Text>
-                </View>
-                <Text style={[styles.cellCenter, { width: '6.5%' }]}>{tot.pedidos}</Text>
-                <Text style={[styles.cellRight, { width: '9.5%' }]}>
-                  {formatearMonedaDe(tot.saldo_inicial || 0, mon)}
-                </Text>
-                <Text style={[styles.cellRight, { width: '10.5%' }]}>
-                  {formatearMonedaDe(tot.debe_al_corte, mon)}
-                </Text>
-                <Text style={[styles.cellRight, { width: '9%' }]}>
-                  {formatearMonedaDe(tot.saldo_a_favor || 0, mon)}
-                </Text>
-              </View>
+            <View style={st.thFila} fixed>
+              <Th ancho={W.prov}>Proveedor</Th>
+              <Th ancho={W.compradas} al="der">Compradas</Th>
+              <Th ancho={W.pag} al="centro">Pag.</Th>
+              <Th ancho={W.abon} al="centro">Abon.</Th>
+              <Th ancho={W.spag} al="centro">S/pag</Th>
+              <Th ancho={W.canc} al="centro">Canc.</Th>
+              <Th ancho={W.pagos} al="der">Pagos periodo</Th>
+              <Th ancho={W.notas} al="der">Notas créd.</Th>
+              <Th ancho={W.pedidos} al="centro">Ped.</Th>
+              <Th ancho={W.inicial} al="der">Saldo inicial</Th>
+              <Th ancho={W.debe} al="der">Debe al corte</Th>
+              <Th ancho={W.favor} al="der">A favor</Th>
             </View>
-          );
-        })}
 
-        {/* Pie de página con numeración */}
-        <View style={styles.footer} fixed>
-          <Text>
-            {empresa?.nombre || 'Empresa'} · Reporte de Cuentas por Pagar ({periodoTexto})
-          </Text>
-          <Text render={({ pageNumber, totalPages }) => `Página ${pageNumber} de ${totalPages}`} />
-        </View>
+            {filas.length === 0 ? (
+              <Text style={st.vacio}>Sin movimientos en {mon} para el periodo seleccionado.</Text>
+            ) : (
+              filas.map((p) => (
+                <View key={`${p.proveedor_id}-${mon}`} style={st.tdFila} wrap={false}>
+                  <View style={[st.izq, { width: W.prov }]}>
+                    <Text style={st.medio}>{p.proveedor}</Text>
+                    {p.rfc ? <Text style={[st.mono, st.muted]}>{p.rfc}</Text> : null}
+                  </View>
+                  <CeldaCifra
+                    ancho={W.compradas}
+                    valor={formatearMonedaDe(p.total_facturado || 0, mon)}
+                    sub={`${p.num_facturas || 0} fact.`}
+                  />
+                  <CeldaCifra ancho={W.pag} al="centro" valor={String(p.facturas_pagadas ?? 0)} />
+                  <CeldaCifra ancho={W.abon} al="centro" valor={String(p.facturas_con_abono ?? 0)} />
+                  <CeldaCifra ancho={W.spag} al="centro" valor={String(p.facturas_sin_pagar ?? 0)} />
+                  <CeldaCifra ancho={W.canc} al="centro" valor={String(p.facturas_canceladas ?? 0)} />
+                  <CeldaCifra
+                    ancho={W.pagos}
+                    valor={formatearMonedaDe(p.total_pagado || 0, mon)}
+                    sub={`${p.num_pagos ?? 0} pagos`}
+                  />
+                  <CeldaCifra
+                    ancho={W.notas}
+                    valor={(p.total_notas_credito || 0) > 0 ? formatearMonedaDe(p.total_notas_credito, mon) : guion}
+                    sub={(p.num_notas_credito ?? 0) > 0 ? `${p.num_notas_credito} ${p.num_notas_credito === 1 ? 'nota' : 'notas'}` : null}
+                  />
+                  <CeldaCifra ancho={W.pedidos} al="centro" valor={String(p.pedidos ?? 0)} />
+                  <CeldaCifra ancho={W.inicial} valor={formatearMonedaDe(p.saldo_inicial || 0, mon)} />
+                  <CeldaCifra ancho={W.debe} valor={formatearMonedaDe(p.debe_al_corte, mon)} fuerte />
+                  <CeldaCifra
+                    ancho={W.favor}
+                    valor={(p.saldo_a_favor || 0) > 0 ? formatearMonedaDe(p.saldo_a_favor, mon) : guion}
+                  />
+                </View>
+              ))
+            )}
+
+            {/* Totales */}
+            <View style={st.totalFila} wrap={false}>
+              <Text style={[st.th, st.izq, { width: W.prov, color: COLOR.texto }]}>Total {mon}</Text>
+              <CeldaCifra
+                ancho={W.compradas}
+                valor={formatearMonedaDe(tot.total_facturado || 0, mon)}
+                sub={`${tot.num_facturas || 0} fact.`}
+                fuerte
+              />
+              <CeldaCifra ancho={W.pag} al="centro" valor={String(tot.facturas_pagadas ?? 0)} fuerte />
+              <CeldaCifra ancho={W.abon} al="centro" valor={String(tot.facturas_con_abono ?? 0)} fuerte />
+              <CeldaCifra ancho={W.spag} al="centro" valor={String(tot.facturas_sin_pagar ?? 0)} fuerte />
+              <CeldaCifra ancho={W.canc} al="centro" valor={String(tot.facturas_canceladas ?? 0)} fuerte />
+              <CeldaCifra
+                ancho={W.pagos}
+                valor={formatearMonedaDe(tot.total_pagado || 0, mon)}
+                sub={`${tot.num_pagos ?? 0} pagos`}
+                fuerte
+              />
+              <CeldaCifra ancho={W.notas} valor={formatearMonedaDe(tot.total_notas_credito || 0, mon)} fuerte />
+              <CeldaCifra ancho={W.pedidos} al="centro" valor={String(tot.pedidos ?? 0)} fuerte />
+              <CeldaCifra ancho={W.inicial} valor={formatearMonedaDe(tot.saldo_inicial || 0, mon)} fuerte />
+              <CeldaCifra ancho={W.debe} valor={formatearMonedaDe(tot.debe_al_corte, mon)} fuerte />
+              <CeldaCifra ancho={W.favor} valor={formatearMonedaDe(tot.saldo_a_favor || 0, mon)} fuerte />
+            </View>
+          </View>
+        ))}
+
+        <PiePdf texto={`${empresa?.nombre || 'Empresa'} · Cuentas por pagar · ${periodoTexto}`} />
       </Page>
     </Document>
   );
@@ -362,69 +289,58 @@ export function CxpReporteProveedorPDF({
   const { facturas, pagos, pedidos, notas, devoluciones } = datos;
   const periodoTexto = etiquetaPeriodoConFechas(filtros.periodo, filtros.desde, filtros.hasta);
 
+  const meta = [
+    { etiqueta: 'Generado', valor: generadoEn },
+    { etiqueta: 'Por', valor: generadoPor || 'Usuario' },
+    { etiqueta: 'Crédito', valor: `${prov.dias_credito ?? 0} días` },
+  ];
+  if (detalle?.facturas_canceladas > 0) {
+    meta.push({ etiqueta: 'Canceladas', valor: String(detalle.facturas_canceladas) });
+  }
+
   return (
     <Document title={`CxP ${prov.nombre || 'Proveedor'} ${filtros.desde} a ${filtros.hasta}`}>
-      <Page size="LETTER" orientation="portrait" style={styles.pagePortrait}>
-        {/* Encabezado */}
-        <View style={styles.header} fixed>
-          <View style={styles.headerLeft}>
-            <Text style={styles.companyName}>{empresa?.nombre || 'Empresa'}</Text>
-            {empresa?.rfc ? <Text style={styles.metaText}>RFC: {empresa.rfc}</Text> : null}
-            <Text style={styles.title}>Estado de Cuenta de Proveedor</Text>
-            <Text style={styles.metaText}>
-              Proveedor: {prov.nombre || 'Proveedor'}
-              {prov.rfc ? ` · RFC: ${prov.rfc}` : ''}
-              {` · Crédito: ${prov.dias_credito ?? 0} días`}
-            </Text>
-            <Text style={styles.metaText}>Periodo: {periodoTexto}</Text>
-            <Text style={styles.metaText}>Filtros: {describirFiltros(filtros)}</Text>
-          </View>
-          <View style={styles.headerRight}>
-            <Text style={styles.metaText}>Generado: {generadoEn}</Text>
-            <Text style={styles.metaText}>Por: {generadoPor || 'Usuario'}</Text>
-            {detalle?.facturas_canceladas > 0 ? (
-              <Text style={styles.muted}>Canceladas en periodo: {detalle.facturas_canceladas}</Text>
-            ) : null}
-          </View>
-        </View>
+      <Page size="LETTER" orientation="portrait" style={st.paginaVertical}>
+        <EncabezadoPdf
+          empresa={empresa?.nombre}
+          titulo={prov.nombre || 'Proveedor'}
+          subtitulo={`Estado de cuenta de proveedor · ${periodoTexto}`}
+          lineas={[
+            prov.rfc ? `RFC ${prov.rfc}` : null,
+            `Filtros: ${describirFiltros(filtros)}`,
+          ]}
+          meta={meta}
+        />
 
-        {/* Resumen de cifras por moneda */}
+        {/* Resumen por moneda */}
         {datos.resumen.map((r) => {
           const mon = r.moneda;
           return (
             <View key={`res-${mon}`} wrap={false}>
-              <Text style={styles.sectionTitle}>Resumen {mon}</Text>
-              <View style={styles.summaryGrid}>
-                <View style={styles.summaryCard}>
-                  <Text style={styles.summaryLabel}>Facturas compradas</Text>
-                  <Text style={styles.summaryValue}>{r.num_facturas}</Text>
-                  <Text style={styles.muted}>
-                    {formatearMonedaDe(r.total_facturado || 0, mon)}
-                  </Text>
-                </View>
-                <View style={styles.summaryCard}>
-                  <Text style={styles.summaryLabel}>Pag. / Abono / Sin pagar</Text>
-                  <Text style={styles.summaryValue}>
-                    {r.facturas_pagadas} / {r.facturas_con_abono} / {r.facturas_sin_pagar}
-                  </Text>
-                  <Text style={styles.muted}>Canceladas: {r.facturas_canceladas}</Text>
-                </View>
-                <View style={styles.summaryCard}>
-                  <Text style={styles.summaryLabel}>Pagos en periodo ({r.num_pagos})</Text>
-                  <Text style={styles.summaryValue}>{formatearMonedaDe(r.total_pagado || 0, mon)}</Text>
-                  <Text style={styles.muted}>
-                    Notas ({r.num_notas_credito}): {formatearMonedaDe(r.total_notas_credito || 0, mon)}
-                  </Text>
-                </View>
-                <View style={styles.summaryCard}>
-                  <Text style={styles.summaryLabel}>Debe al corte</Text>
-                  <Text style={styles.summaryValue}>
-                    {formatearMonedaDe(r.debe_al_corte, mon)}
-                  </Text>
-                  <Text style={styles.muted}>
-                    Inicial: {formatearMonedaDe(r.saldo_inicial || 0, mon)} · Favor: {formatearMonedaDe(r.saldo_a_favor || 0, mon)}
-                  </Text>
-                </View>
+              <SeccionPdf titulo={`Resumen ${mon}`} />
+              <View style={st.tarjetas}>
+                <TarjetaCifraPdf
+                  etiqueta="Debe al corte"
+                  valor={formatearMonedaDe(r.debe_al_corte, mon)}
+                  sub={`Inicial ${formatearMonedaDe(r.saldo_inicial || 0, mon)} · A favor ${formatearMonedaDe(r.saldo_a_favor || 0, mon)}`}
+                  acento="violeta"
+                />
+                <TarjetaCifraPdf
+                  etiqueta="Compras"
+                  valor={formatearMonedaDe(r.total_facturado || 0, mon)}
+                  sub={`${r.num_facturas} facturas`}
+                />
+                <TarjetaCifraPdf
+                  etiqueta="Pagos en periodo"
+                  valor={formatearMonedaDe(r.total_pagado || 0, mon)}
+                  sub={`${r.num_pagos} pagos · Notas ${formatearMonedaDe(r.total_notas_credito || 0, mon)}`}
+                />
+                <TarjetaCifraPdf
+                  etiqueta="Pagadas / abono / sin pagar"
+                  valor={`${r.facturas_pagadas} / ${r.facturas_con_abono} / ${r.facturas_sin_pagar}`}
+                  sub={`Canceladas: ${r.facturas_canceladas}`}
+                  ultima
+                />
               </View>
             </View>
           );
@@ -432,48 +348,34 @@ export function CxpReporteProveedorPDF({
 
         {/* Facturas del periodo */}
         <View wrap>
-          <Text style={styles.sectionTitle}>Facturas del periodo ({facturas.length})</Text>
-          <View style={styles.tableHeader} fixed>
-            <Text style={[styles.cellLeft, { width: '13%' }]}>Folio</Text>
-            <Text style={[styles.cellLeft, { width: '21%' }]}>UUID</Text>
-            <Text style={[styles.cellCenter, { width: '11%' }]}>Emisión</Text>
-            <Text style={[styles.cellCenter, { width: '11%' }]}>Vence</Text>
-            <Text style={[styles.cellRight, { width: '11%' }]}>Importe</Text>
-            <Text style={[styles.cellRight, { width: '11%' }]}>Pagado</Text>
-            <Text style={[styles.cellRight, { width: '11%' }]}>Saldo</Text>
-            <Text style={[styles.cellCenter, { width: '11%' }]}>Estado</Text>
+          <SeccionPdf titulo="Facturas del periodo" detalle={`${facturas.length}`} />
+          <View style={st.thFila} fixed>
+            <Th ancho="10%">Folio</Th>
+            <Th ancho="17%">UUID</Th>
+            <Th ancho="11.5%" al="centro">Emisión</Th>
+            <Th ancho="11.5%" al="centro">Vence</Th>
+            <Th ancho="12%" al="der">Importe</Th>
+            <Th ancho="12%" al="der">Pagado</Th>
+            <Th ancho="12%" al="der">Saldo</Th>
+            <Th ancho="14%" al="centro">Estado</Th>
           </View>
           {facturas.length === 0 ? (
-            <Text style={styles.emptyMsg}>Sin facturas emitidas en el periodo.</Text>
+            <Text style={st.vacio}>Sin facturas emitidas en el periodo.</Text>
           ) : (
-            facturas.map((f, idx) => (
-              <View
-                key={f.id}
-                style={[styles.tableRow, idx % 2 === 1 ? styles.tableRowAlt : {}]}
-                wrap={false}
-              >
-                <Text style={[styles.cellLeft, styles.bold, { width: '13%' }]}>{f.folio || '—'}</Text>
-                <Text style={[styles.cellLeft, styles.muted, { width: '21%' }]}>
-                  {f.uuid_fiscal ? String(f.uuid_fiscal).slice(0, 22) : 'Sin UUID'}
+            facturas.map((f) => (
+              <View key={f.id} style={st.tdFila} wrap={false}>
+                <Text style={[st.mono, st.izq, { width: '10%', fontWeight: 500 }]}>{f.folio || guion}</Text>
+                <Text style={[st.mono, st.muted, st.izq, { width: '17%', fontSize: 5.8 }]}>
+                  {f.uuid_fiscal ? String(f.uuid_fiscal).slice(0, 22).toUpperCase() : 'SIN UUID'}
                 </Text>
-                <Text style={[styles.cellCenter, { width: '11%' }]}>
-                  {formatearFechaCortaCxp(f.emision)}
-                </Text>
-                <Text style={[styles.cellCenter, { width: '11%' }]}>
-                  {formatearFechaCortaCxp(f.vencimiento)}
-                </Text>
-                <Text style={[styles.cellRight, { width: '11%' }]}>
-                  {formatearMonedaDe(f.importe || 0, f.moneda || 'MXN')}
-                </Text>
-                <Text style={[styles.cellRight, { width: '11%' }]}>
-                  {formatearMonedaDe(f.pagado || 0, f.moneda || 'MXN')}
-                </Text>
-                <Text style={[styles.cellRight, styles.bold, { width: '11%' }]}>
-                  {formatearMonedaDe(f.saldo || 0, f.moneda || 'MXN')}
-                </Text>
-                <Text style={[styles.cellCenter, { width: '11%' }]}>
-                  {f.estado}
-                </Text>
+                <Text style={[st.mono, st.centro, { width: '11.5%' }]}>{fecha(f.emision)}</Text>
+                <Text style={[st.mono, st.centro, { width: '11.5%' }]}>{fecha(f.vencimiento)}</Text>
+                <CeldaCifra ancho="12%" valor={formatearMonedaDe(f.importe || 0, f.moneda || 'MXN')} />
+                <CeldaCifra ancho="12%" valor={formatearMonedaDe(f.pagado || 0, f.moneda || 'MXN')} />
+                <CeldaCifra ancho="12%" valor={formatearMonedaDe(f.saldo || 0, f.moneda || 'MXN')} fuerte />
+                <View style={{ width: '14%' }}>
+                  <PastillaPdf texto={f.estado || guion} acento={acentoEstado(f.estado)} />
+                </View>
               </View>
             ))
           )}
@@ -481,34 +383,26 @@ export function CxpReporteProveedorPDF({
 
         {/* Pagos del periodo */}
         <View wrap>
-          <Text style={styles.sectionTitle}>Pagos del periodo ({pagos.length})</Text>
-          <View style={styles.tableHeader} fixed>
-            <Text style={[styles.cellCenter, { width: '12%' }]}>Fecha</Text>
-            <Text style={[styles.cellRight, { width: '14%' }]}>Monto</Text>
-            <Text style={[styles.cellCenter, { width: '13%' }]}>Método</Text>
-            <Text style={[styles.cellLeft, { width: '16%' }]}>Referencia</Text>
-            <Text style={[styles.cellLeft, { width: '15%' }]}>Recibió</Text>
-            <Text style={[styles.cellLeft, { width: '30%' }]}>Aplicado a facturas</Text>
+          <SeccionPdf titulo="Pagos del periodo" detalle={`${pagos.length}`} />
+          <View style={st.thFila} fixed>
+            <Th ancho="11%" al="centro">Fecha</Th>
+            <Th ancho="14%" al="der">Monto</Th>
+            <Th ancho="13%" al="centro">Método</Th>
+            <Th ancho="16%">Referencia</Th>
+            <Th ancho="15%">Recibió</Th>
+            <Th ancho="31%">Aplicado a facturas</Th>
           </View>
           {pagos.length === 0 ? (
-            <Text style={styles.emptyMsg}>Sin pagos registrados en el periodo.</Text>
+            <Text style={st.vacio}>Sin pagos registrados en el periodo.</Text>
           ) : (
-            pagos.map((p, idx) => (
-              <View
-                key={p.id}
-                style={[styles.tableRow, idx % 2 === 1 ? styles.tableRowAlt : {}]}
-                wrap={false}
-              >
-                <Text style={[styles.cellCenter, { width: '12%' }]}>
-                  {formatearFechaCortaCxp(p.fecha)}
-                </Text>
-                <Text style={[styles.cellRight, styles.bold, { width: '14%' }]}>
-                  {formatearMonedaDe(p.monto || 0, p.moneda || 'MXN')}
-                </Text>
-                <Text style={[styles.cellCenter, { width: '13%' }]}>{p.metodo}</Text>
-                <Text style={[styles.cellLeft, { width: '16%' }]}>{p.referencia}</Text>
-                <Text style={[styles.cellLeft, { width: '15%' }]}>{p.recibio}</Text>
-                <Text style={[styles.cellLeft, styles.muted, { width: '30%' }]}>{p.aplicado}</Text>
+            pagos.map((p) => (
+              <View key={p.id} style={st.tdFila} wrap={false}>
+                <Text style={[st.mono, st.centro, { width: '11%' }]}>{fecha(p.fecha)}</Text>
+                <CeldaCifra ancho="14%" valor={formatearMonedaDe(p.monto || 0, p.moneda || 'MXN')} fuerte />
+                <Text style={[st.centro, { width: '13%' }]}>{p.metodo}</Text>
+                <Text style={[st.izq, { width: '16%' }]}>{p.referencia}</Text>
+                <Text style={[st.izq, { width: '15%' }]}>{p.recibio}</Text>
+                <Text style={[st.izq, st.sec, { width: '31%', fontSize: 7 }]}>{p.aplicado}</Text>
               </View>
             ))
           )}
@@ -516,30 +410,26 @@ export function CxpReporteProveedorPDF({
 
         {/* Pedidos (órdenes de compra) del periodo */}
         <View wrap>
-          <Text style={styles.sectionTitle}>Pedidos (órdenes de compra) del periodo ({pedidos.length})</Text>
-          <View style={styles.tableHeader} fixed>
-            <Text style={[styles.cellLeft, { width: '14%' }]}>Folio</Text>
-            <Text style={[styles.cellCenter, { width: '12%' }]}>Fecha</Text>
-            <Text style={[styles.cellCenter, { width: '12%' }]}>Estado</Text>
-            <Text style={[styles.cellLeft, { width: '37%' }]}>Partidas</Text>
-            <Text style={[styles.cellLeft, { width: '25%' }]}>Facturas ligadas</Text>
+          <SeccionPdf titulo="Pedidos (órdenes de compra)" detalle={`${pedidos.length}`} />
+          <View style={st.thFila} fixed>
+            <Th ancho="14%">Folio</Th>
+            <Th ancho="11%" al="centro">Fecha</Th>
+            <Th ancho="13%" al="centro">Estado</Th>
+            <Th ancho="37%">Partidas</Th>
+            <Th ancho="25%">Facturas ligadas</Th>
           </View>
           {pedidos.length === 0 ? (
-            <Text style={styles.emptyMsg}>Sin pedidos registrados en el periodo.</Text>
+            <Text style={st.vacio}>Sin pedidos registrados en el periodo.</Text>
           ) : (
-            pedidos.map((ped, idx) => (
-              <View
-                key={ped.id}
-                style={[styles.tableRow, idx % 2 === 1 ? styles.tableRowAlt : {}]}
-                wrap={false}
-              >
-                <Text style={[styles.cellLeft, styles.bold, { width: '14%' }]}>{ped.folio}</Text>
-                <Text style={[styles.cellCenter, { width: '12%' }]}>
-                  {formatearFechaCortaCxp(ped.fecha)}
-                </Text>
-                <Text style={[styles.cellCenter, { width: '12%' }]}>{ped.estado}</Text>
-                <Text style={[styles.cellLeft, styles.muted, { width: '37%' }]}>{ped.partidas}</Text>
-                <Text style={[styles.cellLeft, styles.muted, { width: '25%' }]}>{ped.facturas}</Text>
+            pedidos.map((ped) => (
+              <View key={ped.id} style={st.tdFila} wrap={false}>
+                <Text style={[st.mono, st.izq, { width: '14%', fontWeight: 500 }]}>{ped.folio}</Text>
+                <Text style={[st.mono, st.centro, { width: '11%' }]}>{fecha(ped.fecha)}</Text>
+                <View style={{ width: '13%' }}>
+                  <PastillaPdf texto={ped.estado || guion} acento={acentoEstado(ped.estado)} />
+                </View>
+                <Text style={[st.izq, st.sec, { width: '37%', fontSize: 7 }]}>{ped.partidas}</Text>
+                <Text style={[st.izq, st.sec, { width: '25%', fontSize: 7 }]}>{ped.facturas}</Text>
               </View>
             ))
           )}
@@ -547,67 +437,48 @@ export function CxpReporteProveedorPDF({
 
         {/* Notas de crédito y devoluciones */}
         <View wrap>
-          <Text style={styles.sectionTitle}>
-            Notas de crédito ({notas.length}) y Devoluciones ({devoluciones.length})
-          </Text>
+          <SeccionPdf
+            titulo="Notas de crédito y devoluciones"
+            detalle={`${notas.length} ${notas.length === 1 ? 'nota' : 'notas'} · ${devoluciones.length} ${devoluciones.length === 1 ? 'devolución' : 'devoluciones'}`}
+          />
           {notas.length === 0 && devoluciones.length === 0 ? (
-            <Text style={styles.emptyMsg}>Sin notas de crédito ni devoluciones en el periodo.</Text>
+            <Text style={st.vacio}>Sin notas de crédito ni devoluciones en el periodo.</Text>
           ) : (
             <>
               {notas.length > 0 && (
                 <View wrap>
-                  <View style={styles.tableHeader} fixed>
-                    <Text style={[styles.cellCenter, { width: '14%' }]}>Fecha</Text>
-                    <Text style={[styles.cellLeft, { width: '16%' }]}>Folio / Tipo</Text>
-                    <Text style={[styles.cellLeft, { width: '48%' }]}>Motivo / UUID</Text>
-                    <Text style={[styles.cellRight, { width: '22%' }]}>Importe</Text>
+                  <View style={st.thFila} fixed>
+                    <Th ancho="13%" al="centro">Fecha</Th>
+                    <Th ancho="17%">Folio / tipo</Th>
+                    <Th ancho="48%">Motivo / UUID</Th>
+                    <Th ancho="22%" al="der">Importe</Th>
                   </View>
-                  {notas.map((nc, idx) => (
-                    <View
-                      key={nc.id}
-                      style={[styles.tableRow, idx % 2 === 1 ? styles.tableRowAlt : {}]}
-                      wrap={false}
-                    >
-                      <Text style={[styles.cellCenter, { width: '14%' }]}>
-                        {formatearFechaCortaCxp(nc.fecha)}
-                      </Text>
-                      <Text style={[styles.cellLeft, { width: '16%' }]}>
-                        {nc.folio}
-                      </Text>
-                      <Text style={[styles.cellLeft, styles.muted, { width: '48%' }]}>
-                        {nc.motivo}
-                      </Text>
-                      <Text style={[styles.cellRight, styles.bold, { width: '22%' }]}>
-                        {formatearMonedaDe(nc.importe || 0, nc.moneda || 'MXN')}
-                      </Text>
+                  {notas.map((nc) => (
+                    <View key={nc.id} style={st.tdFila} wrap={false}>
+                      <Text style={[st.mono, st.centro, { width: '13%' }]}>{fecha(nc.fecha)}</Text>
+                      <Text style={[st.izq, { width: '17%' }]}>{nc.folio}</Text>
+                      <Text style={[st.izq, st.sec, { width: '48%', fontSize: 7 }]}>{nc.motivo}</Text>
+                      <CeldaCifra ancho="22%" valor={formatearMonedaDe(nc.importe || 0, nc.moneda || 'MXN')} fuerte />
                     </View>
                   ))}
                 </View>
               )}
               {devoluciones.length > 0 && (
-                <View wrap>
-                  <View style={[styles.tableHeader, { marginTop: 4 }]} fixed>
-                    <Text style={[styles.cellCenter, { width: '14%' }]}>Fecha</Text>
-                    <Text style={[styles.cellCenter, { width: '18%' }]}>Estado</Text>
-                    <Text style={[styles.cellLeft, { width: '46%' }]}>Descripción devolución</Text>
-                    <Text style={[styles.cellRight, { width: '22%' }]}>Importe</Text>
+                <View wrap style={{ marginTop: 6 }}>
+                  <View style={st.thFila} fixed>
+                    <Th ancho="13%" al="centro">Fecha</Th>
+                    <Th ancho="17%" al="centro">Estado</Th>
+                    <Th ancho="48%">Descripción de la devolución</Th>
+                    <Th ancho="22%" al="der">Importe</Th>
                   </View>
-                  {devoluciones.map((dv, idx) => (
-                    <View
-                      key={dv.id}
-                      style={[styles.tableRow, idx % 2 === 1 ? styles.tableRowAlt : {}]}
-                      wrap={false}
-                    >
-                      <Text style={[styles.cellCenter, { width: '14%' }]}>
-                        {formatearFechaCortaCxp(dv.fecha)}
-                      </Text>
-                      <Text style={[styles.cellCenter, { width: '18%' }]}>{dv.estado}</Text>
-                      <Text style={[styles.cellLeft, styles.muted, { width: '46%' }]}>
-                        {dv.descripcion}
-                      </Text>
-                      <Text style={[styles.cellRight, styles.bold, { width: '22%' }]}>
-                        {formatearMonedaDe(dv.importe || 0, dv.moneda || 'MXN')}
-                      </Text>
+                  {devoluciones.map((dv) => (
+                    <View key={dv.id} style={st.tdFila} wrap={false}>
+                      <Text style={[st.mono, st.centro, { width: '13%' }]}>{fecha(dv.fecha)}</Text>
+                      <View style={{ width: '17%' }}>
+                        <PastillaPdf texto={dv.estado || guion} acento={acentoEstado(dv.estado)} />
+                      </View>
+                      <Text style={[st.izq, st.sec, { width: '48%', fontSize: 7 }]}>{dv.descripcion}</Text>
+                      <CeldaCifra ancho="22%" valor={formatearMonedaDe(dv.importe || 0, dv.moneda || 'MXN')} fuerte />
                     </View>
                   ))}
                 </View>
@@ -617,61 +488,39 @@ export function CxpReporteProveedorPDF({
         </View>
 
         {/* Movimientos cronológicos por moneda, terminando en Debe al corte */}
-        {datos.movimientos.map(({ moneda: mon, filas: movs, debe_al_corte: saldoCorte }) => {
-          return (
-            <View key={`movs-${mon}`} wrap>
-              <Text style={styles.sectionTitle} minPresenceAhead={50}>Movimientos en orden de fecha ({mon})</Text>
-              <View style={styles.tableHeader} fixed={movs.length > 15}>
-                <Text style={[styles.cellCenter, { width: '13%' }]}>Fecha</Text>
-                <Text style={[styles.cellLeft, { width: '17%' }]}>Referencia</Text>
-                <Text style={[styles.cellLeft, { width: '34%' }]}>Concepto</Text>
-                <Text style={[styles.cellRight, { width: '12%' }]}>Cargo (+)</Text>
-                <Text style={[styles.cellRight, { width: '12%' }]}>Abono (-)</Text>
-                <Text style={[styles.cellRight, { width: '12%' }]}>Saldo</Text>
-              </View>
-              {movs.length === 0 ? (
-                <Text style={styles.emptyMsg}>Sin movimientos en {mon}.</Text>
-              ) : (
-                movs.map((mv, idx) => (
-                  <View
-                    key={`${mon}-${idx}`}
-                    style={[styles.tableRow, idx % 2 === 1 ? styles.tableRowAlt : {}]}
-                    wrap={false}
-                  >
-                    <Text style={[styles.cellCenter, { width: '13%' }]}>
-                      {formatearFechaCortaCxp(mv.fecha)}
-                    </Text>
-                    <Text style={[styles.cellLeft, { width: '17%' }]}>{mv.referencia}</Text>
-                    <Text style={[styles.cellLeft, { width: '34%' }]}>{mv.concepto}</Text>
-                    <Text style={[styles.cellRight, { width: '12%' }]}>
-                      {mv.cargo > 0 ? formatearMonedaDe(mv.cargo, mon) : '—'}
-                    </Text>
-                    <Text style={[styles.cellRight, { width: '12%' }]}>
-                      {mv.abono > 0 ? formatearMonedaDe(mv.abono, mon) : '—'}
-                    </Text>
-                    <Text style={[styles.cellRight, styles.bold, { width: '12%' }]}>
-                      {formatearMonedaDe(mv.saldo, mon)}
-                    </Text>
-                  </View>
-                ))
-              )}
-              <View style={styles.tableTotal} wrap={false}>
-                <Text style={[styles.cellLeft, { width: '88%' }]}>DEBE AL CORTE ({mon})</Text>
-                <Text style={[styles.cellRight, { width: '12%' }]}>
-                  {formatearMonedaDe(saldoCorte, mon)}
-                </Text>
-              </View>
+        {datos.movimientos.map(({ moneda: mon, filas: movs, debe_al_corte: saldoCorte }) => (
+          <View key={`movs-${mon}`} wrap>
+            <SeccionPdf titulo={`Movimientos en orden de fecha (${mon})`} detalle={`${movs.length}`} minPresenceAhead={60} />
+            <View style={st.thFila} fixed={movs.length > 15}>
+              <Th ancho="12%" al="centro">Fecha</Th>
+              <Th ancho="17%">Referencia</Th>
+              <Th ancho="35%">Concepto</Th>
+              <Th ancho="12%" al="der">Cargo (+)</Th>
+              <Th ancho="12%" al="der">Abono (−)</Th>
+              <Th ancho="12%" al="der">Saldo</Th>
             </View>
-          );
-        })}
+            {movs.length === 0 ? (
+              <Text style={st.vacio}>Sin movimientos en {mon}.</Text>
+            ) : (
+              movs.map((mv, idx) => (
+                <View key={`${mon}-${idx}`} style={st.tdFila} wrap={false}>
+                  <Text style={[st.mono, st.centro, { width: '12%' }]}>{fecha(mv.fecha)}</Text>
+                  <Text style={[st.mono, st.izq, { width: '17%' }]}>{String(mv.referencia || guion).toUpperCase()}</Text>
+                  <Text style={[st.izq, { width: '35%' }]}>{mv.concepto}</Text>
+                  <CeldaCifra ancho="12%" valor={mv.cargo > 0 ? formatearMonedaDe(mv.cargo, mon) : guion} />
+                  <CeldaCifra ancho="12%" valor={mv.abono > 0 ? formatearMonedaDe(mv.abono, mon) : guion} />
+                  <CeldaCifra ancho="12%" valor={formatearMonedaDe(mv.saldo, mon)} fuerte />
+                </View>
+              ))
+            )}
+            <View style={st.totalFila} wrap={false}>
+              <Text style={[st.th, st.izq, { width: '88%', color: COLOR.texto }]}>Debe al corte ({mon})</Text>
+              <CeldaCifra ancho="12%" valor={formatearMonedaDe(saldoCorte, mon)} fuerte />
+            </View>
+          </View>
+        ))}
 
-        {/* Pie de página */}
-        <View style={styles.footer} fixed>
-          <Text>
-            {empresa?.nombre || 'Empresa'} · {prov.nombre || 'Proveedor'} ({periodoTexto})
-          </Text>
-          <Text render={({ pageNumber, totalPages }) => `Página ${pageNumber} de ${totalPages}`} />
-        </View>
+        <PiePdf texto={`${empresa?.nombre || 'Empresa'} · ${prov.nombre || 'Proveedor'} · ${periodoTexto}`} />
       </Page>
     </Document>
   );
