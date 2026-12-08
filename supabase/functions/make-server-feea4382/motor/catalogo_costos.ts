@@ -605,7 +605,7 @@ export async function obtenerParametrosCosteo(
     .from("parametros_costeo")
     .select("clave, valor")
     .eq("organizacion_id", orgId)
-    .in("clave", ["indirectos_pct", "utilidad_pct", "ganancia_factura", "margen_sugerido"]);
+    .in("clave", ["indirectos_pct", "utilidad_pct", "ganancia_factura", "margen_sugerido", "margen_venta_pct"]);
 
   const porClave = new Map<string, any>();
   for (const f of filas || []) {
@@ -616,7 +616,8 @@ export async function obtenerParametrosCosteo(
     indirectos_pct: porClave.get("indirectos_pct") ?? null,
     utilidad_pct: porClave.get("utilidad_pct") ?? null,
     ganancia_factura: porClave.get("ganancia_factura") ?? null,
-    margen_sugerido: porClave.get("margen_sugerido") ?? null
+    margen_sugerido: porClave.get("margen_sugerido") ?? null,
+    margen_venta_pct: porClave.get("margen_venta_pct") ?? null
   };
 }
 
@@ -708,6 +709,9 @@ export async function guardarParametrosCosteo(
       dolly?: number;
       gondola_servicios_sueldos?: number;
     };
+    margen_venta_pct?: {
+      general?: number;
+    };
   }
 ) {
   if (!body || typeof body !== "object") {
@@ -764,6 +768,24 @@ export async function guardarParametrosCosteo(
     );
   }
 
+  if (body.margen_venta_pct !== undefined) {
+    const mv = body.margen_venta_pct;
+    if (!mv || typeof mv !== "object" || Array.isArray(mv)) {
+      throw new Error("margen_venta_pct debe ser un objeto con general");
+    }
+    if (typeof mv.general !== "number" || !Number.isFinite(mv.general) || mv.general < 0 || mv.general > 10) {
+      throw new Error("margen_venta_pct.general debe ser un número finito entre 0 y 10");
+    }
+    resultados.margen_venta_pct = await upsertParametroCosteo(
+      supabase,
+      orgId,
+      usuarioId,
+      "margen_venta_pct",
+      "Margen de venta de piezas",
+      { general: mv.general }
+    );
+  }
+
   if (Object.keys(resultados).length === 0) {
     throw new Error("Debes enviar indirectos_pct o utilidad_pct");
   }
@@ -787,4 +809,28 @@ export async function obtenerHistorialCostos(
 
   if (error) throw error;
   return data || [];
+}
+
+
+/**
+ * Recalcula precio_unitario = ROUND(costo * (1 + margen), 2) de los productos
+ * no manuales con costo > 0 de la organización. Devuelve cuántos cambió.
+ * La organización siempre viene del contexto autenticado, nunca del cuerpo.
+ */
+export async function recalcularPreciosVenta(
+  serviceClient: any,
+  orgId: string
+): Promise<{ actualizados: number }> {
+  if (!orgId) {
+    throw new Error("Organización requerida");
+  }
+  const { data, error } = await serviceClient.rpc("recalcular_precios_venta", { p_org: orgId });
+  if (error) {
+    throw new Error(`No se pudieron recalcular los precios: ${error.message}`);
+  }
+  const n = Number(data);
+  if (!Number.isFinite(n)) {
+    throw new Error("Respuesta inválida al recalcular precios");
+  }
+  return { actualizados: n };
 }

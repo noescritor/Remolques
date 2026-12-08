@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useCallback } from 'react';
 import { Button } from '../ui/button';
 import { Input } from '../ui/input';
 import { Label } from '../ui/label';
@@ -12,12 +12,15 @@ import { Producto, ProductoTipo, ServicioModo, PeriodoCobro, CategoriaProducto }
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '../ui/select';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '../ui/tabs';
 import { Switch } from '../ui/switch';
+import { Checkbox } from '../ui/checkbox';
 import { formatearMoneda } from '../../utils/calculations';
 import {
   calcularCategoriasConConteo,
   filtrarProductosCatalogo,
   esProductoSinCosto,
 } from '../../utils/catalogoProductos';
+import { calcularPrecioVenta, margenVigente, textoFormulaPrecio } from '../../utils/precioVenta';
+import { obtenerParametroMargenVenta } from '../../utils/precioVentaApi';
 
 interface ProductosListProps {
   productos: Producto[];
@@ -69,6 +72,7 @@ export function ProductosList({
     descripcion: '',
     unidad: 'pz',
     precio_unitario: 0,
+    precio_manual: false,
     costo: 0,
     tasa_iva: 0.16,
     categoria_id: 'ninguna',
@@ -156,6 +160,30 @@ export function ProductosList({
     }
   };
 
+  // Margen de venta vigente (para mostrar el precio calculado en el modal)
+  const [margenVenta, setMargenVenta] = useState<number>(0.35);
+  const [margenEstado, setMargenEstado] = useState<'cargando' | 'error' | 'ok'>('cargando');
+  const [margenError, setMargenError] = useState('');
+  const cargarMargen = useCallback(async () => {
+    setMargenEstado('cargando');
+    setMargenError('');
+    try {
+      const p = await obtenerParametroMargenVenta();
+      setMargenVenta(margenVigente(p));
+      setMargenEstado('ok');
+    } catch (e: any) {
+      setMargenError(e?.message || 'Error desconocido');
+      setMargenEstado('error');
+    }
+  }, []);
+  useEffect(() => {
+    if (modalOpen) cargarMargen();
+  }, [modalOpen, cargarMargen]);
+
+  // Precio calculado (null si es manual, no hay costo o no se pudo leer el margen)
+  const precioAutomatico =
+    !formData.precio_manual && margenEstado === 'ok' ? calcularPrecioVenta(formData.costo, margenVenta) : null;
+
   const handleEditar = (producto: Producto) => {
     setProductoEditando(producto);
     setFormData({
@@ -164,6 +192,7 @@ export function ProductosList({
       descripcion: producto.descripcion || '',
       unidad: producto.unidad || 'pz',
       precio_unitario: producto.precio_unitario || 0,
+      precio_manual: !!producto.precio_manual,
       costo: producto.costo || 0,
       tasa_iva: producto.tasa_iva || 0.16,
       categoria_id: producto.categoria_id || 'ninguna',
@@ -196,7 +225,9 @@ export function ProductosList({
       nombre: formData.nombre,
       descripcion: formData.descripcion,
       unidad: formData.unidad,
-      precio_unitario: formData.precio_unitario,
+      // Con precio automático se manda el mismo valor que calculará la base (trigger)
+      precio_unitario: precioAutomatico ?? formData.precio_unitario,
+      precio_manual: formData.precio_manual,
       costo: formData.costo,
       tasa_iva: formData.tasa_iva,
       categoria_id: formData.categoria_id === 'ninguna' ? null : formData.categoria_id,
@@ -328,6 +359,7 @@ export function ProductosList({
                     descripcion: '',
                     unidad: 'pz',
                     precio_unitario: 0,
+                    precio_manual: false,
                     costo: 0,
                     tasa_iva: 0.16,
                     categoria_id: 'ninguna',
@@ -882,12 +914,47 @@ export function ProductosList({
                 <Label>Precio Unitario</Label>
                 <Input
                   type="number"
-                  value={formData.precio_unitario || ''}
+                  readOnly={!formData.precio_manual}
+                  aria-readonly={!formData.precio_manual}
+                  value={
+                    formData.precio_manual
+                      ? formData.precio_unitario || ''
+                      : precioAutomatico ?? (formData.precio_unitario || '')
+                  }
                   onChange={(e) =>
                     setFormData({ ...formData, precio_unitario: Number(e.target.value) })
                   }
-                  className="border-border"
+                  className={formData.precio_manual ? 'border-border' : 'border-border bg-muted/40'}
                 />
+                {!formData.precio_manual && (
+                  <p className="text-[11px] text-muted-foreground" data-testid="formula-precio">
+                    {margenEstado === 'ok' && (
+                      <>
+                        {textoFormulaPrecio(margenVenta)}, sin IVA
+                        {!(Number(formData.costo) > 0) && '. Captura el costo para calcularlo'}
+                      </>
+                    )}
+                    {margenEstado === 'cargando' && 'Cargando margen...'}
+                    {margenEstado === 'error' && (
+                      <span className="text-red-600 dark:text-red-400" role="alert">
+                        No se pudo leer el margen: {margenError}{' '}
+                        <button type="button" className="underline" onClick={cargarMargen}>
+                          Reintentar
+                        </button>
+                      </span>
+                    )}
+                  </p>
+                )}
+                <div className="flex items-center gap-2 pt-1">
+                  <Checkbox
+                    id="precio-manual"
+                    checked={formData.precio_manual}
+                    onCheckedChange={(v) => setFormData({ ...formData, precio_manual: v === true })}
+                  />
+                  <Label htmlFor="precio-manual" className="text-xs cursor-pointer">
+                    Precio manual
+                  </Label>
+                </div>
               </div>
               <div className="space-y-2">
                 <Label>Costo (opcional)</Label>

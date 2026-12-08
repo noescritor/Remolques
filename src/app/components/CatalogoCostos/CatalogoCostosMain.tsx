@@ -17,10 +17,13 @@ import {
   ExternalLink,
   Info,
   FileSpreadsheet,
-  Layers
+  Layers,
+  AlertCircle
 } from 'lucide-react';
 import { ActualizarPrecios } from './ActualizarPrecios';
 import { RecetasEditorTab } from './RecetasEditorTab';
+import { PendientesCostoTab } from './PendientesCostoTab';
+import { MargenVentaCard } from './MargenVentaCard';
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '../ui/card';
 import { Button } from '../ui/button';
 import { Input } from '../ui/input';
@@ -63,7 +66,7 @@ export function CatalogoCostosMain({
   const tabParam = searchParams.get('tab');
 
   const [tipoModelo, setTipoModelo] = useState<'plataforma' | 'dolly' | 'gondola'>('plataforma');
-  const [activeTab, setActiveTab] = useState<'opciones' | 'kits' | 'utilidad' | 'cobertura' | 'historial' | 'actualizar-precios'>(
+  const [activeTab, setActiveTab] = useState<'opciones' | 'kits' | 'recetas' | 'utilidad' | 'cobertura' | 'historial' | 'actualizar-precios' | 'pendientes-costo'>(
     tabParam === 'actualizar-precios' ? 'actualizar-precios' : 'opciones'
   );
 
@@ -724,7 +727,7 @@ export function CatalogoCostosMain({
         }}
         className="space-y-4"
       >
-        <TabsList className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-7 w-full bg-muted/50 p-1">
+        <TabsList className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-8 w-full bg-muted/50 p-1">
           <TabsTrigger value="opciones" className="flex items-center gap-2 text-xs sm:text-sm">
             <Package className="h-4 w-4" />
             Opciones
@@ -752,6 +755,10 @@ export function CatalogoCostosMain({
           <TabsTrigger value="actualizar-precios" className="flex items-center gap-2 text-xs sm:text-sm">
             <FileSpreadsheet className="h-4 w-4 text-emerald-500" />
             Actualizar precios
+          </TabsTrigger>
+          <TabsTrigger value="pendientes-costo" className="flex items-center gap-2 text-xs sm:text-sm">
+            <AlertCircle className="h-4 w-4 text-amber-500" />
+            Pendientes de costo
           </TabsTrigger>
         </TabsList>
 
@@ -1217,6 +1224,8 @@ export function CatalogoCostosMain({
               </div>
             </CardContent>
           </Card>
+
+          <MargenVentaCard canEdit={canEdit} />
         </TabsContent>
 
         {/* ─── PESTAÑA 4: COBERTURA ────────────────────────────────────────────── */}
@@ -1414,6 +1423,11 @@ export function CatalogoCostosMain({
               if (selectedModeloId) cargarDetalleModelo(selectedModeloId);
             }}
           />
+        </TabsContent>
+
+        {/* ─── PESTAÑA 8: PENDIENTES DE COSTO ────────────────────────────────── */}
+        <TabsContent value="pendientes-costo" className="space-y-4">
+          <PendientesCostoTab canEdit={canEdit} />
         </TabsContent>
 
         {/* ─── PESTAÑA 7: EDITOR DE RECETAS POR FASES (T6) ────────────────────── */}
