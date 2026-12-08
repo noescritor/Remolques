@@ -1,5 +1,6 @@
 import React from 'react';
 import { Document, Page, Text, View, StyleSheet, pdf } from '@react-pdf/renderer';
+import { pdfBase as st, EncabezadoPdf, PiePdf, SeccionPdf, TarjetaCifraPdf, ACENTO, COLOR, FUENTE, Acento } from '../pdf/pdfTema';
 import {
   construirModeloPdfTablero,
   nombreArchivoPdfTablero,
@@ -18,151 +19,95 @@ export interface TableroPdfProps {
   filas: FilaPdfInput[];
 }
 
+// Estilos: tema PDF compartido (Moodboard Kit 3.0, variante Light) — components/pdf/pdfTema.tsx
 const styles = StyleSheet.create({
-  page: {
-    paddingTop: 22,
-    paddingBottom: 28,
-    paddingHorizontal: 18,
-    fontSize: 6.5,
-    fontFamily: 'Helvetica',
-    color: '#111827',
-    backgroundColor: '#ffffff',
-  },
-  header: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'flex-end',
-    borderBottomWidth: 1.5,
-    borderBottomColor: '#1e3a5f',
-    paddingBottom: 6,
-    marginBottom: 8,
-  },
-  title: {
-    fontSize: 12,
-    fontFamily: 'Helvetica-Bold',
-    color: '#1e3a5f',
-    letterSpacing: 0.4,
-  },
-  subtitle: {
-    fontSize: 7.5,
-    color: '#4b5563',
-    marginTop: 2,
-  },
-  metaRight: {
-    textAlign: 'right',
-    fontSize: 7.5,
-    color: '#374151',
-  },
-  sectionTitle: {
-    fontSize: 8.5,
-    fontFamily: 'Helvetica-Bold',
-    color: '#1e3a5f',
-    marginTop: 10,
-    marginBottom: 4,
-    paddingVertical: 2,
-    paddingHorizontal: 4,
-    backgroundColor: '#e5eef7',
-  },
   table: {
     width: '100%',
-    borderWidth: 0.6,
-    borderColor: '#cbd5e1',
+    borderWidth: 0.75,
+    borderColor: COLOR.bordeFuerte,
+    borderRadius: 3,
   },
   theadRow: {
     flexDirection: 'row',
-    backgroundColor: '#1e3a5f',
-    color: '#ffffff',
-    borderBottomWidth: 0.8,
-    borderBottomColor: '#0f172a',
+    backgroundColor: COLOR.superficie,
+    borderBottomWidth: 0.75,
+    borderBottomColor: COLOR.bordeFuerte,
     alignItems: 'stretch',
   },
   row: {
     flexDirection: 'row',
     borderBottomWidth: 0.5,
-    borderBottomColor: '#cbd5e1',
+    borderBottomColor: COLOR.borde,
     alignItems: 'stretch',
-    minHeight: 16,
-  },
-  rowAlt: {
-    backgroundColor: '#f8fafc',
+    minHeight: 17,
   },
   thText: {
-    fontSize: 5.8,
-    fontFamily: 'Helvetica-Bold',
-    color: '#ffffff',
+    fontFamily: FUENTE.mono,
+    fontSize: 5.4,
+    letterSpacing: 0.3,
+    color: COLOR.textoSec,
     textAlign: 'center',
+    textTransform: 'uppercase',
   },
   cellBase: {
     paddingVertical: 3,
     paddingHorizontal: 2.5,
     borderRightWidth: 0.5,
-    borderRightColor: '#cbd5e1',
+    borderRightColor: COLOR.borde,
     justifyContent: 'center',
   },
-  colEquipo: {
-    width: '13%',
-    textAlign: 'left',
-  },
-  colFecha: {
-    width: '6.5%',
-    textAlign: 'center',
-  },
-  colMaterial: {
-    width: '12%',
-    textAlign: 'left',
-    borderRightWidth: 0,
-  },
-  equipoText: {
-    fontSize: 6.4,
-    fontFamily: 'Helvetica-Bold',
-    color: '#111827',
-  },
-  fechaText: {
-    fontSize: 6,
-    color: '#374151',
-    textAlign: 'center',
-  },
-  materialText: {
-    fontSize: 5.8,
-    color: '#991b1b',
-  },
-  faseCellText: {
-    fontSize: 5.6,
-    textAlign: 'center',
-  },
-  footer: {
-    position: 'absolute',
-    bottom: 10,
-    left: 18,
-    right: 18,
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    fontSize: 6.5,
-    color: '#6b7280',
-  },
-  emptyBox: {
-    padding: 16,
-    textAlign: 'center',
-    color: '#6b7280',
-    fontSize: 8,
-  },
+  colEquipo: { width: '13%' },
+  colFecha: { width: '6.5%' },
+  colMaterial: { width: '12%', borderRightWidth: 0 },
+  equipoText: { fontSize: 6.8, fontWeight: 500, color: COLOR.texto },
+  fechaText: { fontFamily: FUENTE.mono, fontSize: 6, color: COLOR.textoSec, textAlign: 'center' },
+  materialText: { fontSize: 6, color: ACENTO.rojo.ink },
+  faseCellText: { fontFamily: FUENTE.mono, fontSize: 5.8, textAlign: 'center', letterSpacing: 0.2 },
+  emptyBox: { padding: 16, textAlign: 'center', color: COLOR.textoTer, fontSize: 8 },
+  leyenda: { flexDirection: 'row', alignItems: 'center', marginTop: 6, marginBottom: 2 },
+  leyendaItem: { flexDirection: 'row', alignItems: 'center', marginRight: 12 },
+  leyendaMuestra: { width: 12, height: 7, borderRadius: 1.5, marginRight: 4 },
 });
 
-function estiloTono(tono: TonoCeldaPdf): { backgroundColor?: string; color: string; fontFamily?: string } {
-  switch (tono) {
-    case 'terminada':
-      return { backgroundColor: '#dcfce7', color: '#166534', fontFamily: 'Helvetica-Bold' };
-    case 'en_proceso':
-      return { backgroundColor: '#dbeafe', color: '#1d4ed8', fontFamily: 'Helvetica-Bold' };
-    case 'pausada':
-      return { backgroundColor: '#fef3c7', color: '#92400e', fontFamily: 'Helvetica-Bold' };
-    case 'incompleta':
-      return { backgroundColor: '#fee2e2', color: '#991b1b', fontFamily: 'Helvetica-Bold' };
-    case 'na':
-      return { backgroundColor: '#f3f4f6', color: '#6b7280' };
-    default:
-      return { color: '#9ca3af' };
-  }
+const TONO_ACENTO: Record<TonoCeldaPdf, Acento | null> = {
+  terminada: 'verde',
+  en_proceso: 'violeta',
+  pausada: 'amarillo',
+  incompleta: 'rojo',
+  na: 'neutro',
+  pendiente: null,
+};
+
+function estiloTono(tono: TonoCeldaPdf): { backgroundColor?: string; color: string; fontWeight?: number } {
+  const acento = TONO_ACENTO[tono];
+  if (!acento) return { color: COLOR.textoMuted };
+  const a = ACENTO[acento];
+  if (acento === 'neutro') return { backgroundColor: COLOR.superficie, color: COLOR.textoTer };
+  return { backgroundColor: a.fondo, color: a.ink, fontWeight: 500 };
+}
+
+const LEYENDA: Array<{ tono: TonoCeldaPdf; texto: string }> = [
+  { tono: 'terminada', texto: 'Terminada (fecha de término)' },
+  { tono: 'en_proceso', texto: 'En proceso' },
+  { tono: 'pausada', texto: 'En pausa' },
+  { tono: 'incompleta', texto: 'Incompleta' },
+  { tono: 'na', texto: 'No aplica' },
+];
+
+function LeyendaPdf() {
+  return (
+    <View style={styles.leyenda} wrap={false}>
+      {LEYENDA.map((l) => {
+        const t = estiloTono(l.tono);
+        return (
+          <View key={l.tono} style={styles.leyendaItem}>
+            <View style={[styles.leyendaMuestra, { backgroundColor: t.backgroundColor || COLOR.papel, borderWidth: 0.5, borderColor: COLOR.bordeFuerte }]} />
+            <Text style={st.etiqueta}>{l.texto.toUpperCase()}</Text>
+          </View>
+        );
+      })}
+    </View>
+  );
 }
 
 function TablaBloquePDF({
@@ -188,11 +133,11 @@ function TablaBloquePDF({
           <Text style={styles.thText}>INICIO</Text>
         </View>
         <View style={[styles.cellBase, styles.colFecha]}>
-          <Text style={styles.thText}>COMPROM.</Text>
+          <Text style={styles.thText}>COMPROMISO</Text>
         </View>
         {fases.map((f) => (
           <View key={f.id} style={[styles.cellBase, { width: anchoCadaFase }]}>
-            <Text style={styles.thText}>{f.nombre}</Text>
+            <Text style={styles.thText}>{f.nombre.toUpperCase()}</Text>
           </View>
         ))}
         {incluirMaterial && (
@@ -207,20 +152,16 @@ function TablaBloquePDF({
           <Text>No hay equipos en producción en esta línea.</Text>
         </View>
       ) : (
-        filas.map((fila, idx) => (
-          <View
-            key={fila.orden_id}
-            style={[styles.row, idx % 2 === 1 ? styles.rowAlt : {}]}
-            wrap={false}
-          >
+        filas.map((fila) => (
+          <View key={fila.orden_id} style={styles.row} wrap={false}>
             <View style={[styles.cellBase, styles.colEquipo]}>
               <Text style={styles.equipoText}>{fila.etiqueta}</Text>
             </View>
             <View style={[styles.cellBase, styles.colFecha]}>
-              <Text style={styles.fechaText}>{fila.fecha_inicio}</Text>
+              <Text style={styles.fechaText}>{fila.fecha_inicio.toUpperCase()}</Text>
             </View>
             <View style={[styles.cellBase, styles.colFecha]}>
-              <Text style={styles.fechaText}>{fila.fecha_compromiso}</Text>
+              <Text style={styles.fechaText}>{fila.fecha_compromiso.toUpperCase()}</Text>
             </View>
             {fila.celdas.map((c) => {
               const tone = estiloTono(c.tono);
@@ -237,17 +178,19 @@ function TablaBloquePDF({
                     style={[
                       styles.faseCellText,
                       { color: tone.color },
-                      tone.fontFamily ? { fontFamily: tone.fontFamily } : {},
+                      tone.fontWeight ? { fontWeight: tone.fontWeight } : {},
                     ]}
                   >
-                    {c.texto}
+                    {c.texto.toUpperCase()}
                   </Text>
                 </View>
               );
             })}
             {incluirMaterial && (
               <View style={[styles.cellBase, styles.colMaterial]}>
-                <Text style={styles.materialText}>{fila.material_faltante || '—'}</Text>
+                <Text style={fila.material_faltante ? styles.materialText : [styles.materialText, { color: COLOR.textoMuted }]}>
+                  {fila.material_faltante || '—'}
+                </Text>
               </View>
             )}
           </View>
@@ -255,6 +198,10 @@ function TablaBloquePDF({
       )}
     </View>
   );
+}
+
+function contarTono(filas: FilaPdfRender[], tono: TonoCeldaPdf): number {
+  return filas.filter((f) => f.celdas.some((c) => c.tono === tono)).length;
 }
 
 export function TableroProduccionPDFDocument(props: TableroPdfProps) {
@@ -265,47 +212,43 @@ export function TableroProduccionPDFDocument(props: TableroPdfProps) {
     fases: props.fases,
     filas: props.filas,
   });
+  const filas = modelo.filas_principales;
+  const conFaltante = filas.filter((f) => f.material_faltante).length;
 
   return (
     <Document title={modelo.titulo}>
-      <Page size="LETTER" orientation="landscape" style={styles.page}>
-        {/* Encabezado fijo en cada página */}
-        <View style={styles.header} fixed>
-          <View>
-            <Text style={styles.title}>{modelo.titulo}</Text>
-            <Text style={styles.subtitle}>
-              {props.empresaNombre || 'Armadora Leolca'} · Equipos en producción: {modelo.total_equipos}
-            </Text>
-          </View>
-          <View style={styles.metaRight}>
-            <Text style={{ fontFamily: 'Helvetica-Bold' }}>Fecha: {modelo.fecha_legible}</Text>
-            <Text>Línea: {modelo.linea_nombre}</Text>
-          </View>
-        </View>
-
-        {/* Bloque principal */}
-        <TablaBloquePDF
-          fases={modelo.fases_principales}
-          filas={modelo.filas_principales}
-          incluirMaterial
+      <Page size="LETTER" orientation="landscape" style={[st.paginaHorizontal, { paddingHorizontal: 20 }]}>
+        <EncabezadoPdf
+          empresa={props.empresaNombre || 'Armadora Leolca'}
+          titulo={`Plan de producción · ${modelo.linea_nombre}`}
+          subtitulo="Equipos en producción y avance por fase"
+          meta={[
+            { etiqueta: 'Fecha', valor: modelo.fecha_legible.toUpperCase() },
+            { etiqueta: 'Línea', valor: modelo.linea_nombre.toUpperCase() },
+          ]}
         />
+
+        <View style={st.tarjetas} wrap={false}>
+          <TarjetaCifraPdf etiqueta="En producción" valor={String(modelo.total_equipos)} sub="equipos" acento="violeta" />
+          <TarjetaCifraPdf etiqueta="Con fase en proceso" valor={String(contarTono(filas, 'en_proceso'))} sub="equipos" />
+          <TarjetaCifraPdf etiqueta="En pausa o incompletos" valor={String(filas.filter((f) => f.celdas.some((c) => c.tono === 'pausada' || c.tono === 'incompleta')).length)} sub="equipos" />
+          <TarjetaCifraPdf etiqueta="Con material faltante" valor={String(conFaltante)} sub="equipos" acento={conFaltante > 0 ? 'rojo' : undefined} ultima />
+        </View>
+        <LeyendaPdf />
+
+        <View style={{ marginTop: 6 }}>
+          <TablaBloquePDF fases={modelo.fases_principales} filas={filas} incluirMaterial />
+        </View>
 
         {/* Bloque Ensamble de tina (Góndola) */}
         {modelo.mostrar_bloque_tina && (
-          <View break={modelo.filas_principales.length > 14}>
-            <Text style={styles.sectionTitle}>ENSAMBLE DE TINA — {modelo.linea_nombre.toUpperCase()}</Text>
-            <TablaBloquePDF
-              fases={modelo.fases_tina}
-              filas={modelo.filas_tina}
-              incluirMaterial={false}
-            />
+          <View break={filas.length > 14}>
+            <SeccionPdf titulo={`Ensamble de tina · ${modelo.linea_nombre}`} detalle={`${modelo.filas_tina.length} equipos`} />
+            <TablaBloquePDF fases={modelo.fases_tina} filas={modelo.filas_tina} incluirMaterial={false} />
           </View>
         )}
 
-        <View style={styles.footer} fixed>
-          <Text>Generado el {modelo.fecha_legible} · Tablero de producción</Text>
-          <Text render={({ pageNumber, totalPages }) => `Página ${pageNumber} de ${totalPages}`} />
-        </View>
+        <PiePdf texto={`${props.empresaNombre || 'Armadora Leolca'} · Tablero de producción · Generado el ${modelo.fecha_legible}`} />
       </Page>
     </Document>
   );
