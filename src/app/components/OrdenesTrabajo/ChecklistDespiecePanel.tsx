@@ -683,7 +683,8 @@ export function ChecklistDespiecePanel({
           </thead>
           <tbody>
             ${lineasFiltradas.map((l: any) => {
-              const entLinea = (datos?.entregas || []).find((e: any) => e.linea_id === l.id && !e.anulada);
+              const idLin = l.linea_id || l.id;
+              const entLinea = (datos?.entregas || []).find((e: any) => e.linea_id === idLin && !e.anulada);
               const faseEquipoPrint = entLinea?.fase_produccion_nombre || entLinea?.fase_produccion?.nombre || '—';
               return `
               <tr>
@@ -1751,7 +1752,7 @@ export function ChecklistDespiecePanel({
 
         {/* Modal Historial de Movimientos de la Partida */}
         <Dialog open={modalHistorialOpen} onOpenChange={setModalHistorialOpen}>
-          <DialogContent className="max-w-2xl bg-background border-border">
+          <DialogContent className="max-w-4xl sm:max-w-4xl w-[95vw] bg-background border-border">
             <DialogHeader>
               <DialogTitle className="text-lg flex items-center gap-2">
                 <ClipboardCheck className="h-5 w-5 text-primary" />
@@ -1759,7 +1760,7 @@ export function ChecklistDespiecePanel({
               </DialogTitle>
             </DialogHeader>
 
-            <div className="py-2 space-y-3">
+            <div className="py-2 space-y-3 min-w-0">
               <div>
                 <p className="font-semibold text-sm text-foreground">{lineaHistorial?.descripcion}</p>
                 <div className="flex gap-4 mt-1 text-xs font-mono text-muted-foreground">
