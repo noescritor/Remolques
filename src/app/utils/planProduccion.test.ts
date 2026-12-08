@@ -5,6 +5,7 @@
 import { assertEquals, assertObjectMatch } from "https://deno.land/std@0.224.0/assert/mod.ts";
 import {
   inicioDeSemana,
+  sugerirHorasOperario,
   diasDeSemana,
   etiquetaDia,
   rangoSemanaTexto,
@@ -282,4 +283,19 @@ Deno.test("8. puedeCambiarEstado - Transiciones válidas, confirmación de reape
   // cancelada -> planeada (inválido)
   const c9 = puedeCambiarEstado("cancelada", "planeada");
   assertEquals(c9.valido, false);
+});
+
+Deno.test("sugerirHorasOperario: fin - inicio topadas a la jornada y redondeadas a 0.25", () => {
+  assertEquals(sugerirHorasOperario("2026-12-01T08:00:00Z", "2026-12-01T12:00:00Z", 9), 4);
+  assertEquals(sugerirHorasOperario("2026-12-01T08:00:00Z", "2026-12-01T12:10:00Z", 9), 4.25);
+  assertEquals(sugerirHorasOperario("2026-12-01T06:00:00Z", "2026-12-02T06:00:00Z", 9), 9);
+  assertEquals(sugerirHorasOperario("2026-12-01T06:00:00Z", "2026-12-02T06:00:00Z", 8), 8);
+  assertEquals(sugerirHorasOperario("2026-12-01T06:00:00Z", "2026-12-02T06:00:00Z"), 9);
+});
+
+Deno.test("sugerirHorasOperario: sin tiempos o tiempos invertidos no sugiere nada", () => {
+  assertEquals(sugerirHorasOperario(null, "2026-12-01T12:00:00Z"), null);
+  assertEquals(sugerirHorasOperario("2026-12-01T08:00:00Z", undefined), null);
+  assertEquals(sugerirHorasOperario("2026-12-01T12:00:00Z", "2026-12-01T08:00:00Z"), null);
+  assertEquals(sugerirHorasOperario("2026-12-01T08:00:00Z", "2026-12-01T08:00:00Z"), null);
 });

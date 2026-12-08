@@ -151,6 +151,10 @@ export function AjustesForm({ ajustes, onActualizarAjustes }: AjustesFormProps) 
       errores.push('El offset de folio debe ser al menos 1');
     }
 
+    if (formData.jornada_horas !== undefined && (formData.jornada_horas < 1 || formData.jornada_horas > 24)) {
+      errores.push('La jornada laboral debe estar entre 1 y 24 horas');
+    }
+
     const rfcTrim = (formData.rfc || '').trim().toUpperCase();
     if (rfcTrim && (rfcTrim.length < 12 || rfcTrim.length > 13 || !/^[A-ZÑ&0-9]+$/.test(rfcTrim))) {
       errores.push('El RFC de la empresa debe tener 12 o 13 caracteres alfanuméricos');
@@ -324,6 +328,22 @@ export function AjustesForm({ ajustes, onActualizarAjustes }: AjustesFormProps) 
               />
               <p className="text-sm text-gray-500 mt-1">
                 Número inicial para la numeración consecutiva
+              </p>
+            </div>
+
+            <div>
+              <Label>Jornada laboral (horas)</Label>
+              <Input
+                type="number"
+                value={formData.jornada_horas ?? 9}
+                onChange={(e) => setFormData(prev => ({ ...prev, jornada_horas: parseFloat(e.target.value) || 9 }))}
+                min="1"
+                max="24"
+                step="0.5"
+                placeholder="9"
+              />
+              <p className="text-sm text-gray-500 mt-1">
+                Tope de las horas que se estiman por operario en una tarea cuando no se capturaron (costo real de proyectos)
               </p>
             </div>
           </div>
