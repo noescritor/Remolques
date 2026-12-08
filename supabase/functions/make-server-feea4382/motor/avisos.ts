@@ -22,6 +22,24 @@ const SET_AREAS_OPERATIVAS = new Set<string>(AREAS_OPERATIVAS);
 const SET_AREAS_DESTINO = new Set<string>([AREA_DESTINO_TODOS, ...AREAS_OPERATIVAS]);
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
+/**
+ * L2: Resuelve el nombre legible del autor de un aviso (manual o automático):
+ * primero user_metadata.nombre, luego correo electrónico y por último respaldo.
+ */
+export function nombreAutor(
+  user: {
+    email?: string | null;
+    user_metadata?: { nombre?: string | null; full_name?: string | null } | null;
+  } | null | undefined,
+  respaldo: string | null = null,
+): string | null {
+  const nombre = String(user?.user_metadata?.nombre ?? "").trim();
+  if (nombre) return nombre;
+  const email = String(user?.email ?? "").trim();
+  if (email) return email;
+  return respaldo;
+}
+
 export class AvisosError extends Error {
   status: number;
   codigo: string;
@@ -178,28 +196,94 @@ export async function listarAvisosMotor(
     throw new AvisosError(403, "sin_acceso_org", "No perteneces a esta organización.");
   }
 
-  const esAdmin = perfil.rol === "propietario" || perfil.rol === "admin";
+  const rolNorm = String(perfil.rol || "").trim().toLowerCase();
+  const esAdmin = rolNorm === "propietario" || rolNorm === "admin";
   const areaUsuario: string | null = perfil.area_operativa ?? null;
 
-  let query = serviceClient
-    .from("avisos_area")
-    .select("id, organizacion_id, autor_id, autor_nombre, tipo, evento_codigo, area_destino, orden_trabajo_id, proyecto_id, titulo, mensaje, created_at")
-    .eq("organizacion_id", orgId)
-    .order("created_at", { ascending: false })
-    .limit(limite);
-
-  if (!esAdmin) {
-    if (areaUsuario) {
-      query = query.in("area_destino", [AREA_DESTINO_TODOS, areaUsuario]);
-    } else {
-      query = query.eq("area_destino", AREA_DESTINO_TODOS);
+  const aplicarFiltroArea = (q: any) => {
+    if (!esAdmin) {
+      if (areaUsuario) {
+        return q.in("area_destino", [AREA_DESTINO_TODOS, areaUsuario]);
+      }
+      return q.eq("area_destino", AREA_DESTINO_TODOS);
     }
+    return q;
+  };
+
+  let lista: Array<Record<string, unknown>> = [];
+  let lecturasMap = new Map<string, string>();
+
+  if (soloNoLeidos) {
+    // L1: filtrar avisos leídos ANTES del límite para no devolver vacío si los N más recientes ya fueron leídos
+    const leidosIds: string[] = [];
+    const batchSize = 1000;
+    let offsetLec = 0;
+    while (true) {
+      const { data: lecRows, error: errLec } = await serviceClient
+        .from("avisos_lecturas")
+        .select("aviso_id")
+        .eq("organizacion_id", orgId)
+        .eq("usuario_id", usuarioId)
+        .order("aviso_id", { ascending: true })
+        .range(offsetLec, offsetLec + batchSize - 1);
+      if (errLec) throw mapearErrorAvisos(errLec);
+      const batch = (lecRows || []) as Array<Record<string, unknown>>;
+      for (const r of batch) leidosIds.push(String(r.aviso_id));
+      if (batch.length < batchSize) break;
+      offsetLec += batchSize;
+    }
+
+    const leidosSet = new Set(leidosIds);
+    if (leidosIds.length <= 200) {
+      let query = serviceClient
+        .from("avisos_area")
+        .select("id, organizacion_id, autor_id, autor_nombre, tipo, evento_codigo, area_destino, orden_trabajo_id, proyecto_id, titulo, mensaje, created_at")
+        .eq("organizacion_id", orgId);
+      query = aplicarFiltroArea(query);
+      if (leidosIds.length > 0) {
+        query = query.not("id", "in", `(${leidosIds.join(",")})`);
+      }
+      query = query.order("created_at", { ascending: false }).limit(limite);
+      const { data: rows, error: errRows } = await query;
+      if (errRows) throw mapearErrorAvisos(errRows);
+      lista = ((rows || []) as Array<Record<string, unknown>>).filter((r) => !leidosSet.has(String(r.id)));
+    } else {
+      // Con >200 lecturas, paginamos en bloques sin exceder el largo de URL de PostgREST
+      const pageSize = Math.max(limite, 100);
+      let offsetAv = 0;
+      while (lista.length < limite) {
+        let query = serviceClient
+          .from("avisos_area")
+          .select("id, organizacion_id, autor_id, autor_nombre, tipo, evento_codigo, area_destino, orden_trabajo_id, proyecto_id, titulo, mensaje, created_at")
+          .eq("organizacion_id", orgId);
+        query = aplicarFiltroArea(query);
+        query = query.order("created_at", { ascending: false }).range(offsetAv, offsetAv + pageSize - 1);
+        const { data: rows, error: errRows } = await query;
+        if (errRows) throw mapearErrorAvisos(errRows);
+        const batch = (rows || []) as Array<Record<string, unknown>>;
+        for (const r of batch) {
+          if (!leidosSet.has(String(r.id))) {
+            lista.push(r);
+            if (lista.length >= limite) break;
+          }
+        }
+        if (batch.length < pageSize) break;
+        offsetAv += pageSize;
+      }
+    }
+  } else {
+    let query = serviceClient
+      .from("avisos_area")
+      .select("id, organizacion_id, autor_id, autor_nombre, tipo, evento_codigo, area_destino, orden_trabajo_id, proyecto_id, titulo, mensaje, created_at")
+      .eq("organizacion_id", orgId);
+    query = aplicarFiltroArea(query);
+    query = query.order("created_at", { ascending: false }).limit(limite);
+
+    const { data: rows, error: errRows } = await query;
+    if (errRows) throw mapearErrorAvisos(errRows);
+    lista = (rows || []) as Array<Record<string, unknown>>;
   }
 
-  const { data: rows, error: errRows } = await query;
-  if (errRows) throw mapearErrorAvisos(errRows);
-
-  const lista = (rows || []) as Array<Record<string, unknown>>;
   if (lista.length === 0) {
     return {
       avisos: [],
@@ -214,12 +298,14 @@ export async function listarAvisosMotor(
   const proyIds = Array.from(new Set(lista.map((r) => r.proyecto_id).filter(Boolean).map(String)));
 
   const [lecturasRes, ordenesRes, proysRes] = await Promise.all([
-    serviceClient
-      .from("avisos_lecturas")
-      .select("aviso_id, leido_at")
-      .eq("organizacion_id", orgId)
-      .eq("usuario_id", usuarioId)
-      .in("aviso_id", avisoIds),
+    soloNoLeidos
+      ? Promise.resolve({ data: [], error: null })
+      : serviceClient
+          .from("avisos_lecturas")
+          .select("aviso_id, leido_at")
+          .eq("organizacion_id", orgId)
+          .eq("usuario_id", usuarioId)
+          .in("aviso_id", avisoIds),
     ordenIds.length > 0
       ? serviceClient
           .from("ordenes_trabajo")
@@ -238,7 +324,7 @@ export async function listarAvisosMotor(
 
   if (lecturasRes.error) throw mapearErrorAvisos(lecturasRes.error);
 
-  const lecturasMap = new Map<string, string>(
+  lecturasMap = new Map<string, string>(
     ((lecturasRes.data || []) as Array<Record<string, unknown>>).map((l) => [String(l.aviso_id), String(l.leido_at)]),
   );
   const ordenesMap = new Map<string, Record<string, unknown>>(

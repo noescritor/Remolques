@@ -55,7 +55,7 @@ import {
   nombreArchivoExcelProveedor,
 } from '../../utils/cxpReporteFilas';
 import { descargarXlsx, generarXlsx } from '../../utils/excelTipado';
-import { importarPagosEnLotes, TAMANO_LOTE_IMPORTACION_PAGOS } from '../../utils/conciliacionLotes';
+import { importarPagosEnLotes, mapearFilasExcelPagos, TAMANO_LOTE_IMPORTACION_PAGOS } from '../../utils/conciliacionLotes';
 import {
   construirFilasEstadoCuentaExcel,
   construirFilasFacturasGeneralExcel,
@@ -674,27 +674,7 @@ export function CxpConciliacionContablePanel({ proveedores }: CxpConciliacionCon
       const sheet = wb.Sheets[wb.SheetNames[0]];
       const rows: Record<string, any>[] = XLSX.utils.sheet_to_json(sheet, { defval: '' });
 
-      const normalizarCol = (obj: Record<string, any>, candidatas: string[]) => {
-        for (const [k, v] of Object.entries(obj)) {
-          const kn = k.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().trim();
-          if (candidatas.some((c) => kn === c || kn.includes(c))) return v;
-        }
-        return '';
-      };
-
-      const filasMapeadas = rows.map((r, idx) => ({
-        fila: idx + 2,
-        proveedor: String(normalizarCol(r, ['proveedor', 'razon social', 'nombre']) || '').trim(),
-        rfc: String(normalizarCol(r, ['rfc']) || '').trim(),
-        fecha: normalizarCol(r, ['fecha']),
-        monto: normalizarCol(r, ['monto', 'importe', 'pago']),
-        moneda: String(normalizarCol(r, ['moneda']) || 'MXN').trim(),
-        tipo_cambio: normalizarCol(r, ['tipo de cambio', 'tipo_cambio', 'tc']),
-        forma_pago: String(normalizarCol(r, ['forma', 'metodo']) || 'transferencia').trim(),
-        referencia: String(normalizarCol(r, ['referencia', 'folio', 'operacion']) || '').trim(),
-        recibido_por: String(normalizarCol(r, ['recibio', 'recibido_por', 'recibido por']) || '').trim(),
-        notas: String(normalizarCol(r, ['nota', 'observacion', 'concepto']) || '').trim(),
-      }));
+      const filasMapeadas = mapearFilasExcelPagos(rows);
 
       setFilasExcelRaw(filasMapeadas);
 

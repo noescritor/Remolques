@@ -94,8 +94,9 @@ Deno.test("Ruta real: recalcular-precios-venta mapea el error de la RPC a 500 co
     const res = await app.request("/catalogo-costos/recalcular-precios-venta", post());
     assertEquals(res.status, 500);
     const body = await res.json();
-    assert(String(body.error).startsWith("No se pudieron recalcular los precios"), body.error);
-    assert(String(body.error).includes("falla interna"));
+    assertEquals(body.error, "No se pudieron recalcular los precios.");
+    assertEquals(body.codigo, "recalculo_fallido");
+    assert(!String(body.error).includes("falla interna"));
   });
 });
 

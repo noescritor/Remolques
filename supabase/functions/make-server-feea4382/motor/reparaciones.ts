@@ -78,7 +78,9 @@ export function mapearErrorReparacion(err: unknown): ReparacionError {
     msg.includes("transicion_invalida") ||
     msg.includes("uuid_invalido") ||
     msg.includes("org_requerida") ||
-    msg.includes("nombre_requerido")
+    msg.includes("nombre_requerido") ||
+    msg.includes("tipo_otra_org") ||
+    msg.includes("operario_otra_org")
   ) {
     const codigo = msg.split(":")[0]?.trim() || "validacion_reparacion";
     return new ReparacionError(400, codigo, msg);
@@ -253,6 +255,18 @@ export async function actualizarEquipoCliente(
   if (payload.notas !== undefined) patch.notas = normalizarTextoOpcional(payload.notas);
   if (payload.activo !== undefined) patch.activo = Boolean(payload.activo);
 
+  if (Object.keys(patch).length === 0) {
+    const { data: existente, error: getErr } = await serviceClient
+      .from("equipos_cliente")
+      .select("id, organizacion_id, cliente_id, tipo, placas, niv, marca, modelo, color, notas, activo, created_at, updated_at")
+      .eq("id", id)
+      .eq("organizacion_id", orgId)
+      .maybeSingle();
+    if (getErr && (getErr as { code?: string }).code !== "PGRST116") throw mapearErrorReparacion(getErr);
+    if (!existente) throw new ReparacionError(404, "equipo_no_encontrado", "Equipo del cliente no encontrado.");
+    return existente;
+  }
+
   const { data, error } = await serviceClient
     .from("equipos_cliente")
     .update(patch)
@@ -261,7 +275,12 @@ export async function actualizarEquipoCliente(
     .select("id, organizacion_id, cliente_id, tipo, placas, niv, marca, modelo, color, notas, activo, created_at, updated_at")
     .maybeSingle();
 
-  if (error) throw mapearErrorReparacion(error);
+  if (error) {
+    if ((error as { code?: string }).code === "PGRST116") {
+      throw new ReparacionError(404, "equipo_no_encontrado", "Equipo del cliente no encontrado.");
+    }
+    throw mapearErrorReparacion(error);
+  }
   if (!data) throw new ReparacionError(404, "equipo_no_encontrado", "Equipo del cliente no encontrado.");
   return data;
 }
@@ -340,6 +359,18 @@ export async function actualizarTipoReparacion(
   if (payload.activo !== undefined) patch.activo = Boolean(payload.activo);
   if (payload.orden !== undefined && Number.isFinite(Number(payload.orden))) patch.orden = Number(payload.orden);
 
+  if (Object.keys(patch).length === 0) {
+    const { data: existente, error: getErr } = await serviceClient
+      .from("reparacion_tipos")
+      .select("id, organizacion_id, nombre, descripcion, activo, orden, created_at, updated_at")
+      .eq("id", id)
+      .eq("organizacion_id", orgId)
+      .maybeSingle();
+    if (getErr && (getErr as { code?: string }).code !== "PGRST116") throw mapearErrorReparacion(getErr);
+    if (!existente) throw new ReparacionError(404, "tipo_no_encontrado", "Tipo de reparación no encontrado.");
+    return existente;
+  }
+
   const { data, error } = await serviceClient
     .from("reparacion_tipos")
     .update(patch)
@@ -348,7 +379,12 @@ export async function actualizarTipoReparacion(
     .select("id, organizacion_id, nombre, descripcion, activo, orden, created_at, updated_at")
     .maybeSingle();
 
-  if (error) throw mapearErrorReparacion(error);
+  if (error) {
+    if ((error as { code?: string }).code === "PGRST116") {
+      throw new ReparacionError(404, "tipo_no_encontrado", "Tipo de reparación no encontrado.");
+    }
+    throw mapearErrorReparacion(error);
+  }
   if (!data) throw new ReparacionError(404, "tipo_no_encontrado", "Tipo de reparación no encontrado.");
   return data;
 }
@@ -619,6 +655,7 @@ export async function crearReparacionMotor(
     throw new ReparacionError(400, "equipos_requeridos", "Debes agregar al menos un equipo y trabajo.");
   }
 
+  const tipoIds = new Set<string>();
   for (const eq of payload.equipos) {
     if (eq.equipo_cliente_id) {
       assertUuid(eq.equipo_cliente_id, "equipo del cliente");
@@ -632,7 +669,27 @@ export async function crearReparacionMotor(
       if (!normalizarTextoOpcional(tr.trabajo)) {
         throw new ReparacionError(400, "trabajo_vacio", "La descripción del trabajo es obligatoria.");
       }
-      if (tr.tipo_id) assertUuid(tr.tipo_id, "tipo de reparación");
+      if (tr.tipo_id) {
+        assertUuid(tr.tipo_id, "tipo de reparación");
+        tipoIds.add(String(tr.tipo_id));
+      }
+    }
+  }
+
+  // L10: validar que cada tipo_id pertenezca a la organización actual
+  if (tipoIds.size > 0) {
+    const idsArr = Array.from(tipoIds);
+    const { data: tiposOrg, error: errTipos } = await serviceClient
+      .from("reparacion_tipos")
+      .select("id")
+      .eq("organizacion_id", orgId)
+      .in("id", idsArr);
+    if (errTipos) throw mapearErrorReparacion(errTipos);
+    const encontrados = new Set(((tiposOrg || []) as Array<{ id: string }>).map((r) => String(r.id)));
+    for (const tid of idsArr) {
+      if (!encontrados.has(tid)) {
+        throw new ReparacionError(400, "tipo_otra_org", "El tipo de reparación seleccionado no pertenece a tu organización.");
+      }
     }
   }
 
@@ -928,6 +985,30 @@ function prepararRenglonesYCalculo(payload: CotizacionRepPayload) {
   };
 }
 
+async function validarOperariosDeOrganizacion(
+  serviceClient: SupabaseClient,
+  orgId: string,
+  manoObraRpc: Array<{ operario_id: string | null }>,
+) {
+  const operarioIds = Array.from(
+    new Set(manoObraRpc.map((m) => m.operario_id).filter((id): id is string => Boolean(id))),
+  );
+  if (operarioIds.length === 0) return;
+
+  const { data: opsOrg, error: errOps } = await serviceClient
+    .from("operarios")
+    .select("id")
+    .eq("organizacion_id", orgId)
+    .in("id", operarioIds);
+  if (errOps) throw mapearErrorReparacion(errOps);
+  const encontrados = new Set(((opsOrg || []) as Array<{ id: string }>).map((r) => String(r.id)));
+  for (const oid of operarioIds) {
+    if (!encontrados.has(oid)) {
+      throw new ReparacionError(400, "operario_otra_org", "El operario seleccionado no pertenece a tu organización.");
+    }
+  }
+}
+
 export async function crearCotizacionReparacionMotor(
   supabase: SupabaseClient,
   serviceClient: SupabaseClient,
@@ -938,6 +1019,7 @@ export async function crearCotizacionReparacionMotor(
   assertUuid(reparacionId, "reparación");
 
   const { utilidadPct, ivaPct, validaHasta, manoObraRpc, conceptosRpc, totales } = prepararRenglonesYCalculo(payload);
+  await validarOperariosDeOrganizacion(serviceClient, orgId, manoObraRpc);
 
   const { data: cot, error } = await serviceClient.rpc("guardar_cotizacion_reparacion", {
     p_org_id: orgId,
@@ -977,6 +1059,7 @@ export async function actualizarCotizacionReparacionMotor(
   assertUuid(cotizacionId, "cotización");
 
   const { utilidadPct, ivaPct, validaHasta, manoObraRpc, conceptosRpc, totales } = prepararRenglonesYCalculo(payload);
+  await validarOperariosDeOrganizacion(serviceClient, orgId, manoObraRpc);
 
   const { data: cot, error } = await serviceClient.rpc("guardar_cotizacion_reparacion", {
     p_org_id: orgId,
@@ -1046,18 +1129,20 @@ export async function cambiarEstadoCotizacionReparacionMotor(
   if (error) throw mapearErrorReparacion(error);
 
   if (nuevoEstado === "aprobada") {
-    const { data: rep } = await supabase
+    const { data: rep, error: repErr } = await supabase
       .from("reparaciones")
       .select("estatus")
       .eq("id", reparacionId)
       .eq("organizacion_id", orgId)
       .maybeSingle();
+    if (repErr) throw mapearErrorReparacion(repErr);
     if (rep && (rep.estatus === "recibida" || rep.estatus === "en_revision" || rep.estatus === "cotizada")) {
-      await serviceClient
+      const { error: updRepErr } = await serviceClient
         .from("reparaciones")
         .update({ estatus: "aprobada" })
         .eq("id", reparacionId)
         .eq("organizacion_id", orgId);
+      if (updRepErr) throw mapearErrorReparacion(updRepErr);
     }
   }
 

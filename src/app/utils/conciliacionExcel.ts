@@ -140,6 +140,12 @@ export function construirFilasFacturasGeneralExcel(
 ) {
   return (facturas || [])
     .filter((f) => f.tipo_documento !== 'respaldo_nota')
+    .sort((a, b) => {
+      const fa = String(a.fecha_emision || '').slice(0, 10);
+      const fb = String(b.fecha_emision || '').slice(0, 10);
+      if (fa !== fb) return fa.localeCompare(fb);
+      return String(a.folio || '').localeCompare(String(b.folio || ''));
+    })
     .map((f) => ({
       Proveedor: f.proveedor_nombre || 'Proveedor',
       RFC: f.rfc || '',
