@@ -242,6 +242,18 @@ Deno.test("N1 camino 3 (PUT /produccion/ordenes/:id/fases/:faseId): avisa cuando
   });
 });
 
+Deno.test("N1 camino 3 (revisión): si el equipo ya estaba en producción, cambiar fase NO avisa ingreso", async () => {
+  await conMockN1N2({ etapaPrevia: "en_produccion", ingresadaEl: "2026-12-01T09:00:00Z" }, async ({ avisos }) => {
+    const r = await app.request(`/produccion/ordenes/${ORD_1}/fases/${FASE_1}`, {
+      method: "PUT",
+      headers: HEADERS,
+      body: JSON.stringify({ estado: "en_proceso" }),
+    });
+    assertEquals(r.status, 200);
+    assertEquals(avisos.filter((a) => a.evento_codigo === "equipo_ingresado_produccion").length, 0);
+  });
+});
+
 Deno.test("N2: aviso de cotizacion_aprobada indica que los equipos quedaron en Por entrar", async () => {
   await conMockN1N2({}, async ({ avisos }) => {
     const r = await app.request(`/cotizaciones/${COT_1}/generar-ordenes`, {

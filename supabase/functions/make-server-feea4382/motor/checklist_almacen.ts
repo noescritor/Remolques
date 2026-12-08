@@ -3,7 +3,9 @@
  * Sub-bloque T3 (Turno Noche 2026-11-02)
  */
 
-function derivarEstadoProduccionDesdeFilas(input: {
+// Copia local para que el backend no importe de src/. Debe quedar idéntica a
+// src/app/utils/estadoProduccionAlmacen.ts (lo vigila estado_produccion_almacen.test.ts).
+export function derivarEstadoProduccionDesdeFilas(input: {
   ordenId: string;
   etapa?: string | null;
   ingresadaEl?: string | null;
