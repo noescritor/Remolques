@@ -6,6 +6,7 @@ import { Label } from '../ui/label';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '../ui/select';
 import {
   FileText,
+  FileSpreadsheet,
   Download,
   Printer,
   Calendar,
@@ -18,6 +19,14 @@ import {
 import { BASE_URL } from '../../utils/api';
 import { formatearMonedaDe, fechaLocalISO } from '../../utils/cuentasPorPagar';
 import { toast } from 'sonner';
+import * as XLSX from 'xlsx';
+import {
+  construirCsvFacturacion,
+  construirFilasFacturacion,
+  hojaExcelFacturacion,
+  nombreArchivoFacturacion,
+} from '../../utils/cxpReporteFilas';
+import { descargarXlsx, generarXlsx } from '../../utils/excelTipado';
 
 interface ReporteFacturacionTabProps {
   proveedores: any[];
@@ -123,70 +132,33 @@ export function CxpReporteFacturacionTab({
   const totalReporte = typeof reporteData?.total === 'number' ? reporteData.total : itemsFiltrados.length;
   const totalPagesReporte = typeof reporteData?.total_pages === 'number' ? reporteData.total_pages : 1;
 
-  // Exportar a CSV COMPLETO (todos los registros coincidentes, sin truncar) con BOM UTF-8 (\uFEFF)
+  // Trae TODOS los registros que coinciden con los filtros (exportar=1, sin truncar)
+  const obtenerItemsCompletos = async (): Promise<any[]> => {
+    const token = await getAuthToken();
+    const params = buildQueryParams({ exportar: true });
+    const res = await fetch(`${BASE_URL}/cxp/reportes/facturacion?${params.toString()}`, {
+      headers: { Authorization: `Bearer ${token}` },
+    });
+    if (!res.ok) {
+      const errData = await res.json().catch(() => ({}));
+      throw new Error(errData.error || `Error ${res.status}`);
+    }
+    const dataCompleta = await res.json();
+    return dataCompleta?.items || [];
+  };
+
+  // Exportar a CSV COMPLETO (todos los registros coincidentes, sin truncar) con BOM UTF-8 (﻿)
   const exportarCSV = async () => {
     if (exportando) return;
     setExportando(true);
     try {
-      const token = await getAuthToken();
-      const params = buildQueryParams({ exportar: true });
-      const res = await fetch(`${BASE_URL}/cxp/reportes/facturacion?${params.toString()}`, {
-        headers: { Authorization: `Bearer ${token}` },
-      });
-      if (!res.ok) {
-        const errData = await res.json().catch(() => ({}));
-        throw new Error(errData.error || `Error ${res.status}`);
-      }
-      const dataCompleta = await res.json();
-      const itemsCompletos = dataCompleta?.items || [];
+      const itemsCompletos = await obtenerItemsCompletos();
       if (itemsCompletos.length === 0) {
         toast.warning('No hay datos para exportar');
         return;
       }
 
-      const headers = [
-        'Proveedor',
-        'RFC',
-        'Folio / Serie',
-        'UUID Fiscal',
-        'Fecha Emisión',
-        'Fecha Vencimiento',
-        'Moneda',
-        'Subtotal',
-        'Impuestos Trasladados',
-        'Impuestos Retenidos',
-        'Total Facturado',
-        'Monto Pagado',
-        'Saldo Pendiente',
-        'Días Atraso',
-        'Estado',
-      ];
-
-      const escapeCSV = (val: any) => {
-        if (val === null || val === undefined) return '""';
-        const str = String(val).replace(/"/g, '""');
-        return `"${str}"`;
-      };
-
-      const rows = itemsCompletos.map((it: any) => [
-        escapeCSV(it.proveedor_nombre),
-        escapeCSV(it.proveedor_rfc),
-        escapeCSV(`${it.sucursal ? it.sucursal + ' ' : ''}${it.folio}`),
-        escapeCSV(it.uuid_fiscal || 'Sin UUID'),
-        escapeCSV(it.fecha_emision),
-        escapeCSV(it.fecha_vencimiento),
-        escapeCSV(it.moneda),
-        escapeCSV((it.subtotal !== undefined && it.subtotal !== null ? it.subtotal : it.importe).toFixed(2)),
-        escapeCSV((it.impuestos_trasladados ?? 0).toFixed(2)),
-        escapeCSV((it.impuestos_retenidos ?? 0).toFixed(2)),
-        escapeCSV(it.importe.toFixed(2)),
-        escapeCSV(it.pagado.toFixed(2)),
-        escapeCSV(it.saldo.toFixed(2)),
-        escapeCSV(it.dias_atraso),
-        escapeCSV(it.estado),
-      ]);
-
-      const csvContent = '\uFEFF' + [headers.join(','), ...rows.map((r: string[]) => r.join(','))].join('\r\n');
+      const csvContent = construirCsvFacturacion(construirFilasFacturacion(itemsCompletos));
       const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
       const url = URL.createObjectURL(blob);
       const link = document.createElement('a');
@@ -199,6 +171,26 @@ export function CxpReporteFacturacionTab({
       toast.success(`CSV descargado con ${itemsCompletos.length} registros`);
     } catch (err: any) {
       toast.error('Error al exportar CSV', { description: err.message });
+    } finally {
+      setExportando(false);
+    }
+  };
+
+  // Exportar a Excel COMPLETO: mismas filas y columnas que el CSV, con números y fechas reales
+  const exportarExcel = async () => {
+    if (exportando) return;
+    setExportando(true);
+    try {
+      const itemsCompletos = await obtenerItemsCompletos();
+      if (itemsCompletos.length === 0) {
+        toast.warning('No hay datos para exportar');
+        return;
+      }
+      const bytes = generarXlsx(XLSX, [hojaExcelFacturacion(itemsCompletos)]);
+      descargarXlsx(bytes, nombreArchivoFacturacion('xlsx', desde, hasta, fechaLocalISO()));
+      toast.success(`Excel descargado con ${itemsCompletos.length} registros`);
+    } catch (err: any) {
+      toast.error('Error al exportar Excel', { description: err.message });
     } finally {
       setExportando(false);
     }
@@ -233,10 +225,21 @@ export function CxpReporteFacturacionTab({
                 variant="outline"
                 size="sm"
                 onClick={exportarCSV}
+                disabled={exportando}
                 className="text-xs"
               >
                 <Download className="h-3.5 w-3.5 mr-1.5" />
                 Exportar CSV
+              </Button>
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={exportarExcel}
+                disabled={exportando}
+                className="text-xs"
+              >
+                <FileSpreadsheet className="h-3.5 w-3.5 mr-1.5" />
+                Exportar Excel
               </Button>
               <Button
                 variant="outline"

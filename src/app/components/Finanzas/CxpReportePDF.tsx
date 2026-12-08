@@ -7,6 +7,7 @@ import {
   formatearFechaCortaCxp,
   sanitizarNombreArchivoPdf,
 } from '../../utils/periodosCxp';
+import { construirDatosProveedor, construirSeccionesGeneral } from '../../utils/cxpReporteFilas';
 
 export interface EmpresaPdfInfo {
   nombre?: string | null;
@@ -167,7 +168,7 @@ const styles = StyleSheet.create({
   },
 });
 
-function describirFiltros(filtros: FiltrosPdfInfo): string {
+export function describirFiltros(filtros: FiltrosPdfInfo): string {
   const partes: string[] = [];
   if (filtros.moneda && filtros.moneda !== 'todas') partes.push(`Moneda: ${filtros.moneda}`);
   if (filtros.estado_fiscal && filtros.estado_fiscal !== 'todos') {
@@ -176,16 +177,6 @@ function describirFiltros(filtros: FiltrosPdfInfo): string {
   if (filtros.busqueda && filtros.busqueda.trim()) partes.push(`Búsqueda: "${filtros.busqueda.trim()}"`);
   if (filtros.proveedor_nombre) partes.push(`Proveedor: ${filtros.proveedor_nombre}`);
   return partes.length > 0 ? partes.join(' · ') : 'Sin filtros adicionales';
-}
-
-function resumenPedidosTexto(p: any): string {
-  const total = Number(p.num_pedidos || 0);
-  if (total === 0) return '0';
-  const partes: string[] = [];
-  if (p.pedidos_pendientes) partes.push(`${p.pedidos_pendientes}P`);
-  if (p.pedidos_recibidos) partes.push(`${p.pedidos_recibidos}R`);
-  if (p.pedidos_cancelados) partes.push(`${p.pedidos_cancelados}C`);
-  return partes.length > 0 ? `${total} (${partes.join('/')})` : String(total);
 }
 
 // ── 1. PDF GENERAL (todos los proveedores, separado por moneda) ──
@@ -206,21 +197,8 @@ export function CxpReporteGeneralPDF({
   generadoEn,
 }: CxpReporteGeneralPDFProps) {
   const proveedoresAll: any[] = Array.isArray(data?.proveedores) ? data.proveedores : [];
-  const monedas: Array<'MXN' | 'USD'> = (['MXN', 'USD'] as const).filter((m) => {
-    if (filtros.moneda === 'MXN' || filtros.moneda === 'USD') return filtros.moneda === m;
-    const t = data?.totales_generales?.[m];
-    const tieneFilas = proveedoresAll.some((p) => (p.moneda === 'USD' ? 'USD' : 'MXN') === m);
-    return (
-      tieneFilas ||
-      (t &&
-        (t.num_facturas > 0 ||
-          t.num_pagos > 0 ||
-          t.num_pedidos > 0 ||
-          Math.abs(t.saldo_inicial || 0) > 0.005 ||
-          Math.abs(t.saldo || 0) > 0.005))
-    );
-  });
-  const monedasMostrar: Array<'MXN' | 'USD'> = monedas.length > 0 ? monedas : ['MXN'];
+  // Mismas filas que el Excel general (utils/cxpReporteFilas.ts)
+  const secciones = construirSeccionesGeneral(data, filtros);
   const periodoTexto = etiquetaPeriodoConFechas(filtros.periodo, filtros.desde, filtros.hasta);
 
   return (
@@ -247,10 +225,7 @@ export function CxpReporteGeneralPDF({
           </View>
         </View>
 
-        {monedasMostrar.map((mon) => {
-          const filas = proveedoresAll.filter((p) => (p.moneda === 'USD' ? 'USD' : 'MXN') === mon);
-          const tot = data?.totales_generales?.[mon] || {};
-
+        {secciones.map(({ moneda: mon, filas, totales: tot }) => {
           return (
             <View key={mon} wrap>
               <Text style={styles.sectionTitle}>
@@ -283,7 +258,7 @@ export function CxpReporteGeneralPDF({
                     wrap={false}
                   >
                     <View style={[styles.cellLeft, { width: '17%' }]}>
-                      <Text style={styles.bold}>{p.proveedor_nombre}</Text>
+                      <Text style={styles.bold}>{p.proveedor}</Text>
                       {p.rfc ? <Text style={styles.muted}>{p.rfc}</Text> : null}
                     </View>
                     <View style={[styles.cellRight, { width: '10%' }]}>
@@ -304,12 +279,12 @@ export function CxpReporteGeneralPDF({
                         {(p.total_notas_credito || 0) > 0 ? formatearMonedaDe(p.total_notas_credito, mon) : '—'}
                       </Text>
                     </View>
-                    <Text style={[styles.cellCenter, { width: '6.5%' }]}>{resumenPedidosTexto(p)}</Text>
+                    <Text style={[styles.cellCenter, { width: '6.5%' }]}>{p.pedidos}</Text>
                     <Text style={[styles.cellRight, { width: '9.5%' }]}>
                       {formatearMonedaDe(p.saldo_inicial || 0, mon)}
                     </Text>
                     <Text style={[styles.cellRight, styles.bold, { width: '10.5%' }]}>
-                      {formatearMonedaDe(p.debe_al_corte ?? p.saldo ?? 0, mon)}
+                      {formatearMonedaDe(p.debe_al_corte, mon)}
                     </Text>
                     <Text style={[styles.cellRight, { width: '9%' }]}>
                       {(p.saldo_a_favor || 0) > 0 ? formatearMonedaDe(p.saldo_a_favor, mon) : '—'}
@@ -337,12 +312,12 @@ export function CxpReporteGeneralPDF({
                   <Text>{tot.num_notas_credito ?? 0}</Text>
                   <Text>{formatearMonedaDe(tot.total_notas_credito || 0, mon)}</Text>
                 </View>
-                <Text style={[styles.cellCenter, { width: '6.5%' }]}>{resumenPedidosTexto(tot)}</Text>
+                <Text style={[styles.cellCenter, { width: '6.5%' }]}>{tot.pedidos}</Text>
                 <Text style={[styles.cellRight, { width: '9.5%' }]}>
                   {formatearMonedaDe(tot.saldo_inicial || 0, mon)}
                 </Text>
                 <Text style={[styles.cellRight, { width: '10.5%' }]}>
-                  {formatearMonedaDe(tot.debe_al_corte ?? tot.saldo ?? 0, mon)}
+                  {formatearMonedaDe(tot.debe_al_corte, mon)}
                 </Text>
                 <Text style={[styles.cellRight, { width: '9%' }]}>
                   {formatearMonedaDe(tot.saldo_a_favor || 0, mon)}
@@ -382,27 +357,10 @@ export function CxpReporteProveedorPDF({
   generadoEn,
 }: CxpReporteProveedorPDFProps) {
   const prov = detalle?.proveedor || {};
-  const facturas: any[] = Array.isArray(detalle?.facturas) ? detalle.facturas : [];
-  const pagos: any[] = Array.isArray(detalle?.pagos) ? detalle.pagos : [];
-  const pedidos: any[] = Array.isArray(detalle?.pedidos) ? detalle.pedidos : [];
-  const notas: any[] = Array.isArray(detalle?.notas_credito) ? detalle.notas_credito : [];
-  const devoluciones: any[] = Array.isArray(detalle?.devoluciones) ? detalle.devoluciones : [];
+  // Mismas filas que el Excel del proveedor (utils/cxpReporteFilas.ts)
+  const datos = construirDatosProveedor(detalle);
+  const { facturas, pagos, pedidos, notas, devoluciones } = datos;
   const periodoTexto = etiquetaPeriodoConFechas(filtros.periodo, filtros.desde, filtros.hasta);
-
-  const monedasActivas: Array<'MXN' | 'USD'> = (['MXN', 'USD'] as const).filter((m) => {
-    const r = detalle?.resumen?.[m];
-    const rc = detalle?.resumen_conteo?.[m];
-    return (
-      (r &&
-        (Math.abs(r.saldo_inicial || 0) > 0.005 ||
-          r.total_facturado > 0 ||
-          r.total_pagado > 0 ||
-          r.total_notas_credito > 0 ||
-          Math.abs(r.saldo_final || 0) > 0.005)) ||
-      (rc && (rc.num_facturas > 0 || rc.num_pagos > 0 || rc.num_pedidos > 0))
-    );
-  });
-  const monedasMostrar: Array<'MXN' | 'USD'> = monedasActivas.length > 0 ? monedasActivas : ['MXN'];
 
   return (
     <Document title={`CxP ${prov.nombre || 'Proveedor'} ${filtros.desde} a ${filtros.hasta}`}>
@@ -431,16 +389,15 @@ export function CxpReporteProveedorPDF({
         </View>
 
         {/* Resumen de cifras por moneda */}
-        {monedasMostrar.map((mon) => {
-          const rc = detalle?.resumen_conteo?.[mon] || {};
-          const r = detalle?.resumen?.[mon] || {};
+        {datos.resumen.map((r) => {
+          const mon = r.moneda;
           return (
             <View key={`res-${mon}`} wrap={false}>
               <Text style={styles.sectionTitle}>Resumen {mon}</Text>
               <View style={styles.summaryGrid}>
                 <View style={styles.summaryCard}>
                   <Text style={styles.summaryLabel}>Facturas compradas</Text>
-                  <Text style={styles.summaryValue}>{rc.num_facturas ?? 0}</Text>
+                  <Text style={styles.summaryValue}>{r.num_facturas}</Text>
                   <Text style={styles.muted}>
                     {formatearMonedaDe(r.total_facturado || 0, mon)}
                   </Text>
@@ -448,24 +405,24 @@ export function CxpReporteProveedorPDF({
                 <View style={styles.summaryCard}>
                   <Text style={styles.summaryLabel}>Pag. / Abono / Sin pagar</Text>
                   <Text style={styles.summaryValue}>
-                    {rc.facturas_pagadas ?? 0} / {rc.facturas_con_abono ?? 0} / {rc.facturas_sin_pagar ?? 0}
+                    {r.facturas_pagadas} / {r.facturas_con_abono} / {r.facturas_sin_pagar}
                   </Text>
-                  <Text style={styles.muted}>Canceladas: {rc.facturas_canceladas ?? 0}</Text>
+                  <Text style={styles.muted}>Canceladas: {r.facturas_canceladas}</Text>
                 </View>
                 <View style={styles.summaryCard}>
-                  <Text style={styles.summaryLabel}>Pagos en periodo ({rc.num_pagos ?? 0})</Text>
+                  <Text style={styles.summaryLabel}>Pagos en periodo ({r.num_pagos})</Text>
                   <Text style={styles.summaryValue}>{formatearMonedaDe(r.total_pagado || 0, mon)}</Text>
                   <Text style={styles.muted}>
-                    Notas ({rc.num_notas_credito ?? 0}): {formatearMonedaDe(r.total_notas_credito || 0, mon)}
+                    Notas ({r.num_notas_credito}): {formatearMonedaDe(r.total_notas_credito || 0, mon)}
                   </Text>
                 </View>
                 <View style={styles.summaryCard}>
                   <Text style={styles.summaryLabel}>Debe al corte</Text>
                   <Text style={styles.summaryValue}>
-                    {formatearMonedaDe(r.saldo_final ?? rc.debe_al_corte ?? 0, mon)}
+                    {formatearMonedaDe(r.debe_al_corte, mon)}
                   </Text>
                   <Text style={styles.muted}>
-                    Inicial: {formatearMonedaDe(r.saldo_inicial || 0, mon)} · Favor: {formatearMonedaDe(rc.saldo_a_favor || 0, mon)}
+                    Inicial: {formatearMonedaDe(r.saldo_inicial || 0, mon)} · Favor: {formatearMonedaDe(r.saldo_a_favor || 0, mon)}
                   </Text>
                 </View>
               </View>
@@ -500,10 +457,10 @@ export function CxpReporteProveedorPDF({
                   {f.uuid_fiscal ? String(f.uuid_fiscal).slice(0, 22) : 'Sin UUID'}
                 </Text>
                 <Text style={[styles.cellCenter, { width: '11%' }]}>
-                  {formatearFechaCortaCxp(f.fecha_emision)}
+                  {formatearFechaCortaCxp(f.emision)}
                 </Text>
                 <Text style={[styles.cellCenter, { width: '11%' }]}>
-                  {formatearFechaCortaCxp(f.fecha_vencimiento)}
+                  {formatearFechaCortaCxp(f.vencimiento)}
                 </Text>
                 <Text style={[styles.cellRight, { width: '11%' }]}>
                   {formatearMonedaDe(f.importe || 0, f.moneda || 'MXN')}
@@ -515,7 +472,7 @@ export function CxpReporteProveedorPDF({
                   {formatearMonedaDe(f.saldo || 0, f.moneda || 'MXN')}
                 </Text>
                 <Text style={[styles.cellCenter, { width: '11%' }]}>
-                  {f.estado_pago_texto || (f.saldo <= 0.01 ? 'Pagada' : 'Pendiente')}
+                  {f.estado}
                 </Text>
               </View>
             ))
@@ -536,35 +493,24 @@ export function CxpReporteProveedorPDF({
           {pagos.length === 0 ? (
             <Text style={styles.emptyMsg}>Sin pagos registrados en el periodo.</Text>
           ) : (
-            pagos.map((p, idx) => {
-              const appsTexto = Array.isArray(p.aplicaciones) && p.aplicaciones.length > 0
-                ? p.aplicaciones
-                    .map((a: any) => `${a.folio || a.factura_id?.slice(0, 6)} (${formatearMonedaDe(a.monto, p.moneda || 'MXN')})`)
-                    .join(', ')
-                : p.es_anticipo
-                  ? 'Anticipo (saldo a favor)'
-                  : 'Sin aplicación';
-              return (
-                <View
-                  key={p.id}
-                  style={[styles.tableRow, idx % 2 === 1 ? styles.tableRowAlt : {}]}
-                  wrap={false}
-                >
-                  <Text style={[styles.cellCenter, { width: '12%' }]}>
-                    {formatearFechaCortaCxp(p.fecha_pago)}
-                  </Text>
-                  <Text style={[styles.cellRight, styles.bold, { width: '14%' }]}>
-                    {formatearMonedaDe(p.monto || 0, p.moneda || 'MXN')}
-                  </Text>
-                  <Text style={[styles.cellCenter, { width: '13%' }]}>
-                    {p.forma_pago || '—'}{p.anulado ? ' (Anulado)' : ''}
-                  </Text>
-                  <Text style={[styles.cellLeft, { width: '16%' }]}>{p.referencia || '—'}</Text>
-                  <Text style={[styles.cellLeft, { width: '15%' }]}>{p.recibido_por || '—'}</Text>
-                  <Text style={[styles.cellLeft, styles.muted, { width: '30%' }]}>{appsTexto}</Text>
-                </View>
-              );
-            })
+            pagos.map((p, idx) => (
+              <View
+                key={p.id}
+                style={[styles.tableRow, idx % 2 === 1 ? styles.tableRowAlt : {}]}
+                wrap={false}
+              >
+                <Text style={[styles.cellCenter, { width: '12%' }]}>
+                  {formatearFechaCortaCxp(p.fecha)}
+                </Text>
+                <Text style={[styles.cellRight, styles.bold, { width: '14%' }]}>
+                  {formatearMonedaDe(p.monto || 0, p.moneda || 'MXN')}
+                </Text>
+                <Text style={[styles.cellCenter, { width: '13%' }]}>{p.metodo}</Text>
+                <Text style={[styles.cellLeft, { width: '16%' }]}>{p.referencia}</Text>
+                <Text style={[styles.cellLeft, { width: '15%' }]}>{p.recibio}</Text>
+                <Text style={[styles.cellLeft, styles.muted, { width: '30%' }]}>{p.aplicado}</Text>
+              </View>
+            ))
           )}
         </View>
 
@@ -581,32 +527,21 @@ export function CxpReporteProveedorPDF({
           {pedidos.length === 0 ? (
             <Text style={styles.emptyMsg}>Sin pedidos registrados en el periodo.</Text>
           ) : (
-            pedidos.map((ped, idx) => {
-              const partidasTxt = (ped.partidas || []).length > 0
-                ? ped.partidas
-                    .slice(0, 6)
-                    .map((it: any) => `${it.cantidad} ${it.unidad || ''} ${it.material_nombre}`.trim())
-                    .join('; ') + (ped.partidas.length > 6 ? ` (+${ped.partidas.length - 6} más)` : '')
-                : 'Sin partidas';
-              const facsTxt = (ped.facturas_ligadas || []).length > 0
-                ? ped.facturas_ligadas.map((fl: any) => fl.folio || fl.id?.slice(0, 6)).join(', ')
-                : 'Sin factura ligada';
-              return (
-                <View
-                  key={ped.id}
-                  style={[styles.tableRow, idx % 2 === 1 ? styles.tableRowAlt : {}]}
-                  wrap={false}
-                >
-                  <Text style={[styles.cellLeft, styles.bold, { width: '14%' }]}>{ped.folio}</Text>
-                  <Text style={[styles.cellCenter, { width: '12%' }]}>
-                    {formatearFechaCortaCxp(ped.fecha)}
-                  </Text>
-                  <Text style={[styles.cellCenter, { width: '12%' }]}>{ped.estado}</Text>
-                  <Text style={[styles.cellLeft, styles.muted, { width: '37%' }]}>{partidasTxt}</Text>
-                  <Text style={[styles.cellLeft, styles.muted, { width: '25%' }]}>{facsTxt}</Text>
-                </View>
-              );
-            })
+            pedidos.map((ped, idx) => (
+              <View
+                key={ped.id}
+                style={[styles.tableRow, idx % 2 === 1 ? styles.tableRowAlt : {}]}
+                wrap={false}
+              >
+                <Text style={[styles.cellLeft, styles.bold, { width: '14%' }]}>{ped.folio}</Text>
+                <Text style={[styles.cellCenter, { width: '12%' }]}>
+                  {formatearFechaCortaCxp(ped.fecha)}
+                </Text>
+                <Text style={[styles.cellCenter, { width: '12%' }]}>{ped.estado}</Text>
+                <Text style={[styles.cellLeft, styles.muted, { width: '37%' }]}>{ped.partidas}</Text>
+                <Text style={[styles.cellLeft, styles.muted, { width: '25%' }]}>{ped.facturas}</Text>
+              </View>
+            ))
           )}
         </View>
 
@@ -637,10 +572,10 @@ export function CxpReporteProveedorPDF({
                         {formatearFechaCortaCxp(nc.fecha)}
                       </Text>
                       <Text style={[styles.cellLeft, { width: '16%' }]}>
-                        {nc.folio || nc.tipo || 'NC'}{nc.anulada ? ' (Anulada)' : ''}
+                        {nc.folio}
                       </Text>
                       <Text style={[styles.cellLeft, styles.muted, { width: '48%' }]}>
-                        {nc.motivo || nc.uuid_fiscal || '—'}
+                        {nc.motivo}
                       </Text>
                       <Text style={[styles.cellRight, styles.bold, { width: '22%' }]}>
                         {formatearMonedaDe(nc.importe || 0, nc.moneda || 'MXN')}
@@ -666,9 +601,9 @@ export function CxpReporteProveedorPDF({
                       <Text style={[styles.cellCenter, { width: '14%' }]}>
                         {formatearFechaCortaCxp(dv.fecha)}
                       </Text>
-                      <Text style={[styles.cellCenter, { width: '18%' }]}>{dv.estado || '—'}</Text>
+                      <Text style={[styles.cellCenter, { width: '18%' }]}>{dv.estado}</Text>
                       <Text style={[styles.cellLeft, styles.muted, { width: '46%' }]}>
-                        {dv.descripcion || dv.motivo || '—'}
+                        {dv.descripcion}
                       </Text>
                       <Text style={[styles.cellRight, styles.bold, { width: '22%' }]}>
                         {formatearMonedaDe(dv.importe || 0, dv.moneda || 'MXN')}
@@ -682,9 +617,7 @@ export function CxpReporteProveedorPDF({
         </View>
 
         {/* Movimientos cronológicos por moneda, terminando en Debe al corte */}
-        {monedasMostrar.map((mon) => {
-          const movs: any[] = Array.isArray(detalle?.movimientos?.[mon]) ? detalle.movimientos[mon] : [];
-          const saldoCorte = detalle?.resumen?.[mon]?.saldo_final ?? 0;
+        {datos.movimientos.map(({ moneda: mon, filas: movs, debe_al_corte: saldoCorte }) => {
           return (
             <View key={`movs-${mon}`} wrap>
               <Text style={styles.sectionTitle} minPresenceAhead={50}>Movimientos en orden de fecha ({mon})</Text>
@@ -708,7 +641,7 @@ export function CxpReporteProveedorPDF({
                     <Text style={[styles.cellCenter, { width: '13%' }]}>
                       {formatearFechaCortaCxp(mv.fecha)}
                     </Text>
-                    <Text style={[styles.cellLeft, { width: '17%' }]}>{mv.referencia || '—'}</Text>
+                    <Text style={[styles.cellLeft, { width: '17%' }]}>{mv.referencia}</Text>
                     <Text style={[styles.cellLeft, { width: '34%' }]}>{mv.concepto}</Text>
                     <Text style={[styles.cellRight, { width: '12%' }]}>
                       {mv.cargo > 0 ? formatearMonedaDe(mv.cargo, mon) : '—'}
@@ -717,7 +650,7 @@ export function CxpReporteProveedorPDF({
                       {mv.abono > 0 ? formatearMonedaDe(mv.abono, mon) : '—'}
                     </Text>
                     <Text style={[styles.cellRight, styles.bold, { width: '12%' }]}>
-                      {formatearMonedaDe(mv.saldo_acumulado, mon)}
+                      {formatearMonedaDe(mv.saldo, mon)}
                     </Text>
                   </View>
                 ))
