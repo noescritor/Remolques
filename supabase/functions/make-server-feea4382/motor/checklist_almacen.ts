@@ -3,6 +3,83 @@
  * Sub-bloque T3 (Turno Noche 2026-11-02)
  */
 
+// Copia local para que el backend no importe de src/. Debe quedar idéntica a
+// src/app/utils/estadoProduccionAlmacen.ts (lo vigila estado_produccion_almacen.test.ts).
+export function derivarEstadoProduccionDesdeFilas(input: {
+  ordenId: string;
+  etapa?: string | null;
+  ingresadaEl?: string | null;
+  faseActualId?: string | null;
+  fasesLinea: Array<{ id: string; orden: number; nombre: string; grupo?: string | null }>;
+  ordenFases: Array<{ fase_id: string; estado: string; fecha_fin?: string | null }>;
+}) {
+  const etapa = input.etapa === "por_entrar" ? "por_entrar" : "en_produccion";
+
+  const mapaEstado = new Map<string, { estado: string; fecha_fin: string | null }>();
+  for (const ofRow of input.ordenFases || []) {
+    mapaEstado.set(String(ofRow.fase_id), {
+      estado: String(ofRow.estado || "pendiente"),
+      fecha_fin: ofRow.fecha_fin ? String(ofRow.fecha_fin) : null,
+    });
+  }
+
+  const fasesOrdenadas = [...(input.fasesLinea || [])]
+    .sort((a, b) => {
+      const ga = a.grupo === "principal" || !a.grupo ? 0 : 1;
+      const gb = b.grupo === "principal" || !b.grupo ? 0 : 1;
+      if (ga !== gb) return ga - gb;
+      return (Number(a.orden) || 0) - (Number(b.orden) || 0);
+    })
+    .map((f) => {
+      const est = mapaEstado.get(String(f.id));
+      return {
+        id: String(f.id),
+        orden: Number(f.orden) || 0,
+        nombre: String(f.nombre || ""),
+        grupo: String(f.grupo || "principal"),
+        estado: est?.estado || "pendiente",
+        fecha_fin: est?.fecha_fin || null,
+      };
+    });
+
+  let faseActual: { id: string; nombre: string; estado: string } | null = null;
+  if (input.faseActualId) {
+    const found = fasesOrdenadas.find((f) => f.id === String(input.faseActualId));
+    if (found) {
+      faseActual = { id: found.id, nombre: found.nombre, estado: found.estado };
+    }
+  }
+  if (!faseActual) {
+    const activa = fasesOrdenadas.find(
+      (f) =>
+        f.grupo === "principal" &&
+        (f.estado === "en_proceso" || f.estado === "incompleta" || f.estado === "pausada")
+    );
+    if (activa) {
+      faseActual = { id: activa.id, nombre: activa.nombre, estado: activa.estado };
+    }
+  }
+
+  let siguienteFase: { id: string; nombre: string; estado: string } | null = null;
+  if (!faseActual) {
+    const pend =
+      fasesOrdenadas.find((f) => f.grupo === "principal" && f.estado === "pendiente") ||
+      fasesOrdenadas.find((f) => f.estado === "pendiente");
+    if (pend) {
+      siguienteFase = { id: pend.id, nombre: pend.nombre, estado: pend.estado };
+    }
+  }
+
+  return {
+    orden_id: input.ordenId,
+    etapa,
+    ingresada_el: input.ingresadaEl ? String(input.ingresadaEl) : null,
+    fase_actual: faseActual,
+    siguiente_fase: siguienteFase,
+    fases: fasesOrdenadas,
+  };
+}
+
 export interface ParametrosEntrega {
   orgId: string;
   otId?: string;
@@ -93,7 +170,7 @@ export async function listarDespieceOT(
   // con count exacto para saber con certeza si fue truncado
   const { data: entregas, count: totalEntregasCount, error: errEntregas } = await client
     .from("orden_despiece_entregas")
-    .select("*, operarios(nombre)", { count: "exact" })
+    .select("*, operarios(nombre), fase_produccion:fases_produccion(id, nombre)", { count: "exact" })
     .eq("organizacion_id", orgId)
     .eq("orden_trabajo_id", otId)
     .order("created_at", { ascending: false })
@@ -102,7 +179,10 @@ export async function listarDespieceOT(
   if (errEntregas) throw errEntregas;
 
   const entregasTruncadas = (totalEntregasCount ?? (entregas || []).length) > 1000;
-  const listaEntregas = entregas || [];
+  const listaEntregas = (entregas || []).map((e: any) => ({
+    ...e,
+    fase_produccion_nombre: e.fase_produccion?.nombre || null,
+  }));
 
   // Consultar fases oficiales de la organización
   const { data: fases, error: errFases } = await client
@@ -161,6 +241,68 @@ export async function listarDespieceOT(
           : "pendiente",
     },
   };
+}
+
+/**
+ * Consulta la etapa ('por_entrar' | 'en_produccion'), fase actual y lista ordenada de fases
+ * de producción de una orden de trabajo (Bloque N). Filtrado estrictamente por organizacion_id.
+ */
+export async function obtenerEstadoProduccionOTMotor(
+  client: any,
+  parametros: { otId: string; orgId: string }
+) {
+  const { otId, orgId } = parametros;
+  const { data: orden, error: errOrd } = await client
+    .from("ordenes_trabajo")
+    .select("id, organizacion_id, linea_producto_id, etapa, ingresada_el, fase_actual_id")
+    .eq("id", otId)
+    .eq("organizacion_id", orgId)
+    .maybeSingle();
+
+  if (errOrd) throw errOrd;
+  if (!orden) {
+    const err = new Error("orden_no_encontrada: El equipo no existe o no pertenece a esta organización.");
+    (err as any).status = 404;
+    (err as any).codigo = "orden_no_encontrada";
+    throw err;
+  }
+
+  if (!orden.linea_producto_id) {
+    return derivarEstadoProduccionDesdeFilas({
+      ordenId: orden.id,
+      etapa: orden.etapa,
+      ingresadaEl: orden.ingresada_el,
+      faseActualId: orden.fase_actual_id,
+      fasesLinea: [],
+      ordenFases: [],
+    });
+  }
+
+  const [fasesRes, ordenFasesRes] = await Promise.all([
+    client
+      .from("fases_produccion")
+      .select("id, orden, nombre, grupo")
+      .eq("organizacion_id", orgId)
+      .eq("linea_producto_id", orden.linea_producto_id)
+      .eq("activo", true),
+    client
+      .from("orden_fases")
+      .select("fase_id, estado, fecha_fin")
+      .eq("organizacion_id", orgId)
+      .eq("orden_trabajo_id", otId),
+  ]);
+
+  if (fasesRes.error) throw fasesRes.error;
+  if (ordenFasesRes.error) throw ordenFasesRes.error;
+
+  return derivarEstadoProduccionDesdeFilas({
+    ordenId: orden.id,
+    etapa: orden.etapa,
+    ingresadaEl: orden.ingresada_el,
+    faseActualId: orden.fase_actual_id,
+    fasesLinea: fasesRes.data || [],
+    ordenFases: ordenFasesRes.data || [],
+  });
 }
 
 /**

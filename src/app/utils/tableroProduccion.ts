@@ -185,8 +185,9 @@ export function parsearFechaPartes(fechaStr?: string | null): { anio: number; me
   const s = fechaStr.trim();
   if (!s) return null;
 
-  // Formato simple YYYY-MM-DD (el estándar del backend)
-  const matchSimple = /^(\d{4})-(\d{2})-(\d{2})/.exec(s);
+  // Formato fecha sola YYYY-MM-DD (sin hora): se conserva tal cual sin desfase UTC.
+  // Si trae hora/timestamp (p. ej. 2026-12-09T01:30:00Z), cae al conversor America/Mexico_City abajo.
+  const matchSimple = /^(\d{4})-(\d{2})-(\d{2})$/.exec(s);
   if (matchSimple) {
     const anio = parseInt(matchSimple[1], 10);
     const mes = parseInt(matchSimple[2], 10);
