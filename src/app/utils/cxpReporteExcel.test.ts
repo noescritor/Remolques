@@ -1,3 +1,4 @@
+// @ts-nocheck
 import { assert, assertEquals } from "https://deno.land/std@0.208.0/assert/mod.ts";
 import * as modXlsx from "npm:xlsx@0.18.5";
 import {

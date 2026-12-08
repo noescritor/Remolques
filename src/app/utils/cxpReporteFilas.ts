@@ -8,8 +8,8 @@
  *
  * Funciones puras: sin React, sin red, sin `xlsx`.
  */
-import type { ColumnaExcel, HojaExcel, ValorCelda } from './excelTipado';
-import { formatearMonedaDe } from './cuentasPorPagar';
+import type { ColumnaExcel, HojaExcel, ValorCelda } from './excelTipado.ts';
+import { formatearMonedaDe } from './cuentasPorPagar.ts';
 
 export type MonedaCxp = 'MXN' | 'USD';
 
