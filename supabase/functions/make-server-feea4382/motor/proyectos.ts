@@ -16,6 +16,12 @@ import { parsearCFDI } from "./cfdi_parser.ts";
 import { CuentasPermisosError, exigirAdminOPropietario, ROLES_ADMINISTRADORES } from "./cuentas_permisos.ts";
 import { agruparResumenEntregas, esPartidaCompleta, LineaAvanceDespiece } from "./resumen_entregas.ts";
 import { resolverPresupuestosDeProyecto } from "../../../../src/app/utils/presupuestoProyecto.ts";
+import {
+  calcularCobranzaProyecto,
+  calcularSeguimientoProyecto,
+  construirFasesPrincipalesEquipo,
+  hoyMexicoIso,
+} from "./proyectos_seguimiento.ts";
 
 export class ProyectosError extends Error {
   status: number;
@@ -291,9 +297,13 @@ export interface FiltrosListarProyectos {
   cliente_id?: string | null;
   origen?: string | null;
   busqueda?: string | null;
+  situacion?: string | null;
+  atrasado?: boolean;
+  con_saldo?: boolean;
   pagina?: number;
   limite?: number;
   incluir_fusionados?: boolean;
+  hoy_iso?: string;
 }
 
 export async function listarProyectosMotor(
@@ -307,6 +317,10 @@ export async function listarProyectosMotor(
   const clienteId = filtros.cliente_id ? String(filtros.cliente_id).trim() : "";
   const origen = filtros.origen ? String(filtros.origen).trim().toLowerCase() : "";
   const busqueda = filtros.busqueda ? String(filtros.busqueda).trim().toLowerCase() : "";
+  const situacionFiltro = filtros.situacion ? String(filtros.situacion).trim().toLowerCase() : "";
+  const soloAtrasado = Boolean(filtros.atrasado);
+  const soloConSaldo = Boolean(filtros.con_saldo);
+  const hoyIso = filtros.hoy_iso || hoyMexicoIso();
 
   const proyectosRaw = await paginarConsulta<any>(async (from, to) => {
     let q = serviceClient
@@ -337,58 +351,97 @@ export async function listarProyectosMotor(
     };
   }
 
-  const [clientes, ordenes, cotizaciones, compras, facturasProv, facturasCli, despieceAvance] =
-    await Promise.all([
-      paginarConsulta<any>(async (from, to) =>
-        await serviceClient
-          .from("clientes")
-          .select("id, nombre_razon_social, nombre_contacto")
-          .eq("organizacion_id", orgId)
-          .range(from, to)
-      ),
-      paginarConsulta<any>(async (from, to) =>
-        await serviceClient
-          .from("ordenes_trabajo")
-          .select("id, proyecto_id, nomenclatura_id, etiqueta, modelo, tipo_equipo, estado, cancelada_el")
-          .eq("organizacion_id", orgId)
-          .range(from, to)
-      ),
-      paginarConsulta<any>(async (from, to) =>
-        await serviceClient
-          .from("cotizaciones")
-          .select("id, proyecto_id, folio, version, estado")
-          .eq("organizacion_id", orgId)
-          .range(from, to)
-      ),
-      paginarConsulta<any>(async (from, to) =>
-        await serviceClient
-          .from("compras_proveedor")
-          .select("id, proyecto_id, cotizacion_id, folio, estado")
-          .eq("organizacion_id", orgId)
-          .range(from, to)
-      ),
-      paginarConsulta<any>(async (from, to) =>
-        await serviceClient
-          .from("facturas_proveedor")
-          .select("id, proyecto_id, compra_id, folio, uuid_fiscal, estado")
-          .eq("organizacion_id", orgId)
-          .range(from, to)
-      ),
-      paginarConsulta<any>(async (from, to) =>
-        await serviceClient
-          .from("proyecto_facturas_cliente")
-          .select("id, proyecto_id, uuid_fiscal, serie, folio, estado")
-          .eq("organizacion_id", orgId)
-          .range(from, to)
-      ),
-      paginarConsulta<any>(async (from, to) =>
-        await serviceClient
-          .from("v_orden_despiece_avance")
-          .select("linea_id, orden_trabajo_id, fase_clave, cantidad_requerida, cantidad_entregada, estado_entrega")
-          .eq("organizacion_id", orgId)
-          .range(from, to)
-      ),
-    ]);
+  const [
+    clientes,
+    ordenes,
+    cotizaciones,
+    compras,
+    facturasProv,
+    facturasCli,
+    despieceAvance,
+    fasesLineaRaw,
+    ordenFasesRaw,
+    cobranzaCotsRaw,
+    parcialidadesRaw,
+  ] = await Promise.all([
+    paginarConsulta<any>(async (from, to) =>
+      await serviceClient
+        .from("clientes")
+        .select("id, nombre_razon_social, nombre_contacto")
+        .eq("organizacion_id", orgId)
+        .range(from, to)
+    ),
+    paginarConsulta<any>(async (from, to) =>
+      await serviceClient
+        .from("ordenes_trabajo")
+        .select("id, proyecto_id, nomenclatura_id, etiqueta, modelo, tipo_equipo, linea_producto_id, etapa, fecha_compromiso, estado, cancelada_el")
+        .eq("organizacion_id", orgId)
+        .range(from, to)
+    ),
+    paginarConsulta<any>(async (from, to) =>
+      await serviceClient
+        .from("cotizaciones")
+        .select("id, proyecto_id, cotizacion_padre_id, folio, version, estado, fecha_entrega, total, created_at, updated_at")
+        .eq("organizacion_id", orgId)
+        .range(from, to)
+    ),
+    paginarConsulta<any>(async (from, to) =>
+      await serviceClient
+        .from("compras_proveedor")
+        .select("id, proyecto_id, cotizacion_id, folio, estado")
+        .eq("organizacion_id", orgId)
+        .range(from, to)
+    ),
+    paginarConsulta<any>(async (from, to) =>
+      await serviceClient
+        .from("facturas_proveedor")
+        .select("id, proyecto_id, compra_id, folio, uuid_fiscal, estado")
+        .eq("organizacion_id", orgId)
+        .range(from, to)
+    ),
+    paginarConsulta<any>(async (from, to) =>
+      await serviceClient
+        .from("proyecto_facturas_cliente")
+        .select("id, proyecto_id, uuid_fiscal, serie, folio, estado")
+        .eq("organizacion_id", orgId)
+        .range(from, to)
+    ),
+    paginarConsulta<any>(async (from, to) =>
+      await serviceClient
+        .from("v_orden_despiece_avance")
+        .select("linea_id, orden_trabajo_id, fase_clave, cantidad_requerida, cantidad_entregada, estado_entrega")
+        .eq("organizacion_id", orgId)
+        .range(from, to)
+    ),
+    paginarConsulta<any>(async (from, to) =>
+      await serviceClient
+        .from("fases_produccion")
+        .select("id, linea_producto_id, orden, nombre, grupo, activo")
+        .eq("organizacion_id", orgId)
+        .range(from, to)
+    ),
+    paginarConsulta<any>(async (from, to) =>
+      await serviceClient
+        .from("orden_fases")
+        .select("orden_trabajo_id, fase_id, estado, fecha_fin")
+        .eq("organizacion_id", orgId)
+        .range(from, to)
+    ),
+    paginarConsulta<any>(async (from, to) =>
+      await serviceClient
+        .from("v_cobranza_cotizacion")
+        .select("cotizacion_id, folio, estado, total, cobrado, saldo, saldo_a_favor, num_cobros, ultimo_cobro_fecha")
+        .eq("organizacion_id", orgId)
+        .range(from, to)
+    ),
+    paginarConsulta<any>(async (from, to) =>
+      await serviceClient
+        .from("v_plan_parcialidades_estado")
+        .select("parcialidad_id, cotizacion_id, numero, fecha_vencimiento, monto, monto_cubierto, monto_pendiente, estatus, nota")
+        .eq("organizacion_id", orgId)
+        .range(from, to)
+    ),
+  ]);
 
   const clienteMap = new Map<string, any>();
   for (const c of clientes) clienteMap.set(String(c.id), c);
@@ -457,6 +510,44 @@ export async function listarProyectosMotor(
     });
   }
 
+  // Índices para seguimiento de producción y cobranza (Proyectos B1)
+  const fasesPrincipalesPorLinea = new Map<string, Array<{ id: string; nombre: string; orden: number; grupo: string }>>();
+  for (const f of fasesLineaRaw || []) {
+    if (f.activo === false) continue;
+    const grupo = String(f.grupo || "principal").trim().toLowerCase();
+    if (grupo !== "principal" && grupo !== "") continue;
+    const lid = String(f.linea_producto_id || "");
+    if (!lid) continue;
+    if (!fasesPrincipalesPorLinea.has(lid)) fasesPrincipalesPorLinea.set(lid, []);
+    fasesPrincipalesPorLinea.get(lid)!.push({
+      id: String(f.id),
+      nombre: String(f.nombre || ""),
+      orden: Number(f.orden || 0),
+      grupo: "principal",
+    });
+  }
+
+  const ordenFasesPorOrden = new Map<string, any[]>();
+  for (const ofr of ordenFasesRaw || []) {
+    const oid = String(ofr.orden_trabajo_id || "");
+    if (!oid) continue;
+    if (!ordenFasesPorOrden.has(oid)) ordenFasesPorOrden.set(oid, []);
+    ordenFasesPorOrden.get(oid)!.push(ofr);
+  }
+
+  const cobranzaPorCotId = new Map<string, any>();
+  for (const cob of cobranzaCotsRaw || []) {
+    if (cob.cotizacion_id) cobranzaPorCotId.set(String(cob.cotizacion_id), cob);
+  }
+
+  const parcialidadesPorCotId = new Map<string, any[]>();
+  for (const parc of parcialidadesRaw || []) {
+    const cid = String(parc.cotizacion_id || "");
+    if (!cid) continue;
+    if (!parcialidadesPorCotId.has(cid)) parcialidadesPorCotId.set(cid, []);
+    parcialidadesPorCotId.get(cid)!.push(parc);
+  }
+
   let enriquecidos = proyectosRaw.map((p: any) => {
     const pid = String(p.id);
     const cli = p.cliente_id ? clienteMap.get(String(p.cliente_id)) : null;
@@ -481,6 +572,21 @@ export async function listarProyectosMotor(
       porcentaje: totalPartidas > 0 ? Math.round((partidasCompletas / totalPartidas) * 100) : null,
     };
 
+    const seguimiento = calcularSeguimientoProyecto({
+      equipos: eqs,
+      cotizaciones: cots,
+      fasesPrincipalesPorLinea,
+      ordenFasesPorOrden,
+      hoyIso,
+    });
+
+    const { cobranza, tieneSaldo } = calcularCobranzaProyecto({
+      cotizaciones: cots,
+      cobranzaPorCotId,
+      parcialidadesPorCotId,
+      hoyIso,
+    });
+
     return {
       ...p,
       cliente_nombre: cli?.nombre_razon_social || cli?.nombre_contacto || null,
@@ -493,6 +599,9 @@ export async function listarProyectosMotor(
         facturas_cliente_total: fcs.length,
       },
       avance_almacen: avanceAlmacen,
+      seguimiento,
+      cobranza,
+      _tiene_saldo: tieneSaldo,
       _busqueda_blob: busqueda
         ? [
             p.folio,
@@ -515,11 +624,22 @@ export async function listarProyectosMotor(
   if (busqueda) {
     enriquecidos = enriquecidos.filter((p) => p._busqueda_blob.includes(busqueda));
   }
+  if (situacionFiltro && situacionFiltro !== "todas" && situacionFiltro !== "todos") {
+    enriquecidos = enriquecidos.filter((p) => p.seguimiento.situacion === situacionFiltro);
+  }
+  if (soloAtrasado) {
+    enriquecidos = enriquecidos.filter((p) => p.seguimiento.atrasado);
+  }
+  if (soloConSaldo) {
+    enriquecidos = enriquecidos.filter((p) => p._tiene_saldo);
+  }
 
   const total = enriquecidos.length;
   const totalPaginas = Math.max(1, Math.ceil(total / limite));
   const inicio = (pagina - 1) * limite;
-  const items = enriquecidos.slice(inicio, inicio + limite).map(({ _busqueda_blob, ...rest }) => rest);
+  const items = enriquecidos
+    .slice(inicio, inicio + limite)
+    .map(({ _busqueda_blob, _tiene_saldo, ...rest }) => rest);
 
   return {
     items,
@@ -581,13 +701,13 @@ export async function obtenerDetalleProyectoMotor(
   ] = await Promise.all([
     serviceClient
       .from("ordenes_trabajo")
-      .select("id, nomenclatura_id, etiqueta, modelo, tipo_equipo, origen, cotizacion_id, cliente_id, fecha_pedido, fecha_compromiso, fecha_inicio, estado, estado_kanban, linea_producto_id, cancelada_el, created_at")
+      .select("id, nomenclatura_id, etiqueta, modelo, tipo_equipo, origen, cotizacion_id, cliente_id, fecha_pedido, fecha_compromiso, fecha_inicio, estado, estado_kanban, etapa, fase_actual_id, linea_producto_id, cancelada_el, created_at")
       .eq("organizacion_id", orgId)
       .eq("proyecto_id", proyectoId)
       .order("created_at", { ascending: true }),
     serviceClient
       .from("cotizaciones")
-      .select("id, folio, version, cotizacion_padre_id, cliente_id, fecha, estado, descripcion, created_at")
+      .select("id, folio, version, cotizacion_padre_id, cliente_id, fecha, fecha_entrega, total, estado, descripcion, created_at, updated_at")
       .eq("organizacion_id", orgId)
       .eq("proyecto_id", proyectoId)
       .order("version", { ascending: true }),
@@ -751,22 +871,124 @@ export async function obtenerDetalleProyectoMotor(
     }
   }
 
+  // Cobranza del proyecto y fases maestras de las líneas de sus equipos (Proyectos B1)
+  const lineaIds = Array.from(
+    new Set(equiposRaw.map((e: any) => e.linea_producto_id).filter(Boolean).map(String)),
+  );
+  const [fasesLineaRes, cobRes, parcRes] = await Promise.all([
+    lineaIds.length > 0
+      ? serviceClient
+          .from("fases_produccion")
+          .select("id, linea_producto_id, orden, nombre, grupo, activo")
+          .eq("organizacion_id", orgId)
+          .in("linea_producto_id", lineaIds)
+      : Promise.resolve({ data: [], error: null }),
+    cotIds.length > 0
+      ? serviceClient
+          .from("v_cobranza_cotizacion")
+          .select("cotizacion_id, folio, estado, total, cobrado, saldo, saldo_a_favor, num_cobros, ultimo_cobro_fecha")
+          .eq("organizacion_id", orgId)
+          .in("cotizacion_id", cotIds)
+      : Promise.resolve({ data: [], error: null }),
+    cotIds.length > 0
+      ? serviceClient
+          .from("v_plan_parcialidades_estado")
+          .select("parcialidad_id, cotizacion_id, numero, fecha_vencimiento, monto, monto_cubierto, monto_pendiente, estatus, nota")
+          .eq("organizacion_id", orgId)
+          .in("cotizacion_id", cotIds)
+          .order("numero", { ascending: true })
+      : Promise.resolve({ data: [], error: null }),
+  ]);
+
+  const fasesPrincipalesPorLinea = new Map<string, Array<{ id: string; nombre: string; orden: number; grupo: string }>>();
+  if (fasesLineaRes.error) {
+    erroresSecciones.fases = erroresSecciones.fases
+      ? `${erroresSecciones.fases} | ${fasesLineaRes.error.message || "Error al consultar catálogo de fases."}`
+      : (fasesLineaRes.error.message || "Error al consultar catálogo de fases.");
+  } else {
+    for (const f of fasesLineaRes.data || []) {
+      if (f.activo === false) continue;
+      const g = String(f.grupo || "principal").trim().toLowerCase();
+      if (g !== "principal" && g !== "") continue;
+      const lid = String(f.linea_producto_id || "");
+      if (!lid) continue;
+      if (!fasesPrincipalesPorLinea.has(lid)) fasesPrincipalesPorLinea.set(lid, []);
+      fasesPrincipalesPorLinea.get(lid)!.push({
+        id: String(f.id),
+        nombre: String(f.nombre || ""),
+        orden: Number(f.orden || 0),
+        grupo: "principal",
+      });
+    }
+  }
+
+  const cobranzaPorCotId = new Map<string, any>();
+  if (cobRes.error) {
+    erroresSecciones.cobranza = cobRes.error.message || "Error al consultar cobranza del proyecto.";
+  } else {
+    for (const c of cobRes.data || []) {
+      if (c.cotizacion_id) cobranzaPorCotId.set(String(c.cotizacion_id), c);
+    }
+  }
+
+  const parcialidadesPorCotId = new Map<string, any[]>();
+  if (parcRes.error) {
+    erroresSecciones.cobranza = erroresSecciones.cobranza
+      ? `${erroresSecciones.cobranza} | ${parcRes.error.message || "Error al consultar parcialidades."}`
+      : (parcRes.error.message || "Error al consultar parcialidades.");
+  } else {
+    for (const p of parcRes.data || []) {
+      const cid = String(p.cotizacion_id || "");
+      if (!cid) continue;
+      if (!parcialidadesPorCotId.has(cid)) parcialidadesPorCotId.set(cid, []);
+      parcialidadesPorCotId.get(cid)!.push(p);
+    }
+  }
+
+  const ordenFasesPorOrden = new Map<string, any[]>();
+  for (const ofr of ordenFases) {
+    const oid = String(ofr.orden_trabajo_id || "");
+    if (!oid) continue;
+    if (!ordenFasesPorOrden.has(oid)) ordenFasesPorOrden.set(oid, []);
+    ordenFasesPorOrden.get(oid)!.push(ofr);
+  }
+
+  const hoyIso = hoyMexicoIso();
+  const seguimientoProyecto = calcularSeguimientoProyecto({
+    equipos: equiposRaw,
+    cotizaciones: cotizacionesRaw,
+    fasesPrincipalesPorLinea,
+    ordenFasesPorOrden,
+    hoyIso,
+  });
+
+  const cobranzaCalc = calcularCobranzaProyecto({
+    cotizaciones: cotizacionesRaw,
+    cobranzaPorCotId,
+    parcialidadesPorCotId,
+    hoyIso,
+  });
+
   // Mapa linea_id -> datos de línea para enriquecer entregas (C1)
   const lineaMap = new Map<string, any>();
   for (const l of despieceAvance) {
     if (l.linea_id) lineaMap.set(String(l.linea_id), l);
   }
 
-  // Enriquecer equipos con fase actual y avance de entregas
+  // Enriquecer equipos con fase actual, línea de tiempo principal y avance de entregas
   const equipos = equiposRaw.map((eq: any) => {
     const fasesEq = ordenFases
       .filter((f: any) => f.orden_trabajo_id === eq.id)
       .sort((a: any, b: any) => Number(a.fase?.orden ?? 999) - Number(b.fase?.orden ?? 999));
-    const totalFases = fasesEq.length;
-    const terminadas = fasesEq.filter((f: any) => f.estado === "terminada").length;
+    const fasesLineaEq = eq.linea_producto_id
+      ? fasesPrincipalesPorLinea.get(String(eq.linea_producto_id)) || []
+      : [];
+    const fasesPrincipales = construirFasesPrincipalesEquipo(fasesLineaEq, fasesEq);
+    const totalFases = fasesPrincipales.length;
+    const terminadas = fasesPrincipales.filter((f) => f.estado === "terminada").length;
     const faseActual =
-      fasesEq.find((f: any) => f.estado === "en_proceso") ||
-      fasesEq.find((f: any) => f.estado !== "terminada") ||
+      fasesPrincipales.find((f) => f.estado === "en_proceso" || f.estado === "pausada" || f.estado === "incompleta") ||
+      fasesPrincipales.find((f) => f.estado !== "terminada") ||
       null;
 
     const lineasEq = despieceAvance.filter((l: any) => l.orden_trabajo_id === eq.id);
@@ -774,8 +996,9 @@ export async function obtenerDetalleProyectoMotor(
 
     return {
       ...eq,
-      fase_actual_nombre: faseActual?.fase?.nombre || null,
+      fase_actual_nombre: faseActual?.nombre || null,
       avance_fases: { terminadas, total: totalFases },
+      fases_principales: fasesPrincipales,
       avance_almacen: resumirAvanceDeLineas(lineasEq),
       entregas_count: entregasEq.filter((e: any) => !e.anulada).length,
       expediente_url: `/expediente/${eq.id}`,
@@ -874,6 +1097,13 @@ export async function obtenerDetalleProyectoMotor(
       avance_almacen: resumirAvanceDeLineas(despieceAvance),
       calidad_inspecciones: calidadInspecciones.length,
       cambios: cambios.length,
+      seguimiento: seguimientoProyecto,
+      cobranza: cobranzaCalc.cobranza,
+    },
+    cobranza: cobranzaCalc.cobranza,
+    cobranza_detalle: {
+      cotizaciones: cobranzaCalc.detalle,
+      alertas: cobranzaCalc.alertas,
     },
     equipos,
     cotizaciones: cotizacionesSanitizadas,

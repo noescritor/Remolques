@@ -32,6 +32,66 @@ async function requestJson<T>(path: string, init?: RequestInit): Promise<T> {
   return data as T;
 }
 
+export type SituacionProyecto = 'sin_equipos' | 'por_iniciar' | 'en_produccion' | 'terminado';
+
+export interface SeguimientoProyecto {
+  equipos_por_estado: {
+    pendiente: number;
+    en_produccion: number;
+    terminado: number;
+    liberado: number;
+  };
+  equipos_por_entrar: number;
+  avance_produccion: {
+    fases_terminadas: number;
+    fases_totales: number;
+    porcentaje: number | null;
+  };
+  fecha_compromiso: string | null;
+  dias_para_compromiso: number | null;
+  atrasado: boolean;
+  situacion: SituacionProyecto;
+}
+
+export interface CobranzaMonedaResumen {
+  total: number;
+  cobrado: number;
+  saldo: number;
+  saldo_a_favor: number;
+  parcialidades_vencidas: number;
+  proxima_parcialidad: { fecha: string; monto: number } | null;
+  moneda: string;
+  alertas?: string[];
+}
+
+export type CobranzaProyectoResumen =
+  | CobranzaMonedaResumen
+  | (Record<string, CobranzaMonedaResumen | string[]> & { alertas?: string[] });
+
+export interface CotizacionCobranzaDetalle {
+  cotizacion_id: string;
+  folio: string;
+  version: number;
+  estado: string;
+  moneda: string;
+  total: number;
+  cobrado: number;
+  saldo: number;
+  saldo_a_favor: number;
+  num_cobros: number;
+  ultimo_cobro_fecha: string | null;
+  parcialidades: Array<{
+    parcialidad_id: string;
+    numero: number;
+    fecha_vencimiento: string;
+    monto: number;
+    monto_cubierto: number;
+    monto_pendiente: number;
+    estatus: string;
+    nota: string | null;
+  }>;
+}
+
 export interface ProyectoResumenItem {
   id: string;
   folio: string;
@@ -56,6 +116,12 @@ export interface ProyectoResumenItem {
     total_partidas: number;
     partidas_completas: number;
     porcentaje: number | null;
+  };
+  seguimiento?: SeguimientoProyecto;
+  cobranza?: CobranzaProyectoResumen;
+  tareas_resumen?: {
+    abiertas: number;
+    vencidas: number;
   };
 }
 
@@ -114,6 +180,13 @@ export interface DetalleProyectoResponse {
     };
     calidad_inspecciones: number;
     cambios: number;
+    seguimiento?: SeguimientoProyecto;
+    cobranza?: CobranzaProyectoResumen;
+  };
+  cobranza?: CobranzaProyectoResumen;
+  cobranza_detalle?: {
+    cotizaciones: CotizacionCobranzaDetalle[];
+    alertas: string[];
   };
   equipos: any[];
   cotizaciones: any[];
@@ -152,6 +225,9 @@ export const proyectosApi = {
     cliente_id?: string;
     origen?: string;
     busqueda?: string;
+    situacion?: string;
+    atrasado?: boolean;
+    con_saldo?: boolean;
     pagina?: number;
     limite?: number;
     incluir_fusionados?: boolean;
@@ -161,6 +237,9 @@ export const proyectosApi = {
     if (params.cliente_id) qs.set('cliente_id', params.cliente_id);
     if (params.origen) qs.set('origen', params.origen);
     if (params.busqueda) qs.set('busqueda', params.busqueda);
+    if (params.situacion) qs.set('situacion', params.situacion);
+    if (params.atrasado) qs.set('atrasado', '1');
+    if (params.con_saldo) qs.set('con_saldo', '1');
     if (params.pagina) qs.set('pagina', String(params.pagina));
     if (params.limite) qs.set('limite', String(params.limite));
     if (params.incluir_fusionados) qs.set('incluir_fusionados', 'true');

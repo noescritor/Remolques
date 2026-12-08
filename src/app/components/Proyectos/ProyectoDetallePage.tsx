@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useState } from 'react';
-import { Link, useNavigate, useParams } from 'react-router-dom';
+import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import {
   AlertTriangle,
   ArrowLeft,
@@ -11,8 +11,11 @@ import {
   ChevronRight,
   ChevronUp,
   ClipboardCheck,
+  Clock,
+  DollarSign,
   Edit3,
   ExternalLink,
+  Factory,
   FileCode2,
   FileText,
   FolderKanban,
@@ -52,10 +55,27 @@ import {
 } from '../ui/select';
 import {
   BitacoraProyectoResponse,
+  CobranzaMonedaResumen,
+  CobranzaProyectoResumen,
   DetalleProyectoResponse,
   proyectosApi,
 } from './proyectosApi';
 import { ProyectoSelectorBuscable } from './ProyectoSelectorBuscable';
+
+const ETIQUETA_SITUACION_DET: Record<string, { texto: string; clase: string }> = {
+  sin_equipos: { texto: 'Sin equipos', clase: 'bg-muted text-muted-foreground border-border' },
+  por_iniciar: { texto: 'Por iniciar', clase: 'bg-amber-500/10 text-amber-700 dark:text-amber-400 border-amber-500/30' },
+  en_produccion: { texto: 'En producción', clase: 'bg-violet-500/10 text-violet-700 dark:text-violet-300 border-violet-500/30' },
+  terminado: { texto: 'Terminado', clase: 'bg-emerald-500/10 text-emerald-700 dark:text-emerald-400 border-emerald-500/30' },
+};
+
+function extraerCobranzaLista(cob?: CobranzaProyectoResumen | null): CobranzaMonedaResumen[] {
+  if (!cob || typeof cob !== 'object') return [];
+  if ('moneda' in cob && typeof (cob as any).moneda === 'string') return [cob as CobranzaMonedaResumen];
+  return Object.entries(cob)
+    .filter(([k, v]) => k !== 'alertas' && v && typeof v === 'object' && !Array.isArray(v))
+    .map(([, v]) => v as CobranzaMonedaResumen);
+}
 
 interface ProyectoDetallePageProps {
   clientes?: Array<{ id: string; nombre_razon_social?: string; nombre?: string; nombre_contacto?: string }>;
@@ -117,9 +137,10 @@ function formatearFechaHora(iso?: string | null): string {
 
 export function ProyectoDetallePage({ clientes = [] }: ProyectoDetallePageProps) {
   const { id } = useParams<{ id: string }>();
+  const [searchParams] = useSearchParams();
   const navigate = useNavigate();
 
-  const [tabActiva, setTabActiva] = useState('resumen');
+  const [tabActiva, setTabActiva] = useState(() => searchParams.get('tab') || 'resumen');
   const [detalle, setDetalle] = useState<DetalleProyectoResponse | null>(null);
   const [cargando, setCargando] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -584,6 +605,9 @@ export function ProyectoDetallePage({ clientes = [] }: ProyectoDetallePageProps)
             <TabsTrigger value="facturas-cliente" className="text-xs sm:text-sm whitespace-nowrap">
               Facturas al cliente ({resumen.facturas_cliente})
             </TabsTrigger>
+            <TabsTrigger value="cobros" className="text-xs sm:text-sm whitespace-nowrap">
+              Cobros ({detalle.cobranza_detalle?.cotizaciones?.length ?? 0})
+            </TabsTrigger>
             <TabsTrigger value="almacen" className="text-xs sm:text-sm whitespace-nowrap">
               Almacén ({resumen.avance_almacen.porcentaje !== null ? `${resumen.avance_almacen.porcentaje}%` : '—'})
             </TabsTrigger>
@@ -596,8 +620,243 @@ export function ProyectoDetallePage({ clientes = [] }: ProyectoDetallePageProps)
           </TabsList>
         </div>
 
-        {/* 1. RESUMEN / ÁRBOL DOCUMENTAL */}
+        {/* 1. RESUMEN / SEGUIMIENTO Y ÁRBOL DOCUMENTAL */}
         <TabsContent value="resumen" className="mt-4 space-y-4">
+          {/* Tarjetas de seguimiento operativo y cobranza (Proyectos B1) */}
+          {resumen.seguimiento && (() => {
+            const seg = resumen.seguimiento;
+            const sitInfo = ETIQUETA_SITUACION_DET[seg.situacion] || ETIQUETA_SITUACION_DET.sin_equipos;
+            const cobs = extraerCobranzaLista(resumen.cobranza ?? detalle.cobranza);
+            const cobPrincipal = cobs[0] || null;
+            const proximaParc = cobs.map((c) => c.proxima_parcialidad).filter(Boolean).sort((a, b) => a!.fecha.localeCompare(b!.fecha))[0] || null;
+            const totalVencidas = cobs.reduce((acc, c) => acc + Number(c.parcialidades_vencidas || 0), 0);
+            const equiposActivos = (detalle.equipos || []).filter((e: any) => !e.cancelada_el && String(e.estado || '').toLowerCase() !== 'cancelada' && String(e.estado || '').toLowerCase() !== 'cancelado');
+
+            return (
+              <div className="space-y-4">
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3">
+                  {/* Avance de producción */}
+                  <div className="rounded-xl border border-border bg-card p-4 space-y-2">
+                    <div className="flex items-center justify-between gap-2 text-xs text-muted-foreground">
+                      <span className="inline-flex items-center gap-1.5 font-medium">
+                        <Factory className="w-4 h-4 text-primary" /> Avance producción
+                      </span>
+                      <Badge variant="outline" className={`text-[10px] ${sitInfo.clase}`}>{sitInfo.texto}</Badge>
+                    </div>
+                    <div className="text-2xl font-bold font-mono text-foreground">
+                      {seg.avance_produccion.porcentaje !== null ? `${seg.avance_produccion.porcentaje}%` : '—'}
+                    </div>
+                    <div className="h-1.5 w-full rounded-full bg-muted overflow-hidden">
+                      <div
+                        className="h-full bg-primary transition-all"
+                        style={{ width: `${seg.avance_produccion.porcentaje ?? 0}%` }}
+                      />
+                    </div>
+                    <div className="text-[11px] text-muted-foreground">
+                      {seg.avance_produccion.fases_totales > 0
+                        ? `${seg.avance_produccion.fases_terminadas} de ${seg.avance_produccion.fases_totales} fases principales`
+                        : 'Sin fases registradas'}
+                    </div>
+                  </div>
+
+                  {/* Equipos por estado */}
+                  <div className="rounded-xl border border-border bg-card p-4 space-y-2">
+                    <div className="flex items-center justify-between text-xs text-muted-foreground">
+                      <span className="inline-flex items-center gap-1.5 font-medium">
+                        <Wrench className="w-4 h-4 text-primary" /> Equipos por estado
+                      </span>
+                    </div>
+                    <div className="grid grid-cols-2 gap-1.5 text-xs">
+                      <div className="rounded-md bg-muted/40 px-2 py-1 flex justify-between">
+                        <span className="text-muted-foreground">Pend.</span>
+                        <strong className="font-mono text-foreground">{seg.equipos_por_estado.pendiente}</strong>
+                      </div>
+                      <div className="rounded-md bg-muted/40 px-2 py-1 flex justify-between">
+                        <span className="text-muted-foreground">Prod.</span>
+                        <strong className="font-mono text-foreground">{seg.equipos_por_estado.en_produccion}</strong>
+                      </div>
+                      <div className="rounded-md bg-muted/40 px-2 py-1 flex justify-between">
+                        <span className="text-muted-foreground">Term.</span>
+                        <strong className="font-mono text-foreground">{seg.equipos_por_estado.terminado}</strong>
+                      </div>
+                      <div className="rounded-md bg-muted/40 px-2 py-1 flex justify-between">
+                        <span className="text-muted-foreground">Lib.</span>
+                        <strong className="font-mono text-foreground">{seg.equipos_por_estado.liberado}</strong>
+                      </div>
+                    </div>
+                    {seg.equipos_por_entrar > 0 && (
+                      <div className="text-[11px] text-amber-700 dark:text-amber-400 font-medium">
+                        {seg.equipos_por_entrar} por entrar a producción
+                      </div>
+                    )}
+                  </div>
+
+                  {/* Cobrado contra saldo */}
+                  <button
+                    type="button"
+                    onClick={() => setTabActiva('cobros')}
+                    className="text-left rounded-xl border border-border bg-card p-4 hover:border-primary/40 transition-colors space-y-1.5"
+                  >
+                    <div className="flex items-center justify-between text-xs text-muted-foreground">
+                      <span className="inline-flex items-center gap-1.5 font-medium">
+                        <DollarSign className="w-4 h-4 text-primary" /> Cobrado vs Saldo
+                      </span>
+                    </div>
+                    {detalle.errores_secciones?.cobranza ? (
+                      <div className="text-xs text-destructive font-medium">Error al cargar cobranza</div>
+                    ) : cobs.length > 1 ? (
+                      <div className="space-y-1 text-xs">
+                        {cobs.map((c) => (
+                          <div key={c.moneda} className="flex justify-between gap-2 font-mono">
+                            <span className="text-muted-foreground">{c.moneda}</span>
+                            <span className="text-foreground font-semibold">{formatearMoneda(c.saldo, c.moneda)}</span>
+                          </div>
+                        ))}
+                      </div>
+                    ) : (
+                      <>
+                        <div className="text-lg font-bold font-mono text-foreground">
+                          {formatearMoneda(cobPrincipal?.cobrado ?? 0, cobPrincipal?.moneda || 'MXN')}
+                        </div>
+                        <div className="text-[11px] text-muted-foreground font-mono">
+                          Saldo: <strong className="text-foreground">{formatearMoneda(cobPrincipal?.saldo ?? 0, cobPrincipal?.moneda || 'MXN')}</strong>
+                        </div>
+                      </>
+                    )}
+                  </button>
+
+                  {/* Próxima parcialidad */}
+                  <button
+                    type="button"
+                    onClick={() => setTabActiva('cobros')}
+                    className="text-left rounded-xl border border-border bg-card p-4 hover:border-primary/40 transition-colors space-y-1.5"
+                  >
+                    <div className="flex items-center justify-between text-xs text-muted-foreground">
+                      <span className="inline-flex items-center gap-1.5 font-medium">
+                        <Calendar className="w-4 h-4 text-primary" /> Próxima parcialidad
+                      </span>
+                    </div>
+                    {proximaParc ? (
+                      <>
+                        <div className="text-base font-bold font-mono text-foreground">
+                          {formatearMoneda(proximaParc.monto, cobPrincipal?.moneda || 'MXN')}
+                        </div>
+                        <div className="text-[11px] text-muted-foreground">
+                          Vence: <strong className="text-foreground">{formatearFecha(proximaParc.fecha)}</strong>
+                        </div>
+                      </>
+                    ) : (
+                      <div className="text-xs text-muted-foreground pt-1">Sin parcialidad próxima</div>
+                    )}
+                    {totalVencidas > 0 && (
+                      <div className="text-[11px] font-semibold text-destructive">
+                        {totalVencidas} parcialidad(es) vencida(s)
+                      </div>
+                    )}
+                  </button>
+
+                  {/* Días para el compromiso */}
+                  <div className={`rounded-xl border p-4 space-y-1.5 ${seg.atrasado ? 'border-destructive/50 bg-destructive/5' : 'border-border bg-card'}`}>
+                    <div className="flex items-center justify-between text-xs text-muted-foreground">
+                      <span className="inline-flex items-center gap-1.5 font-medium">
+                        <Clock className={`w-4 h-4 ${seg.atrasado ? 'text-destructive' : 'text-primary'}`} /> Compromiso
+                      </span>
+                      {seg.atrasado && (
+                        <Badge variant="outline" className="text-[10px] border-destructive/40 bg-destructive/10 text-destructive">
+                          Atrasado
+                        </Badge>
+                      )}
+                    </div>
+                    <div className={`text-base font-bold ${seg.atrasado ? 'text-destructive' : 'text-foreground'}`}>
+                      {seg.fecha_compromiso ? formatearFecha(seg.fecha_compromiso) : 'Sin fecha'}
+                    </div>
+                    <div className="text-[11px] text-muted-foreground">
+                      {seg.dias_para_compromiso === null
+                        ? 'Sin fecha compromiso definida'
+                        : seg.atrasado
+                          ? `Atrasado por ${Math.abs(seg.dias_para_compromiso)} día(s)`
+                          : seg.dias_para_compromiso === 0
+                            ? 'Compromiso hoy'
+                            : `Faltan ${seg.dias_para_compromiso} día(s)`}
+                    </div>
+                  </div>
+                </div>
+
+                {/* Línea de tiempo por equipo */}
+                {equiposActivos.length > 0 && (
+                  <div className="rounded-xl border border-border bg-card p-4 space-y-3">
+                    <div className="flex items-center justify-between gap-2">
+                      <div className="text-xs font-semibold uppercase tracking-wider text-muted-foreground flex items-center gap-1.5">
+                        <Factory className="w-3.5 h-3.5 text-primary" /> Línea de tiempo por equipo
+                      </div>
+                      <span className="text-[11px] text-muted-foreground">{equiposActivos.length} equipo(s) activo(s)</span>
+                    </div>
+                    <div className="space-y-3">
+                      {equiposActivos.map((eq: any) => {
+                        const fasesP: Array<{ id: string; nombre: string; estado: string }> = eq.fases_principales || [];
+                        return (
+                          <div key={eq.id} className="rounded-lg border border-border/70 bg-muted/20 p-3 space-y-2">
+                            <div className="flex flex-wrap items-center justify-between gap-2">
+                              <div className="flex flex-wrap items-center gap-2 min-w-0">
+                                <span className="font-mono text-xs font-semibold text-primary">{eq.nomenclatura_id || eq.id.slice(0, 8)}</span>
+                                <span className="text-xs font-medium text-foreground truncate">{eq.etiqueta || eq.modelo || eq.tipo_equipo || 'Equipo'}</span>
+                                {eq.etapa === 'por_entrar' && (
+                                  <Badge variant="outline" className="text-[10px] bg-amber-500/10 text-amber-700 dark:text-amber-400 border-amber-500/30">
+                                    Por entrar
+                                  </Badge>
+                                )}
+                              </div>
+                              <Link
+                                to={eq.expediente_url || `/expediente/${eq.id}`}
+                                className="text-xs text-primary hover:underline inline-flex items-center gap-1 shrink-0"
+                              >
+                                Ver expediente <ExternalLink className="w-3 h-3" />
+                              </Link>
+                            </div>
+                            {fasesP.length === 0 ? (
+                              <div className="text-[11px] text-muted-foreground">Sin fases principales registradas</div>
+                            ) : (
+                              <div className="flex flex-wrap gap-1.5">
+                                {fasesP.map((f) => {
+                                  const clase =
+                                    f.estado === 'terminada'
+                                      ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border-emerald-500/30'
+                                      : f.estado === 'en_proceso' || f.estado === 'pausada' || f.estado === 'incompleta'
+                                        ? 'bg-violet-500/15 text-violet-700 dark:text-violet-300 border-violet-500/40 font-semibold'
+                                        : 'bg-muted/60 text-muted-foreground border-border/60';
+                                  const etiqueta =
+                                    f.estado === 'terminada'
+                                      ? 'Terminada'
+                                      : f.estado === 'en_proceso'
+                                        ? 'En curso'
+                                        : f.estado === 'pausada'
+                                          ? 'Pausada'
+                                          : f.estado === 'incompleta'
+                                            ? 'Incompleta'
+                                            : 'Pendiente';
+                                  return (
+                                    <span
+                                      key={f.id}
+                                      className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md border text-[11px] ${clase}`}
+                                      title={`${f.nombre}: ${etiqueta}`}
+                                    >
+                                      {f.estado === 'terminada' && <CheckCircle2 className="w-3 h-3 shrink-0" />}
+                                      <span>{f.nombre}</span>
+                                    </span>
+                                  );
+                                })}
+                              </div>
+                            )}
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </div>
+                )}
+              </div>
+            );
+          })()}
+
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
             <button
               type="button"
@@ -683,6 +942,122 @@ export function ProyectoDetallePage({ clientes = [] }: ProyectoDetallePageProps)
               <div className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">Notas del proyecto</div>
               <p className="text-sm text-foreground whitespace-pre-wrap">{proyecto.notas}</p>
             </div>
+          )}
+        </TabsContent>
+
+        {/* 1B. COBROS DEL PROYECTO (Proyectos B1) */}
+        <TabsContent value="cobros" className="mt-4 space-y-4">
+          {detalle.errores_secciones?.cobranza ? (
+            <div className="rounded-xl border border-destructive/40 bg-destructive/10 p-4 text-destructive flex flex-wrap items-center justify-between gap-3">
+              <div className="flex items-start gap-2 text-xs">
+                <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
+                <div>
+                  <div className="font-semibold">Error al cargar cobranza del proyecto</div>
+                  <div className="opacity-90">{detalle.errores_secciones.cobranza}</div>
+                </div>
+              </div>
+              <Button size="sm" variant="outline" onClick={cargarDetalle} className="border-destructive/40 text-destructive">
+                <RefreshCw className="w-3.5 h-3.5 mr-1" /> Reintentar
+              </Button>
+            </div>
+          ) : (
+            <>
+              {(detalle.cobranza_detalle?.alertas || []).includes('versiones_aprobadas_duplicadas') && (
+                <div className="rounded-xl border border-amber-500/40 bg-amber-500/10 p-3 text-xs text-foreground flex items-start gap-2">
+                  <AlertTriangle className="w-4 h-4 text-amber-600 dark:text-amber-400 shrink-0 mt-0.5" />
+                  <div>
+                    <span className="font-semibold">Versiones aprobadas duplicadas detectadas:</span> una cotización raíz tiene más de una versión aprobada/pagada; se sumó únicamente la versión más reciente para evitar doble conteo.
+                  </div>
+                </div>
+              )}
+
+              {(!detalle.cobranza_detalle?.cotizaciones || detalle.cobranza_detalle.cotizaciones.length === 0) ? (
+                <div className="rounded-xl border border-border bg-card p-6 text-center text-sm text-muted-foreground">
+                  No hay cotizaciones aprobadas o pagadas con cobranza en este proyecto.
+                </div>
+              ) : (
+                <div className="space-y-4">
+                  {detalle.cobranza_detalle.cotizaciones.map((cot) => (
+                    <div key={cot.cotizacion_id} className="rounded-xl border border-border bg-card p-4 space-y-3">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span className="font-mono text-sm font-bold text-primary">{cot.folio}</span>
+                          <Badge variant="outline" className="text-[11px]">v{cot.version}</Badge>
+                          <Badge variant="secondary" className="text-[11px]">{cot.estado}</Badge>
+                          <Badge variant="outline" className="text-[10px] font-mono">{cot.moneda}</Badge>
+                        </div>
+                        {cot.ultimo_cobro_fecha && (
+                          <span className="text-xs text-muted-foreground">
+                            Último cobro: {formatearFecha(cot.ultimo_cobro_fecha)} ({cot.num_cobros})
+                          </span>
+                        )}
+                      </div>
+
+                      <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-xs">
+                        <div className="rounded-lg bg-muted/40 p-2.5">
+                          <div className="text-muted-foreground">Total venta</div>
+                          <div className="font-mono font-bold text-foreground mt-0.5">{formatearMoneda(cot.total, cot.moneda)}</div>
+                        </div>
+                        <div className="rounded-lg bg-muted/40 p-2.5">
+                          <div className="text-muted-foreground">Cobrado</div>
+                          <div className="font-mono font-bold text-emerald-700 dark:text-emerald-400 mt-0.5">{formatearMoneda(cot.cobrado, cot.moneda)}</div>
+                        </div>
+                        <div className="rounded-lg bg-muted/40 p-2.5">
+                          <div className="text-muted-foreground">Saldo pendiente</div>
+                          <div className="font-mono font-bold text-foreground mt-0.5">{formatearMoneda(cot.saldo, cot.moneda)}</div>
+                        </div>
+                        <div className="rounded-lg bg-muted/40 p-2.5">
+                          <div className="text-muted-foreground">Saldo a favor</div>
+                          <div className="font-mono font-bold text-foreground mt-0.5">{formatearMoneda(cot.saldo_a_favor, cot.moneda)}</div>
+                        </div>
+                      </div>
+
+                      {cot.parcialidades.length > 0 && (
+                        <div className="overflow-x-auto rounded-lg border border-border/60">
+                          <table className="w-full text-xs">
+                            <thead className="bg-muted/40 text-muted-foreground border-b border-border/60">
+                              <tr>
+                                <th className="text-left px-3 py-2 font-medium">#</th>
+                                <th className="text-left px-3 py-2 font-medium">Vencimiento</th>
+                                <th className="text-right px-3 py-2 font-medium">Monto</th>
+                                <th className="text-right px-3 py-2 font-medium">Cubierto</th>
+                                <th className="text-right px-3 py-2 font-medium">Pendiente</th>
+                                <th className="text-left px-3 py-2 font-medium">Estatus</th>
+                              </tr>
+                            </thead>
+                            <tbody className="divide-y divide-border/50">
+                              {cot.parcialidades.map((p) => (
+                                <tr key={p.parcialidad_id}>
+                                  <td className="px-3 py-2 font-mono">{p.numero}</td>
+                                  <td className="px-3 py-2 whitespace-nowrap">{formatearFecha(p.fecha_vencimiento)}</td>
+                                  <td className="px-3 py-2 text-right font-mono">{formatearMoneda(p.monto, cot.moneda)}</td>
+                                  <td className="px-3 py-2 text-right font-mono">{formatearMoneda(p.monto_cubierto, cot.moneda)}</td>
+                                  <td className="px-3 py-2 text-right font-mono font-semibold">{formatearMoneda(p.monto_pendiente, cot.moneda)}</td>
+                                  <td className="px-3 py-2">
+                                    <Badge
+                                      variant="outline"
+                                      className={`text-[10px] ${
+                                        p.estatus === 'vencida'
+                                          ? 'border-destructive/40 bg-destructive/10 text-destructive'
+                                          : p.estatus === 'cubierta' || p.estatus === 'pagada'
+                                            ? 'border-emerald-500/30 bg-emerald-500/10 text-emerald-700 dark:text-emerald-400'
+                                            : 'border-border bg-muted/40 text-foreground'
+                                      }`}
+                                    >
+                                      {p.estatus}
+                                    </Badge>
+                                  </td>
+                                </tr>
+                              ))}
+                            </tbody>
+                          </table>
+                        </div>
+                      )}
+                    </div>
+                  ))}
+                </div>
+              )}
+            </>
           )}
         </TabsContent>
 
