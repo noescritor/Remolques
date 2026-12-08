@@ -2,6 +2,7 @@
  * Motor de Checklist de Entregas Almacén -> Producción
  * Sub-bloque T3 (Turno Noche 2026-11-02)
  */
+import { derivarEstadoProduccionDesdeFilas } from "../../../../src/app/utils/estadoProduccionAlmacen.ts";
 
 export interface ParametrosEntrega {
   orgId: string;
@@ -161,6 +162,68 @@ export async function listarDespieceOT(
           : "pendiente",
     },
   };
+}
+
+/**
+ * Consulta la etapa ('por_entrar' | 'en_produccion'), fase actual y lista ordenada de fases
+ * de producción de una orden de trabajo (Bloque N). Filtrado estrictamente por organizacion_id.
+ */
+export async function obtenerEstadoProduccionOTMotor(
+  client: any,
+  parametros: { otId: string; orgId: string }
+) {
+  const { otId, orgId } = parametros;
+  const { data: orden, error: errOrd } = await client
+    .from("ordenes_trabajo")
+    .select("id, organizacion_id, linea_producto_id, etapa, ingresada_el, fase_actual_id")
+    .eq("id", otId)
+    .eq("organizacion_id", orgId)
+    .maybeSingle();
+
+  if (errOrd) throw errOrd;
+  if (!orden) {
+    const err = new Error("orden_no_encontrada: El equipo no existe o no pertenece a esta organización.");
+    (err as any).status = 404;
+    (err as any).codigo = "orden_no_encontrada";
+    throw err;
+  }
+
+  if (!orden.linea_producto_id) {
+    return derivarEstadoProduccionDesdeFilas({
+      ordenId: orden.id,
+      etapa: orden.etapa,
+      ingresadaEl: orden.ingresada_el,
+      faseActualId: orden.fase_actual_id,
+      fasesLinea: [],
+      ordenFases: [],
+    });
+  }
+
+  const [fasesRes, ordenFasesRes] = await Promise.all([
+    client
+      .from("fases_produccion")
+      .select("id, orden, nombre, grupo")
+      .eq("organizacion_id", orgId)
+      .eq("linea_producto_id", orden.linea_producto_id)
+      .eq("activo", true),
+    client
+      .from("orden_fases")
+      .select("fase_id, estado, fecha_fin")
+      .eq("organizacion_id", orgId)
+      .eq("orden_trabajo_id", otId),
+  ]);
+
+  if (fasesRes.error) throw fasesRes.error;
+  if (ordenFasesRes.error) throw ordenFasesRes.error;
+
+  return derivarEstadoProduccionDesdeFilas({
+    ordenId: orden.id,
+    etapa: orden.etapa,
+    ingresadaEl: orden.ingresada_el,
+    faseActualId: orden.fase_actual_id,
+    fasesLinea: fasesRes.data || [],
+    ordenFases: ordenFasesRes.data || [],
+  });
 }
 
 /**

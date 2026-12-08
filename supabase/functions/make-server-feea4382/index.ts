@@ -265,6 +265,7 @@ import {
 } from "./motor/conciliacion_cxp_bloque3.ts";
 import {
   listarDespieceOT,
+  obtenerEstadoProduccionOTMotor,
   generarDespieceOT,
   registrarEntrega,
   entregarFaseCompleta,
@@ -4512,6 +4513,22 @@ app.get("/ordenes-trabajo/:id/despiece", async (c) => {
   } catch (error: any) {
     console.error("[make-server] Error listando despiece OT:", error);
     return manejarErrorDespiece(c, error);
+  }
+});
+
+app.get("/ordenes-trabajo/:id/estado-produccion", async (c) => {
+  try {
+    const supabase = c.get("supabase") as any;
+    void supabase;
+    const serviceClient = getServiceClient();
+    const orgId = c.get("organizacionId") as string;
+    const otId = c.req.param("id");
+    const data = await obtenerEstadoProduccionOTMotor(serviceClient, { otId, orgId });
+    return c.json(data);
+  } catch (error: any) {
+    const status = error?.status || 500;
+    const codigo = error?.codigo || "error_estado_produccion";
+    return c.json({ error: error?.message || "No se pudo consultar la fase de producción del equipo.", codigo }, status);
   }
 });
 

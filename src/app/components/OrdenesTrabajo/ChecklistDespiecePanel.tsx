@@ -21,7 +21,13 @@ import {
   ChevronRight,
   ShieldAlert,
   FileSpreadsheet,
+  Factory,
+  AlertTriangle,
 } from 'lucide-react';
+import {
+  EstadoProduccionEquipoDto,
+  resumirFranjaProduccion,
+} from '../../utils/estadoProduccionAlmacen';
 import { BASE_URL } from '../../utils/api';
 import { extraerListaOperarios } from '../../utils/operarios';
 import { resolverVolumenGondola, formatearVolumenM3 } from '../../utils/volumenGondola';
@@ -119,6 +125,49 @@ export function ChecklistDespiecePanel({
   const [cambiosPresupuesto, setCambiosPresupuesto] = useState<any[]>([]);
   const [avisoSinFase, setAvisoSinFase] = useState<number>(0);
   const [avisoRecetaCruda, setAvisoRecetaCruda] = useState<boolean>(false);
+
+  // Estado de fase de producción del equipo (Bloque N; independiente del checklist)
+  const [estadoProdCarga, setEstadoProdCarga] = useState<'cargando' | 'error' | 'ok'>('cargando');
+  const [estadoProdError, setEstadoProdError] = useState<string | null>(null);
+  const [estadoProd, setEstadoProd] = useState<EstadoProduccionEquipoDto | null>(null);
+
+  const cargarEstadoProduccion = async () => {
+    if (!orden?.id) return;
+    setEstadoProdCarga('cargando');
+    setEstadoProdError(null);
+    try {
+      const { supabase: supa } = await import('../../utils/supabase/client');
+      const session = (await supa.auth.getSession()).data.session;
+      const token = session?.access_token;
+      const orgId = session?.user?.user_metadata?.organizacion_id || localStorage.getItem('org_id');
+      const headers: Record<string, string> = {};
+      if (token) headers['Authorization'] = `Bearer ${token}`;
+      if (orgId) headers['x-org-id'] = orgId;
+
+      const res = await fetch(`${BASE_URL}/ordenes-trabajo/${orden.id}/estado-produccion`, { headers });
+      const body = await res.json().catch(() => null);
+      if (!res.ok) {
+        throw new Error(body?.error || `Error ${res.status} al consultar fase de producción`);
+      }
+      setEstadoProd(body as EstadoProduccionEquipoDto);
+      setEstadoProdCarga('ok');
+    } catch (err: any) {
+      setEstadoProd(null);
+      setEstadoProdError(err?.message || 'No se pudo consultar la fase de producción del equipo.');
+      setEstadoProdCarga('error');
+    }
+  };
+
+  const resumenProd = useMemo(
+    () => (estadoProd ? resumirFranjaProduccion(estadoProd) : null),
+    [estadoProd]
+  );
+
+  useEffect(() => {
+    if (activo && orden?.id) {
+      cargarEstadoProduccion();
+    }
+  }, [activo, orden?.id]);
 
   const cargarDatosDespiece = async (filtroEquipo = equipoFiltro) => {
     if (!orden) return;
@@ -861,6 +910,107 @@ export function ChecklistDespiecePanel({
           </div>
         </div>
 
+        {/* Franja de fase de producción del equipo (Bloque N) */}
+        <div className="space-y-2" data-testid="almacen-fase-produccion-franja">
+          {estadoProdCarga === 'cargando' && (
+            <div className="p-2.5 rounded-lg border border-border/60 bg-muted/30 text-xs text-muted-foreground flex items-center gap-2">
+              <RefreshCw className="h-3.5 w-3.5 animate-spin shrink-0" />
+              <span>Consultando fase de producción del equipo...</span>
+            </div>
+          )}
+
+          {estadoProdCarga === 'error' && (
+            <div
+              role="alert"
+              data-testid="almacen-fase-produccion-error"
+              className="p-3 rounded-lg border border-destructive/40 bg-destructive/10 text-xs text-destructive flex flex-wrap items-center justify-between gap-2"
+            >
+              <div className="flex items-start gap-2">
+                <AlertCircle className="h-4 w-4 shrink-0 mt-0.5" />
+                <div>
+                  <span className="font-semibold">No se pudo cargar la fase de producción.</span>{' '}
+                  <span className="opacity-90">{estadoProdError}</span>
+                </div>
+              </div>
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                onClick={cargarEstadoProduccion}
+                className="h-7 text-xs border-destructive/40 text-destructive"
+              >
+                <RefreshCw className="h-3 w-3 mr-1" />
+                Reintentar
+              </Button>
+            </div>
+          )}
+
+          {estadoProdCarga === 'ok' && estadoProd && resumenProd && (
+            <>
+              {resumenProd.avisoPorEntrar && (
+                <div
+                  role="status"
+                  data-testid="almacen-aviso-por-entrar"
+                  className="p-3 rounded-lg border border-amber-500/40 bg-amber-500/10 text-xs text-amber-700 dark:text-amber-300 flex items-center gap-2"
+                >
+                  <AlertTriangle className="h-4 w-4 shrink-0 text-amber-500" />
+                  <span className="font-semibold">{resumenProd.avisoPorEntrar}.</span>
+                  <span className="opacity-90">Puedes continuar entregando material si así se requiere.</span>
+                </div>
+              )}
+
+              <div className="p-3 rounded-lg border border-border bg-card space-y-2">
+                <div className="flex items-center justify-between gap-2 flex-wrap">
+                  <div className="flex items-center gap-2 text-xs font-semibold text-foreground">
+                    <Factory className="h-4 w-4 text-primary shrink-0" />
+                    <span data-testid="almacen-fase-texto">{resumenProd.textoPrincipal}</span>
+                  </div>
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="sm"
+                    onClick={cargarEstadoProduccion}
+                    className="h-6 px-2 text-[11px] text-muted-foreground hover:text-foreground"
+                    title="Actualizar fase de producción"
+                  >
+                    <RefreshCw className="h-3 w-3" />
+                  </Button>
+                </div>
+
+                {estadoProd.fases.length > 0 && (
+                  <div className="flex flex-wrap gap-1.5" aria-label="Fases de producción del equipo">
+                    {estadoProd.fases.map((f) => {
+                      const esActual = estadoProd.fase_actual?.id === f.id;
+                      const esTerminada = f.estado === 'terminada';
+                      const esPausada = f.estado === 'pausada';
+                      const esIncompleta = f.estado === 'incompleta';
+                      const estiloChip = esActual
+                        ? 'bg-violet-500/20 text-violet-700 dark:text-violet-300 border-violet-500/40 font-semibold'
+                        : esTerminada
+                        ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border-emerald-500/30'
+                        : esPausada
+                        ? 'bg-amber-500/15 text-amber-700 dark:text-amber-300 border-amber-500/30'
+                        : esIncompleta
+                        ? 'bg-destructive/15 text-destructive border-destructive/30'
+                        : 'bg-muted/60 text-muted-foreground border-border/60';
+                      return (
+                        <span
+                          key={f.id}
+                          className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md border text-[11px] ${estiloChip}`}
+                          title={`${f.nombre} (${f.estado})`}
+                        >
+                          {esTerminada && <CheckCircle2 className="h-3 w-3 shrink-0" />}
+                          <span>{f.nombre}</span>
+                        </span>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+            </>
+          )}
+        </div>
+
         {/* Alertas y avisos contextuales */}
         <div className="space-y-2">
           {(avisoRecetaCruda || lineas.some((l: any) => l.origen === 'receta_cruda')) && (
@@ -1221,6 +1371,18 @@ export function ChecklistDespiecePanel({
             </DialogHeader>
 
             <div className="space-y-4 py-2">
+              {resumenProd && (
+                <div
+                  data-testid="modal-entrega-fase-linea"
+                  className="px-3 py-2 rounded-md border border-border bg-muted/40 text-xs text-foreground flex items-center gap-2"
+                >
+                  <Factory className="h-3.5 w-3.5 text-primary shrink-0" />
+                  <span>
+                    <strong className="text-muted-foreground">Fase del equipo:</strong> {resumenProd.textoCortoModal}
+                  </span>
+                </div>
+              )}
+
               <div>
                 <Label className="text-xs text-muted-foreground">Pieza</Label>
                 <p className="font-semibold text-sm text-foreground">{lineaSeleccionada?.descripcion}</p>
@@ -1426,6 +1588,18 @@ export function ChecklistDespiecePanel({
             </DialogHeader>
 
             <div className="space-y-4 py-2">
+              {resumenProd && (
+                <div
+                  data-testid="modal-entrega-fase-linea"
+                  className="px-3 py-2 rounded-md border border-border bg-muted/40 text-xs text-foreground flex items-center gap-2"
+                >
+                  <Factory className="h-3.5 w-3.5 text-primary shrink-0" />
+                  <span>
+                    <strong className="text-muted-foreground">Fase del equipo:</strong> {resumenProd.textoCortoModal}
+                  </span>
+                </div>
+              )}
+
               <div>
                 <Label className="text-xs text-muted-foreground">Pieza</Label>
                 <p className="font-semibold text-sm text-foreground">{lineaAAjustar?.descripcion}</p>
@@ -1487,6 +1661,18 @@ export function ChecklistDespiecePanel({
             </DialogHeader>
 
             <div className="space-y-4 py-2">
+              {resumenProd && (
+                <div
+                  data-testid="modal-entregar-fase-estado-linea"
+                  className="px-3 py-2 rounded-md border border-border bg-muted/40 text-xs text-foreground flex items-center gap-2"
+                >
+                  <Factory className="h-3.5 w-3.5 text-primary shrink-0" />
+                  <span>
+                    <strong className="text-muted-foreground">Fase del equipo:</strong> {resumenProd.textoCortoModal}
+                  </span>
+                </div>
+              )}
+
               <div className="p-3 bg-muted/40 rounded-lg text-xs space-y-1">
                 <p><strong>Fase:</strong> {faseAEntregar?.nombre} ({faseAEntregar?.clave})</p>
                 <p><strong>Partidas pendientes:</strong> {faseAEntregar?.pendientes} piezas por entregar en total</p>
