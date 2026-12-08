@@ -310,7 +310,9 @@ export async function listarProyectosMotor(
   serviceClient: any,
   orgId: string,
   filtros: FiltrosListarProyectos = {},
+  userId?: string | null,
 ) {
+  const puedeVerCostos = await esAdminOPropietario(serviceClient, orgId, userId);
   const pagina = Math.max(1, Math.floor(Number(filtros.pagina || 1)) || 1);
   const limite = Math.min(200, Math.max(1, Math.floor(Number(filtros.limite || 50)) || 50));
   const estado = filtros.estado ? String(filtros.estado).trim().toLowerCase() : "";
@@ -348,6 +350,9 @@ export async function listarProyectosMotor(
       pagina,
       limite,
       total_paginas: 1,
+      permisos: {
+        puede_ver_costos: puedeVerCostos,
+      },
     };
   }
 
@@ -669,6 +674,9 @@ export async function listarProyectosMotor(
     pagina,
     limite,
     total_paginas: totalPaginas,
+    permisos: {
+      puede_ver_costos: puedeVerCostos,
+    },
   };
 }
 
