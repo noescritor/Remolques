@@ -1,5 +1,6 @@
 import { assertEquals } from "https://deno.land/std@0.208.0/assert/mod.ts";
 import { app } from "./index.ts";
+import { mapearErrorRpcTarea } from "./motor/proyecto_tareas.ts";
 
 const ORG_A = "11111111-1111-4111-8111-111111111111";
 const ORG_B = "22222222-2222-4222-8222-222222222222";
@@ -8,6 +9,7 @@ const U_OTRA = "bbbb0001-0000-4000-8000-000000000002";
 const PROY_1 = "33330001-0000-4000-8000-000000000001";
 const PROY_2 = "33330002-0000-4000-8000-000000000002";
 const PROY_FUS = "33330003-0000-4000-8000-000000000003";
+const PROY_CERR = "33330004-0000-4000-8000-000000000004";
 const EQ_1 = "44440001-0000-4000-8000-000000000001";
 const EQ_OTRO = "44440002-0000-4000-8000-000000000002";
 const TAREA_OTRA = "55550099-0000-4000-8000-000000000099";
@@ -43,6 +45,7 @@ async function conMockTareasB1(
     { id: PROY_1, organizacion_id: ORG_A, folio: "PRY-0001", nombre: "Proyecto Activo", estado: "activo" },
     { id: PROY_2, organizacion_id: ORG_A, folio: "PRY-0002", nombre: "Otro Proyecto", estado: "activo" },
     { id: PROY_FUS, organizacion_id: ORG_A, folio: "PRY-0003", nombre: "Fusionado", estado: "fusionado" },
+    { id: PROY_CERR, organizacion_id: ORG_A, folio: "PRY-0004", nombre: "Cerrado", estado: "cerrado" },
   ];
   const ordenes = [
     { id: EQ_1, organizacion_id: ORG_A, proyecto_id: PROY_1, nomenclatura_id: "01-LEO-1", etiqueta: "Eq 1", modelo: "Plat" },
@@ -306,4 +309,63 @@ Deno.test("Tareas B1 plantilla: primer clic crea 5 tareas; segundo clic no dupli
     assertEquals(j2.creadas, 0);
     assertEquals(j2.omitidas, 5);
   });
+});
+
+// ── Claude (revisión): huecos que dejaban mutantes vivos ──────────────────
+function tareaFija(id: string, proyectoId: string, extra: Record<string, unknown> = {}) {
+  return {
+    id, organizacion_id: ORG_A, proyecto_id: proyectoId, orden_trabajo_id: null, titulo: "Fija", descripcion: null,
+    estado: "pendiente", responsable_id: null, fecha_limite: null, posicion: 0, creado_por: U_A,
+    created_at: "2026-12-09T10:00:00Z", updated_at: "2026-12-09T10:00:00Z", completada_en: null, ...extra,
+  };
+}
+
+Deno.test("Tareas B1 (Claude): proyecto cerrado solo admite 'hecha'; plantilla 409; título > 200 → 400", async () => {
+  await conMockTareasB1(async ({ tareas }) => {
+    const antes = tareas.length;
+    const r1 = await app.request(`/proyectos/${PROY_CERR}/tareas`, { method: "POST", headers: HEADERS, body: JSON.stringify({ titulo: "Nueva" }) });
+    assertEquals(r1.status, 409);
+    assertEquals((await r1.json()).codigo, "proyecto_no_editable");
+    const r2 = await app.request(`/proyectos/${PROY_CERR}/tareas`, { method: "POST", headers: HEADERS, body: JSON.stringify({ titulo: "Ya hecha", estado: "hecha" }) });
+    assertEquals(r2.status, 201);
+    const r3 = await app.request(`/proyectos/${PROY_CERR}/tareas/plantilla`, { method: "POST", headers: HEADERS });
+    assertEquals(r3.status, 409);
+    assertEquals(tareas.length, antes + 1);
+    const r4 = await app.request(`/proyectos/${PROY_1}/tareas`, { method: "POST", headers: HEADERS, body: JSON.stringify({ titulo: "x".repeat(201) }) });
+    assertEquals(r4.status, 400);
+    assertEquals((await r4.json()).codigo, "titulo_invalido");
+  });
+});
+
+Deno.test("Tareas B1 (Claude): en proyecto fusionado no se edita ni se borra", async () => {
+  await conMockTareasB1(async ({ tareas }) => {
+    const id = "55550077-0000-4000-8000-000000000077";
+    tareas.push(tareaFija(id, PROY_FUS));
+    const r1 = await app.request(`/proyecto-tareas/${id}`, { method: "PUT", headers: HEADERS, body: JSON.stringify({ titulo: "Cambio" }) });
+    assertEquals(r1.status, 409);
+    const r2 = await app.request(`/proyecto-tareas/${id}`, { method: "DELETE", headers: HEADERS });
+    assertEquals(r2.status, 409);
+    const t = tareas.find((x) => x.id === id);
+    assertEquals(t?.titulo, "Fija");
+  });
+});
+
+Deno.test("Tareas B1 (Claude): vencida solo si no está hecha", async () => {
+  await conMockTareasB1(async ({ tareas }) => {
+    tareas.push(tareaFija("55550078-0000-4000-8000-000000000078", PROY_1, { fecha_limite: "2020-01-01", estado: "pendiente" }));
+    tareas.push(tareaFija("55550079-0000-4000-8000-000000000079", PROY_1, { fecha_limite: "2020-01-01", estado: "hecha", posicion: 1 }));
+    const res = await app.request(`/proyectos/${PROY_1}/tareas`, { headers: HEADERS });
+    assertEquals(res.status, 200);
+    const body = await res.json();
+    const porId = new Map(body.items.map((t: any) => [t.id, t]));
+    assertEquals((porId.get("55550078-0000-4000-8000-000000000078") as any).vencida, true);
+    assertEquals((porId.get("55550079-0000-4000-8000-000000000079") as any).vencida, false);
+    assertEquals(body.resumen.vencidas, 1);
+  });
+});
+
+Deno.test("Tareas B1 (Claude): error desconocido de la RPC → 500 sin texto interno", () => {
+  const e = mapearErrorRpcTarea({ message: "duplicate key value violates unique constraint secreto_idx" });
+  assertEquals(e.status, 500);
+  assertEquals(String(e.message).includes("secreto_idx"), false);
 });

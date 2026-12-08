@@ -344,3 +344,74 @@ Deno.test("Cobranza: padre fuera de la lista cuenta como raíz común", () => {
   assertEquals(res.detalle.length, 1);
   assertEquals((res.cobranza as any).total, 300);
 });
+
+// ── Claude (revisión): huecos que dejaban mutantes vivos ──────────────────
+Deno.test("Situación: un equipo por entrar y otro en producción → en_produccion (no por_iniciar)", () => {
+  const s = calcularSeguimientoProyecto({
+    equipos: [
+      { id: "x1", estado: "Pendiente", etapa: "por_entrar" },
+      { id: "x2", estado: "En Producción", etapa: "en_produccion" },
+    ],
+    hoyIso: "2026-12-09",
+  });
+  assertEquals(s.equipos_por_entrar, 1);
+  assertEquals(s.situacion, "en_produccion");
+});
+
+Deno.test("Cobranza: estatus 'vencida' cuenta aunque la fecha sea futura; la próxima es la más cercana", () => {
+  const res = calcularCobranzaProyecto({
+    cotizaciones: [{ id: "q1", folio: "COT-Q", version: 1, estado: "Aprobada", total: 1000 }],
+    cobranzaPorCotId: new Map([["q1", { cotizacion_id: "q1", total: 1000, cobrado: 0, saldo: 1000, saldo_a_favor: 0 }]]),
+    parcialidadesPorCotId: new Map([["q1", [
+      { parcialidad_id: "pa", numero: 1, fecha_vencimiento: "2026-12-20", monto: 300, monto_cubierto: 0, monto_pendiente: 300, estatus: "vencida" },
+      { parcialidad_id: "pb", numero: 3, fecha_vencimiento: "2026-12-30", monto: 400, monto_cubierto: 0, monto_pendiente: 400, estatus: "pendiente" },
+      { parcialidad_id: "pc", numero: 2, fecha_vencimiento: "2026-12-15", monto: 300, monto_cubierto: 0, monto_pendiente: 300, estatus: "pendiente" },
+    ]]]),
+    hoyIso: "2026-12-09",
+  });
+  assertEquals((res.cobranza as any).parcialidades_vencidas, 1);
+  assertEquals((res.cobranza as any).proxima_parcialidad, { fecha: "2026-12-15", monto: 300 });
+});
+
+function clienteMockLista(db: Record<string, any[]>): any {
+  return {
+    from(table: string) {
+      let rows = [...(db[table] || [])];
+      let sliceRange: [number, number] | null = null;
+      const q: any = {
+        select: () => q,
+        eq: (col: string, val: unknown) => { rows = rows.filter((r) => r[col] === val); return q; },
+        neq: (col: string, val: unknown) => { rows = rows.filter((r) => r[col] !== val); return q; },
+        order: () => q,
+        range: (from: number, to: number) => { sliceRange = [from, to]; return q; },
+        then: (resolve: any, reject: any) => {
+          const out = sliceRange ? rows.slice(sliceRange[0], sliceRange[1] + 1) : rows;
+          return Promise.resolve({ data: out, error: null }).then(resolve, reject);
+        },
+      };
+      return q;
+    },
+  };
+}
+
+Deno.test("Lista: filtro situacion=terminado solo y conteo de tareas abiertas/vencidas", async () => {
+  const db: Record<string, any[]> = {
+    proyectos_pedido: [
+      { id: "p1", organizacion_id: ORG_A, folio: "PRY-0001", nombre: "Uno", estado: "activo", origen: "manual", created_at: "2026-12-01" },
+      { id: "p2", organizacion_id: ORG_A, folio: "PRY-0002", nombre: "Dos", estado: "activo", origen: "manual", created_at: "2026-12-02" },
+    ],
+    ordenes_trabajo: [
+      { id: "o1", organizacion_id: ORG_A, proyecto_id: "p1", estado: "Terminado", etapa: "en_produccion" },
+      { id: "o2", organizacion_id: ORG_A, proyecto_id: "p2", estado: "En Producción", etapa: "en_produccion" },
+    ],
+    proyecto_tareas: [
+      { id: "t1", organizacion_id: ORG_A, proyecto_id: "p1", estado: "pendiente", fecha_limite: "2026-12-01" },
+      { id: "t2", organizacion_id: ORG_A, proyecto_id: "p1", estado: "en_proceso", fecha_limite: "2026-12-20" },
+      { id: "t3", organizacion_id: ORG_A, proyecto_id: "p1", estado: "hecha", fecha_limite: "2026-12-01" },
+    ],
+  };
+  const r = await listarProyectosMotor(clienteMockLista(db), ORG_A, { situacion: "terminado", pagina: 1, limite: 10, hoy_iso: "2026-12-09" });
+  assertEquals(r.total, 1);
+  assertEquals(r.items[0].folio, "PRY-0001");
+  assertEquals((r.items[0] as any).tareas_resumen, { abiertas: 2, vencidas: 1 });
+});
