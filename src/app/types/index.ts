@@ -70,6 +70,7 @@ export interface Producto {
   descripcion?: string;
   unidad: string;
   precio_unitario?: number;
+  precio_manual?: boolean;
   costo?: number;
   tasa_iva: number;
   servicio?: ServicioPlan;

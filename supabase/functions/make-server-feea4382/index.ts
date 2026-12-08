@@ -30,6 +30,7 @@ import {
   obtenerParametrosCosteo,
   guardarParametrosCosteo,
   obtenerHistorialCostos,
+  recalcularPreciosVenta,
   verificarPermisoEdicion
 } from "./motor/catalogo_costos.ts";
 import {
@@ -919,6 +920,23 @@ app.put("/catalogo-costos/parametros", async (c) => {
   } catch (error: any) {
     const es400 = error.message.includes("requerid") || error.message.includes("debe ser");
     return c.json({ error: error.message }, es400 ? 400 : 500);
+  }
+});
+
+app.post("/catalogo-costos/recalcular-precios-venta", async (c) => {
+  try {
+    // La organización sale siempre del contexto autenticado; el cuerpo se ignora.
+    const orgId = c.get("organizacionId");
+    const user = c.get("user");
+    const adminClient = getServiceClient();
+    const autorizado = await verificarPermisoEdicion(adminClient, orgId, user?.id);
+    if (!autorizado) {
+      return c.json({ error: "No tienes permiso para editar costos" }, 403);
+    }
+    const res = await recalcularPreciosVenta(adminClient, orgId);
+    return c.json(res);
+  } catch (error: any) {
+    return c.json({ error: error.message }, 500);
   }
 });
 

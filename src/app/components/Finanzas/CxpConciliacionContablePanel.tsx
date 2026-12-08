@@ -39,12 +39,22 @@ import {
   fechaHoyMexicoISO,
   formatearFechaCortaCxp,
   rangoDePeriodo,
+  sanitizarNombreArchivoPdf,
 } from '../../utils/periodosCxp';
 import {
   descargarPdfGeneralCxp,
   descargarPdfProveedorCxp,
+  describirFiltros,
   EmpresaPdfInfo,
+  FiltrosPdfInfo,
 } from './CxpReportePDF';
+import {
+  construirHojasGeneralExcel,
+  construirHojasProveedorExcel,
+  nombreArchivoExcelGeneral,
+  nombreArchivoExcelProveedor,
+} from '../../utils/cxpReporteFilas';
+import { descargarXlsx, generarXlsx } from '../../utils/excelTipado';
 import { importarPagosEnLotes, TAMANO_LOTE_IMPORTACION_PAGOS } from '../../utils/conciliacionLotes';
 import {
   construirFilasEstadoCuentaExcel,
@@ -99,6 +109,8 @@ export function CxpConciliacionContablePanel({ proveedores }: CxpConciliacionCon
   const [errorCarga, setErrorCarga] = useState<string | null>(null);
   const [generandoPdfGeneral, setGenerandoPdfGeneral] = useState<boolean>(false);
   const [generandoPdfProv, setGenerandoPdfProv] = useState<boolean>(false);
+  const [generandoExcelGeneral, setGenerandoExcelGeneral] = useState<boolean>(false);
+  const [generandoExcelProv, setGenerandoExcelProv] = useState<boolean>(false);
 
   // Modal: Nuevo pago al proveedor (sin factura obligatoria)
   const [modalPagoOpen, setModalPagoOpen] = useState(false);
@@ -425,6 +437,138 @@ export function CxpConciliacionContablePanel({ proveedores }: CxpConciliacionCon
       });
     } finally {
       setGenerandoPdfProv(false);
+    }
+  };
+
+  // Excel general: mismas filas y mismos totales que el PDF general (utils/cxpReporteFilas.ts)
+  const handleDescargarExcelGeneral = async () => {
+    if (generandoExcelGeneral) return;
+    setGenerandoExcelGeneral(true);
+    try {
+      const token = await getToken();
+      const params = new URLSearchParams({
+        moneda,
+        estado_fiscal: estadoFiscal,
+        exportar: '1',
+      });
+      if (periodo !== 'rango') {
+        params.set('periodo', periodo);
+      } else {
+        params.set('desde', desde);
+        params.set('hasta', hasta);
+      }
+      if (busquedaDebounced.trim()) params.set('busqueda', busquedaDebounced.trim());
+
+      const [resDatos, meta] = await Promise.all([
+        fetch(`${BASE_URL}/cxp/conciliacion?${params.toString()}`, {
+          headers: { Authorization: `Bearer ${token}` },
+        }),
+        getEmpresaYUsuarioPdf(token),
+      ]);
+      if (!resDatos.ok) {
+        const err = await resDatos.json().catch(() => ({}));
+        throw new Error(err.error || `No se pudo obtener el reporte completo (HTTP ${resDatos.status})`);
+      }
+      const jsonExport = await resDatos.json();
+      const desdeReal = jsonExport?.rango?.desde || desde;
+      const hastaReal = jsonExport?.rango?.hasta || hasta;
+      const ahoraTxt = new Date().toLocaleString('es-MX', {
+        timeZone: 'America/Mexico_City',
+        dateStyle: 'medium',
+        timeStyle: 'short',
+      });
+      const filtrosPdf: FiltrosPdfInfo = {
+        periodo,
+        desde: desdeReal,
+        hasta: hastaReal,
+        moneda,
+        estado_fiscal: estadoFiscal,
+        busqueda: busquedaDebounced,
+      };
+      const hojas = construirHojasGeneralExcel(jsonExport, filtrosPdf, {
+        empresa: meta.empresa.nombre,
+        rfc: meta.empresa.rfc,
+        titulo: 'Reporte de Cuentas por Pagar por Proveedor',
+        periodo: etiquetaPeriodoConFechas(periodo, desdeReal, hastaReal),
+        filtros: describirFiltros(filtrosPdf),
+        generadoPor: meta.usuario,
+        generadoEn: ahoraTxt,
+      });
+      const nombre = nombreArchivoExcelGeneral(desdeReal, hastaReal, fechaHoyMexicoISO());
+      descargarXlsx(generarXlsx(XLSX, hojas), nombre);
+      toast.success(`Excel generado: ${nombre}`);
+    } catch (err: any) {
+      toast.error('No se pudo generar el Excel general', {
+        description: err?.message || 'Error inesperado al construir el archivo.',
+      });
+    } finally {
+      setGenerandoExcelGeneral(false);
+    }
+  };
+
+  // Excel del proveedor: mismos números que el PDF del proveedor
+  const handleDescargarExcelProveedor = async () => {
+    if (!detalleProvId || generandoExcelProv) return;
+    setGenerandoExcelProv(true);
+    try {
+      const token = await getToken();
+      const params = new URLSearchParams({
+        moneda,
+        estado_fiscal: estadoFiscal,
+        exportar: '1',
+      });
+      if (periodo !== 'rango') {
+        params.set('periodo', periodo);
+      } else {
+        params.set('desde', desde);
+        params.set('hasta', hasta);
+      }
+
+      const [resDet, meta] = await Promise.all([
+        fetch(`${BASE_URL}/cxp/conciliacion/proveedores/${detalleProvId}?${params.toString()}`, {
+          headers: { Authorization: `Bearer ${token}` },
+        }),
+        getEmpresaYUsuarioPdf(token),
+      ]);
+      if (!resDet.ok) {
+        const err = await resDet.json().catch(() => ({}));
+        throw new Error(err.error || `No se pudo obtener el detalle completo (HTTP ${resDet.status})`);
+      }
+      const jsonDet = await resDet.json();
+      const desdeReal = jsonDet?.rango?.desde || desde;
+      const hastaReal = jsonDet?.rango?.hasta || hasta;
+      const ahoraTxt = new Date().toLocaleString('es-MX', {
+        timeZone: 'America/Mexico_City',
+        dateStyle: 'medium',
+        timeStyle: 'short',
+      });
+      const filtrosPdf: FiltrosPdfInfo = {
+        periodo,
+        desde: desdeReal,
+        hasta: hastaReal,
+        moneda,
+        estado_fiscal: estadoFiscal,
+        proveedor_nombre: jsonDet?.proveedor?.nombre,
+      };
+      const hojas = construirHojasProveedorExcel(jsonDet, {
+        empresa: meta.empresa.nombre,
+        rfc: meta.empresa.rfc,
+        titulo: `Estado de Cuenta de Proveedor: ${jsonDet?.proveedor?.nombre || 'Proveedor'}`,
+        periodo: etiquetaPeriodoConFechas(periodo, desdeReal, hastaReal),
+        filtros: describirFiltros(filtrosPdf),
+        generadoPor: meta.usuario,
+        generadoEn: ahoraTxt,
+      });
+      const slug = sanitizarNombreArchivoPdf(jsonDet?.proveedor?.nombre || 'proveedor');
+      const nombre = nombreArchivoExcelProveedor(slug, desdeReal, hastaReal, fechaHoyMexicoISO());
+      descargarXlsx(generarXlsx(XLSX, hojas), nombre);
+      toast.success(`Excel generado: ${nombre}`);
+    } catch (err: any) {
+      toast.error('No se pudo generar el Excel del proveedor', {
+        description: err?.message || 'Error inesperado al construir el archivo.',
+      });
+    } finally {
+      setGenerandoExcelProv(false);
     }
   };
 
@@ -1013,6 +1157,13 @@ export function CxpConciliacionContablePanel({ proveedores }: CxpConciliacionCon
               )}
               <Button size="sm" variant="outline" onClick={handleExportarExcel} disabled={!data}>
                 <Download className="h-4 w-4 mr-1.5" /> Exportar Excel
+              </Button>
+              <Button size="sm" variant="outline" onClick={handleDescargarExcelGeneral} disabled={!data || generandoExcelGeneral}>
+                {generandoExcelGeneral ? (
+                  <><Loader2 className="h-4 w-4 mr-1.5 animate-spin" /> Generando…</>
+                ) : (
+                  <><FileSpreadsheet className="h-4 w-4 mr-1.5" /> Excel general</>
+                )}
               </Button>
               <Button size="sm" onClick={handleDescargarPdfGeneral} disabled={!data || generandoPdfGeneral}>
                 {generandoPdfGeneral ? (
@@ -1712,6 +1863,13 @@ export function CxpConciliacionContablePanel({ proveedores }: CxpConciliacionCon
                 <div className="flex flex-wrap gap-2">
                   <Button size="sm" variant="outline" onClick={handleExportarEstadoCuentaProveedor}>
                     <Download className="h-3.5 w-3.5 mr-1.5" /> Exportar Excel
+                  </Button>
+                  <Button size="sm" variant="outline" onClick={handleDescargarExcelProveedor} disabled={generandoExcelProv}>
+                    {generandoExcelProv ? (
+                      <><Loader2 className="h-3.5 w-3.5 mr-1.5 animate-spin" /> Generando…</>
+                    ) : (
+                      <><FileSpreadsheet className="h-3.5 w-3.5 mr-1.5" /> Excel del proveedor</>
+                    )}
                   </Button>
                   <Button size="sm" onClick={handleDescargarPdfProveedor} disabled={generandoPdfProv}>
                     {generandoPdfProv ? (
