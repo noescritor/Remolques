@@ -678,10 +678,14 @@ export function ChecklistDespiecePanel({
               <th class="text-right">Pendiente</th>
               <th>Estado</th>
               <th>Recibió</th>
+              <th>Fase del equipo</th>
             </tr>
           </thead>
           <tbody>
-            ${lineasFiltradas.map((l: any) => `
+            ${lineasFiltradas.map((l: any) => {
+              const entLinea = (datos?.entregas || []).find((e: any) => e.linea_id === l.id && !e.anulada);
+              const faseEquipoPrint = entLinea?.fase_produccion_nombre || entLinea?.fase_produccion?.nombre || '—';
+              return `
               <tr>
                 <td>${esc(l.fase_nombre || l.fase_clave)}</td>
                 <td>${esc(l.descripcion)}</td>
@@ -690,8 +694,10 @@ export function ChecklistDespiecePanel({
                 <td class="text-right">${esc(l.cantidad_pendiente)}</td>
                 <td>${esc(l.estado_entrega)}</td>
                 <td>${l.ultima_entrega ? `${esc(l.ultima_entrega.operario_nombre)} (${esc(l.ultima_entrega.fecha)})` : '-'}</td>
+                <td>${esc(faseEquipoPrint)}</td>
               </tr>
-            `).join('')}
+            `;
+            }).join('')}
           </tbody>
         </table>
         <div class="firmas">
@@ -1776,6 +1782,7 @@ export function ChecklistDespiecePanel({
                         <th className="p-2">Tipo</th>
                         <th className="p-2 text-right">Cantidad</th>
                         <th className="p-2">Operario</th>
+                        <th className="p-2">Fase del equipo</th>
                         <th className="p-2">Motivo</th>
                         <th className="p-2">Estado</th>
                         <th className="p-2 text-right">Acción</th>
@@ -1792,6 +1799,9 @@ export function ChecklistDespiecePanel({
                           </td>
                           <td className="p-2 text-right font-mono font-bold">{e.cantidad}</td>
                           <td className="p-2">{e.operario_nombre || e.operarios?.nombre || '-'}</td>
+                          <td className="p-2 text-[11px] text-foreground whitespace-nowrap">
+                            {e.fase_produccion_nombre || e.fase_produccion?.nombre || '—'}
+                          </td>
                           <td className="p-2 text-[11px] max-w-[150px] truncate" title={e.motivo || ''}>{e.motivo || '-'}</td>
                           <td className="p-2">
                             {e.anulada ? (

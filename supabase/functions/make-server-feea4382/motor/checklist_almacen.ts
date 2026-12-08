@@ -94,7 +94,7 @@ export async function listarDespieceOT(
   // con count exacto para saber con certeza si fue truncado
   const { data: entregas, count: totalEntregasCount, error: errEntregas } = await client
     .from("orden_despiece_entregas")
-    .select("*, operarios(nombre)", { count: "exact" })
+    .select("*, operarios(nombre), fase_produccion:fases_produccion(id, nombre)", { count: "exact" })
     .eq("organizacion_id", orgId)
     .eq("orden_trabajo_id", otId)
     .order("created_at", { ascending: false })
@@ -103,7 +103,10 @@ export async function listarDespieceOT(
   if (errEntregas) throw errEntregas;
 
   const entregasTruncadas = (totalEntregasCount ?? (entregas || []).length) > 1000;
-  const listaEntregas = entregas || [];
+  const listaEntregas = (entregas || []).map((e: any) => ({
+    ...e,
+    fase_produccion_nombre: e.fase_produccion?.nombre || null,
+  }));
 
   // Consultar fases oficiales de la organización
   const { data: fases, error: errFases } = await client
