@@ -115,6 +115,50 @@ Deno.test("L1: listarAvisosMotor con 60 avisos (55 más recientes leídos) devue
   assertEquals(res.no_leidos, 5);
 });
 
+// Revisión Claude: camino con más de 200 lecturas (paginado sin "not in").
+Deno.test("L1 (>200 leídos): pagina avisos_area y solo devuelve no leídos, en orden", async () => {
+  const total = 300;
+  const avisos = Array.from({ length: total }, (_, idx) => {
+    const num = total - idx;
+    return {
+      id: `av-${String(num).padStart(3, "0")}`, organizacion_id: ORG_A, autor_id: U_A, autor_nombre: "Sistema",
+      tipo: "automatico", evento_codigo: "material_recibido", area_destino: "Almacén",
+      orden_trabajo_id: null, proyecto_id: null, titulo: `Aviso ${num}`, mensaje: `Mensaje ${num}`,
+      created_at: new Date(Date.UTC(2026, 11, 9, 0, 0, num)).toISOString(),
+    };
+  });
+  // Los 250 más recientes leídos (av-300..av-051); av-050..av-001 sin leer
+  const leidos = avisos.slice(0, 250).map((a) => ({ aviso_id: a.id }));
+  let usoNotIn = false;
+  const mockClient: any = {
+    from(table: string) {
+      if (table === "perfiles_organizacion") {
+        const q: any = { select: () => q, eq: () => q, maybeSingle: () => Promise.resolve({ data: { rol: "usuario", area_operativa: "Almacén" }, error: null }) };
+        return q;
+      }
+      if (table === "avisos_lecturas") {
+        const q: any = { select: () => q, eq: () => q, in: () => q, order: () => q,
+          range: (f: number, t: number) => Promise.resolve({ data: leidos.slice(f, t + 1), error: null }) };
+        return q;
+      }
+      if (table === "avisos_area") {
+        const q: any = { select: () => q, eq: () => q, in: () => q, order: () => q,
+          not: () => { usoNotIn = true; return q; },
+          limit: (n: number) => Promise.resolve({ data: avisos.slice(0, n), error: null }),
+          range: (f: number, t: number) => Promise.resolve({ data: avisos.slice(f, t + 1), error: null }) };
+        return q;
+      }
+      throw new Error(`Tabla inesperada: ${table}`);
+    },
+  };
+  const res = await listarAvisosMotor(mockClient, { orgId: ORG_A, usuarioId: U_A, limite: 50, soloNoLeidos: true });
+  assertEquals(usoNotIn, false);
+  assertEquals(res.avisos.length, 50);
+  assertEquals(res.avisos[0].id, "av-050");
+  assertEquals(res.avisos[49].id, "av-001");
+  assertEquals(res.avisos.every((a: any) => !a.leido), true);
+});
+
 // ── L2: nombreAutor usa user_metadata.nombre y cae a email / respaldo ────────
 Deno.test("L2: nombreAutor prioriza user_metadata.nombre, luego email y finalmente respaldo", () => {
   assertEquals(nombreAutor({ email: "a@leolca.mx", user_metadata: { nombre: "Ana Pérez" } }, "Sistema"), "Ana Pérez");
