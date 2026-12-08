@@ -3,6 +3,19 @@
 Bitácora obligatoria para cualquier cambio hecho con Antigravity o Claude Code.
 Formato: entradas nuevas **arriba**.
 
+## 2026-12-08 - Bloque P: Tablero de producción ("Por entrar" / "En producción") e impresión PDF
+**Herramienta:** Antigravity  
+**Tipo:** feat (Parte 1: migración transaccional e idempotente `20261208_01_tablero_etapa.sql` con `ordenes_trabajo.etapa` `'por_entrar'|'en_produccion'`, `ingresada_el`, `ingresada_por`, respaldo de existentes en `'en_produccion'`, default `'por_entrar'`, índice `(organizacion_id, linea_producto_id, etapa)`, RPC `cambiar_etapa_orden` con `FOR UPDATE`, `orden_con_avance`, idempotencia `sin_cambios` y rastro en `historial_fases`, auto-ingreso en `actualizar_fase_orden`, y verificador de solo lectura `docs/tablero/verificacion_P.sql`; Parte 2: `GET /produccion/matriz` solo `en_produccion` preservando numeración `#1/#2`, `GET /produccion/por-entrar` paginado >1,000 con proyecto `PRY-`, `POST /produccion/ordenes/:id/etapa` con errores mapeados y aviso automático a Almacén/Producción al ingresar, y soporte `etapa` en `POST /produccion/ordenes`; Parte 3: pestaña `Por entrar (N)` con búsqueda y confirmación, botón "Regresar a Por entrar" deshabilitado con motivo si hay avance en `OrdenTrabajoDetalleSheet`, casilla "Ingresar a producción de una vez" marcada por defecto en `NuevoEquipoModal`; Parte 4: PDF carta horizontal con `@react-pdf/renderer` en formato Leolca + bloque Ensamble de tina en góndola + compartir vía `navigator.share`/descarga y funciones puras probadas en Deno; `revisar_columnas.py` salida vacía, 7/7 mutantes matados, E2E con 4 capturas limpias)  
+**Rama:** `tablero-p-2026-12-08`  
+**Referencia auditoría:** `COORDINACION/REPORTES/TABLERO_P_REPORTE_ANTY.md`  
+**Archivos tocados:**  
+- `supabase/migrations/20261208_01_tablero_etapa.sql`, `docs/tablero/verificacion_P.sql`
+- `supabase/functions/make-server-feea4382/motor/tablero_produccion.ts`, `motor/tablero_produccion.test.ts`, `motor/tablero_pdf_utils.test.ts`, `tablero_p_rutas.test.ts`, `index.ts`
+- `src/app/utils/tableroApi.ts`, `src/app/utils/tableroPdfUtils.ts`, `src/app/components/TableroProduccion/{PorEntrarView.tsx,TableroProduccionPDF.tsx,TableroProduccionPage.tsx,OrdenTrabajoDetalleSheet.tsx,NuevoEquipoModal.tsx}`
+- `COORDINACION/REPORTES/TABLERO_P_REPORTE_ANTY.md`, `COORDINACION/EVIDENCIA/tablero_p_*.png`, `CHANGELOG_ANTIGRAVITY.md`  
+**Acciones manuales pendientes:**  
+- Orden de despliegue al aprobar PR/merge a `main`: 1) Ejecutar `supabase/migrations/20261208_01_tablero_etapa.sql` y `docs/tablero/verificacion_P.sql` en el SQL Editor de Supabase; 2) Rebuild de `remolques-api` en EasyPanel; 3) Rebuild de `remolques-web` en EasyPanel.
+
 ## 2026-12-04 - Bloque Áreas y avisos entre áreas (Ronda 2: D1–D3 y N1, N2, N4)
 **Herramienta:** Antigravity  
 **Tipo:** fix (D1: clave anti-duplicado única por evento real con `crypto.randomUUID()` en reactivar y cambio de cliente sin tocar las RPC de `20261127_01_equipos_gestion.sql`, probado con 2 ciclos cancelar→reactivar, reactivación doble con `ya_activa` y cambios de cliente A→B→A→B; D2: prueba de ruta verificando que terminar fase intermedia no avisa y solo la última fase avisa a Ventas y CxC; D3: migración `20261207_01_areas_avisos.sql` envuelta en `BEGIN; ... COMMIT;` y validada x2 en PG17 local con perfiles legados; N1: prueba de compra ya recibida sin aviso duplicado; N2: prueba de tope máximo 100 en `limite`; N4: error `aviso_otra_area` / 403 claro en `marcar_aviso_leido` y `mapearErrorAvisos`; 10/10 mutantes matados)  
