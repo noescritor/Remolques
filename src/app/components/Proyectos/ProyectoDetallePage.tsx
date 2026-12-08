@@ -62,6 +62,7 @@ import {
 } from './proyectosApi';
 import { ProyectoSelectorBuscable } from './ProyectoSelectorBuscable';
 import { ProyectoTareasTab } from './ProyectoTareasTab';
+import { ProyectoCostosTab } from './ProyectoCostosTab';
 
 const ETIQUETA_SITUACION_DET: Record<string, { texto: string; clase: string }> = {
   sin_equipos: { texto: 'Sin equipos', clase: 'bg-muted text-muted-foreground border-border' },
@@ -621,6 +622,11 @@ export function ProyectoDetallePage({ clientes = [] }: ProyectoDetallePageProps)
             <TabsTrigger value="bitacora" className="text-xs sm:text-sm whitespace-nowrap">
               Bitácora
             </TabsTrigger>
+            {permisos.puede_ver_costos && (
+              <TabsTrigger value="costos" className="text-xs sm:text-sm whitespace-nowrap">
+                Costos
+              </TabsTrigger>
+            )}
           </TabsList>
         </div>
 
@@ -1685,6 +1691,13 @@ export function ProyectoDetallePage({ clientes = [] }: ProyectoDetallePageProps)
             </>
           ) : null}
         </TabsContent>
+
+        {/* 9. COSTOS (solo propietario y admin; el API vuelve a validar el rol) */}
+        {permisos.puede_ver_costos && (
+          <TabsContent value="costos" className="mt-4">
+            {tabActiva === 'costos' && <ProyectoCostosTab proyectoId={proyecto.id} proyectoEstado={proyecto.estado} />}
+          </TabsContent>
+        )}
       </Tabs>
 
       {/* MODAL EDITAR PROYECTO */}

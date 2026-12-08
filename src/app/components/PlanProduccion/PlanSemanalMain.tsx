@@ -15,6 +15,7 @@ import {
 import { CuadriculaSemanal } from './CuadriculaSemanal';
 import { FormularioTareaModal } from './FormularioTareaModal';
 import { OperariosManager } from './OperariosManager';
+import { CapturaHorasModal } from './CapturaHorasModal';
 import { TrazabilidadProduccion } from './TrazabilidadProduccion';
 import { ImpresionPlanSemanal } from './ImpresionPlanSemanal';
 import { EstructuraManager } from './EstructuraManager';
@@ -61,6 +62,10 @@ export function PlanSemanalMain({
   // Catálogo de Operarios
   const [operarios, setOperarios] = useState<OperarioRef[]>([]);
   const [cargandoOperarios, setCargandoOperarios] = useState(false);
+
+  // Captura de horas por operario (se abre al terminar una tarea o desde su formulario)
+  const [tareaHorasId, setTareaHorasId] = useState<string | null>(null);
+  const tareaHoras = useMemo(() => tareas.find((t) => t.id === tareaHorasId) || null, [tareas, tareaHorasId]);
 
   // Estado del Modal de Tarea
   const [modalTareaAbierto, setModalTareaAbierto] = useState(false);
@@ -285,6 +290,7 @@ export function PlanSemanalMain({
 
       toast.success(`Estado de tarea actualizado a: ${nuevoEstado}`);
       await cargarTareasSemana();
+      if (nuevoEstado === 'terminada') setTareaHorasId(tareaId);
     } catch (err: any) {
       toast.error('Error al cambiar estado', { description: err.message });
       throw err;
@@ -465,6 +471,14 @@ export function PlanSemanalMain({
         onEliminar={handleEliminarTarea}
         onCambiarEstado={handleCambiarEstado}
         onCrearOperarioRapido={handleCrearOperarioRapido}
+        onCapturarHoras={(id) => setTareaHorasId(id)}
+      />
+
+      {/* Captura de horas reales por operario */}
+      <CapturaHorasModal
+        tarea={tareaHoras}
+        onCerrar={() => setTareaHorasId(null)}
+        onGuardado={cargarTareasSemana}
       />
 
       {/* Componente oculto visible solo al imprimir (window.print) */}

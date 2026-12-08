@@ -268,6 +268,8 @@ export interface Ajustes {
   nota_por_defecto: string;
   prefijo_folio: string;
   offset_folio: number;
+  // Jornada laboral en horas: tope de las horas estimadas por operario en el costo real de proyectos (por defecto 9)
+  jornada_horas?: number;
   // Información de la empresa
   nombre_empresa?: string;
   rfc?: string;

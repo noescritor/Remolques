@@ -90,6 +90,17 @@ import {
   obtenerReporteKilosAceroMotor,
 } from "./motor/acero_kilos.ts";
 import {
+  mapearErrorCostos,
+  obtenerCostosProyectoMotor,
+  listarCostosHoraMotor,
+  crearCostoHoraMotor,
+  eliminarCostoHoraMotor,
+  listarGastosMotor,
+  crearGastoMotor,
+  anularGastoMotor,
+  capturarHorasTareaMotor,
+} from "./motor/proyecto_costos.ts";
+import {
   PendientesCompletarError,
   obtenerPendientesCompletar,
 } from "./motor/pendientes_completar.ts";
@@ -6799,6 +6810,125 @@ app.get("/avisos/conteo", async (c) => {
   } catch (error: any) {
     const mapped = mapearErrorAvisos(error);
     return c.json({ error: mapped.message, codigo: mapped.codigo }, mapped.status as any);
+  }
+});
+
+// === PROYECTOS B2 — COSTOS ===
+// Solo propietario y admin ven costos, sueldos y margen (la validación vive en el motor, no en el front).
+// La captura de horas por operario es la excepción: no es dato sensible y la hace cualquier usuario.
+function responderErrorCostos(c: any, err: unknown) {
+  const mapped = mapearErrorCostos(err);
+  return c.json({ error: mapped.message, codigo: mapped.codigo }, mapped.status as any);
+}
+
+app.get("/proyectos/:id/costos", async (c) => {
+  try {
+    const data = await obtenerCostosProyectoMotor(getServiceClient(), {
+      orgId: c.get("organizacionId") as string,
+      usuarioId: (c.get("user") as any)?.id,
+      proyectoId: c.req.param("id"),
+    });
+    return c.json(data);
+  } catch (err) {
+    return responderErrorCostos(c, err);
+  }
+});
+
+app.get("/operarios/costos-hora", async (c) => {
+  try {
+    const data = await listarCostosHoraMotor(getServiceClient(), {
+      orgId: c.get("organizacionId") as string,
+      usuarioId: (c.get("user") as any)?.id,
+    });
+    return c.json(data);
+  } catch (err) {
+    return responderErrorCostos(c, err);
+  }
+});
+
+app.post("/operarios/:id/costos-hora", async (c) => {
+  try {
+    const body = await c.req.json().catch(() => ({}));
+    const data = await crearCostoHoraMotor(getServiceClient(), {
+      orgId: c.get("organizacionId") as string,
+      usuarioId: (c.get("user") as any)?.id,
+      operarioId: c.req.param("id"),
+      body,
+    });
+    return c.json(data, 201);
+  } catch (err) {
+    return responderErrorCostos(c, err);
+  }
+});
+
+app.delete("/operario-costos-hora/:id", async (c) => {
+  try {
+    const data = await eliminarCostoHoraMotor(getServiceClient(), {
+      orgId: c.get("organizacionId") as string,
+      usuarioId: (c.get("user") as any)?.id,
+      id: c.req.param("id"),
+    });
+    return c.json(data);
+  } catch (err) {
+    return responderErrorCostos(c, err);
+  }
+});
+
+app.get("/proyectos/:id/gastos", async (c) => {
+  try {
+    const data = await listarGastosMotor(getServiceClient(), {
+      orgId: c.get("organizacionId") as string,
+      usuarioId: (c.get("user") as any)?.id,
+      proyectoId: c.req.param("id"),
+    });
+    return c.json(data);
+  } catch (err) {
+    return responderErrorCostos(c, err);
+  }
+});
+
+app.post("/proyectos/:id/gastos", async (c) => {
+  try {
+    const body = await c.req.json().catch(() => ({}));
+    const data = await crearGastoMotor(getServiceClient(), {
+      orgId: c.get("organizacionId") as string,
+      usuarioId: (c.get("user") as any)?.id,
+      proyectoId: c.req.param("id"),
+      body,
+    });
+    return c.json(data, 201);
+  } catch (err) {
+    return responderErrorCostos(c, err);
+  }
+});
+
+app.put("/proyecto-gastos/:id/anular", async (c) => {
+  try {
+    const body = await c.req.json().catch(() => ({}));
+    const data = await anularGastoMotor(getServiceClient(), {
+      orgId: c.get("organizacionId") as string,
+      usuarioId: (c.get("user") as any)?.id,
+      gastoId: c.req.param("id"),
+      body,
+    });
+    return c.json(data);
+  } catch (err) {
+    return responderErrorCostos(c, err);
+  }
+});
+
+app.put("/produccion/tareas/:id/horas", async (c) => {
+  try {
+    const body = await c.req.json().catch(() => ({}));
+    const data = await capturarHorasTareaMotor(getServiceClient(), {
+      orgId: c.get("organizacionId") as string,
+      usuarioId: (c.get("user") as any)?.id,
+      tareaId: c.req.param("id"),
+      body,
+    });
+    return c.json(data);
+  } catch (err) {
+    return responderErrorCostos(c, err);
   }
 });
 

@@ -446,6 +446,7 @@ export async function obtenerPlanSemanal(
         cliente:clientes(nombre_razon_social)
       ),
       operarios_asig:plan_tarea_operarios(
+        horas,
         operario:operarios(id, nombre, puesto, telefono, activo)
       ),
       materiales:plan_tarea_materiales(
@@ -483,6 +484,12 @@ export async function obtenerPlanSemanal(
       operarios: (t.operarios_asig || [])
         .map((oa: any) => oa.operario)
         .filter(Boolean),
+      // B2: horas reales capturadas por operario (no es dato sensible)
+      horas_por_operario: Object.fromEntries(
+        (t.operarios_asig || [])
+          .filter((oa: any) => oa.operario?.id)
+          .map((oa: any) => [oa.operario.id, oa.horas === null || oa.horas === undefined ? null : Number(oa.horas)]),
+      ),
     }));
 
   return tareasFormateadas;
