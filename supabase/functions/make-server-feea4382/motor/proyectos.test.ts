@@ -57,7 +57,7 @@ const ESQUEMA_REAL: Record<string, Set<string>> = {
     "fecha_fin", "created_at", "linea_producto_id", "orden_relacionada_id",
     "fase_actual_id", "estado_kanban", "material_faltante", "fecha_compromiso",
     "etiqueta", "origen", "cancelada_el", "cancelada_por", "motivo_cancelacion",
-    "fecha_pedido", "proyecto_id",
+    "fecha_pedido", "proyecto_id", "etapa", "ingresada_el", "ingresada_por",
   ]),
   cotizaciones: new Set([
     "id", "folio", "cliente_id", "fecha", "validez_dias", "estado", "con_factura",
@@ -115,7 +115,20 @@ const ESQUEMA_REAL: Record<string, Set<string>> = {
   orden_despiece_entregas: new Set([
     "id", "organizacion_id", "orden_trabajo_id", "linea_id", "tipo", "cantidad",
     "operario_id", "operario_nombre", "entregado_por", "fecha", "hora", "motivo",
-    "anulada", "anulada_por", "anulada_en", "motivo_anulacion", "created_at",
+    "anulada", "anulada_por", "anulada_en", "motivo_anulacion", "created_at", "fase_produccion_id",
+  ]),
+  v_cobranza_cotizacion: new Set([
+    "cotizacion_id", "organizacion_id", "cliente_id", "folio", "estado",
+    "total", "cobrado", "saldo", "saldo_a_favor", "num_cobros", "ultimo_cobro_fecha",
+  ]),
+  v_plan_parcialidades_estado: new Set([
+    "parcialidad_id", "plan_id", "organizacion_id", "cotizacion_id", "orden_trabajo_id",
+    "numero", "fecha_vencimiento", "monto", "nota", "monto_cubierto", "monto_pendiente", "estatus",
+  ]),
+  proyecto_tareas: new Set([
+    "id", "organizacion_id", "proyecto_id", "orden_trabajo_id", "titulo", "descripcion",
+    "estado", "responsable_id", "fecha_limite", "posicion", "creado_por",
+    "created_at", "updated_at", "completada_en",
   ]),
   orden_calidad_inspecciones: new Set([
     "id", "organizacion_id", "orden_trabajo_id", "plantilla_id", "formato",

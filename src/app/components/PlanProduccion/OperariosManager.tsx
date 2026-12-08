@@ -23,6 +23,7 @@ import {
 import { UserPlus, Edit2, Search, Power, Phone, Briefcase } from 'lucide-react';
 import { toast } from 'sonner';
 import { OperarioRef, PlanTarea } from '../../utils/planProduccion';
+import { CeldaCostoHora, DialogCostoHora, useCostosHora } from './CostoHoraOperario';
 
 interface OperariosManagerProps {
   operarios: OperarioRef[];
@@ -48,6 +49,10 @@ export function OperariosManager({
   const [telefono, setTelefono] = useState('');
   const [notas, setNotas] = useState('');
   const [guardando, setGuardando] = useState(false);
+
+  // Costo por hora: solo lo entrega el API a administradores y propietarios
+  const { porOperario: costosPorOperario, puedeVer: puedeVerCostos, errorCarga: errorCostos, recargar: recargarCostos } = useCostosHora();
+  const [operarioCosto, setOperarioCosto] = useState<{ id: string; nombre: string } | null>(null);
 
   // Conteo de tareas por operario en la semana
   const tareasPorOperario = useMemo(() => {
@@ -185,6 +190,7 @@ export function OperariosManager({
                 <TableHead className="font-bold text-foreground">Teléfono</TableHead>
                 <TableHead className="font-bold text-foreground text-center">Estado</TableHead>
                 <TableHead className="font-bold text-foreground text-center">Tareas esta semana</TableHead>
+                {puedeVerCostos && <TableHead className="font-bold text-foreground">Costo/hora</TableHead>}
                 <TableHead className="font-bold text-foreground text-right">Acciones</TableHead>
               </TableRow>
             </TableHeader>
@@ -233,6 +239,15 @@ export function OperariosManager({
                         {numTareas}
                       </span>
                     </TableCell>
+                    {puedeVerCostos && (
+                      <TableCell className="py-2.5">
+                        <CeldaCostoHora
+                          historial={costosPorOperario.get(op.id)}
+                          nombre={op.nombre}
+                          onAbrir={() => setOperarioCosto({ id: op.id, nombre: op.nombre })}
+                        />
+                      </TableCell>
+                    )}
                     <TableCell className="text-right py-2.5">
                       <div className="flex items-center justify-end gap-1">
                         <Button
@@ -264,7 +279,7 @@ export function OperariosManager({
               })}
               {operariosFiltrados.length === 0 && (
                 <TableRow>
-                  <TableCell colSpan={6} className="text-center py-8 text-muted-foreground italic">
+                  <TableCell colSpan={puedeVerCostos ? 7 : 6} className="text-center py-8 text-muted-foreground italic">
                     {cargando ? 'Cargando operarios...' : 'No se encontraron operarios registrados'}
                   </TableCell>
                 </TableRow>
@@ -273,6 +288,20 @@ export function OperariosManager({
           </Table>
         </div>
       </Card>
+
+      {errorCostos && (
+        <div className="text-xs text-destructive flex items-center gap-1.5" role="alert">{errorCostos}</div>
+      )}
+
+      {/* Costo por hora (solo admin y propietario) */}
+      {puedeVerCostos && (
+        <DialogCostoHora
+          operario={operarioCosto}
+          historial={operarioCosto ? costosPorOperario.get(operarioCosto.id) || [] : []}
+          onCerrar={() => setOperarioCosto(null)}
+          onCambio={recargarCostos}
+        />
+      )}
 
       {/* Modal Alta / Edición de Operario */}
       <Dialog open={modalAbierto} onOpenChange={setModalAbierto}>

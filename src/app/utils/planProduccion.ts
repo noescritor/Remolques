@@ -34,6 +34,8 @@ export interface PlanTarea {
   fin_real?: string | null;
   material_faltante?: boolean;
   operarios?: (OperarioRef | string)[];
+  /** Horas reales capturadas por operario (operario_id -> horas); null si aún no se captura. */
+  horas_por_operario?: Record<string, number | null>;
   materiales?: MaterialItem[];
   frente?: { id: string; nombre: string; area_id: string };
   orden_trabajo?: { id: string; nomenclatura_id?: string; modelo?: string; cliente?: { nombre?: string } };
@@ -427,4 +429,22 @@ export function puedeCambiarEstado(
     motivo,
     fijaTiempos: { fijarInicio, fijarFin },
   };
+}
+
+/**
+ * Horas sugeridas por operario al terminar una tarea: fin_real - inicio_real topadas a la jornada
+ * y redondeadas a 0.25 h. Devuelve null si no hay tiempos válidos (la persona las captura a mano).
+ */
+export function sugerirHorasOperario(
+  inicioReal: string | null | undefined,
+  finReal: string | null | undefined,
+  jornadaHoras = 9,
+): number | null {
+  if (!inicioReal || !finReal) return null;
+  const ms = new Date(finReal).getTime() - new Date(inicioReal).getTime();
+  if (!Number.isFinite(ms) || ms <= 0) return null;
+  const jornada = jornadaHoras > 0 && jornadaHoras <= 24 ? jornadaHoras : 9;
+  const horas = Math.min(ms / 3_600_000, jornada);
+  const redondeada = Math.round(horas * 4) / 4;
+  return redondeada > 0 ? redondeada : null;
 }

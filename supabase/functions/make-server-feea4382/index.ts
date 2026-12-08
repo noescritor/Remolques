@@ -90,6 +90,17 @@ import {
   obtenerReporteKilosAceroMotor,
 } from "./motor/acero_kilos.ts";
 import {
+  mapearErrorCostos,
+  obtenerCostosProyectoMotor,
+  listarCostosHoraMotor,
+  crearCostoHoraMotor,
+  eliminarCostoHoraMotor,
+  listarGastosMotor,
+  crearGastoMotor,
+  anularGastoMotor,
+  capturarHorasTareaMotor,
+} from "./motor/proyecto_costos.ts";
+import {
   PendientesCompletarError,
   obtenerPendientesCompletar,
 } from "./motor/pendientes_completar.ts";
@@ -307,6 +318,14 @@ import {
   registrarFacturaClienteMotor,
   cancelarFacturaClienteMotor,
 } from "./motor/proyectos.ts";
+import {
+  listarTareasProyectoMotor,
+  crearTareaProyectoMotor,
+  actualizarTareaProyectoMotor,
+  moverTareaProyectoMotor,
+  eliminarTareaProyectoMotor,
+  agregarTareasPlantillaMotor,
+} from "./motor/proyecto_tareas.ts";
 
 import { Cliente, Cotizacion, ItemCotizacion, Producto, EstadoCotizacion, Ajustes, Pago, Plantilla } from "../../../src/app/types/index.ts";
 
@@ -6439,6 +6458,9 @@ app.get("/proyectos", async (c) => {
       cliente_id: c.req.query("cliente_id") || undefined,
       origen: c.req.query("origen") || undefined,
       busqueda: c.req.query("busqueda") || undefined,
+      situacion: c.req.query("situacion") || undefined,
+      atrasado: c.req.query("atrasado") === "1" || c.req.query("atrasado") === "true",
+      con_saldo: c.req.query("con_saldo") === "1" || c.req.query("con_saldo") === "true",
       pagina: c.req.query("pagina") ? Number(c.req.query("pagina")) : 1,
       limite: c.req.query("limite") ? Number(c.req.query("limite")) : 50,
       incluir_fusionados: c.req.query("incluir_fusionados") === "true",
@@ -6655,6 +6677,102 @@ app.put("/proyecto-facturas-cliente/:id/cancelar", async (c) => {
   }
 });
 
+// ─── Tareas administrativas por proyecto (Proyectos B1) ─────────────────────
+app.get("/proyectos/:id/tareas", async (c) => {
+  try {
+    const supabase = (c as any).get("supabase") as any;
+    const serviceClient = getServiceClient();
+    const orgId = (c as any).get("organizacionId") as string;
+    void supabase;
+
+    const id = c.req.param("id");
+    const res = await listarTareasProyectoMotor(serviceClient, orgId, id);
+    return c.json(res);
+  } catch (err: any) {
+    return responderErrorProyecto(c, err, "GET /proyectos/:id/tareas");
+  }
+});
+
+app.post("/proyectos/:id/tareas", async (c) => {
+  try {
+    const supabase = (c as any).get("supabase") as any;
+    const serviceClient = getServiceClient();
+    const orgId = (c as any).get("organizacionId") as string;
+    const userId = (c as any).get("user")?.id || null;
+    void supabase;
+
+    const id = c.req.param("id");
+    const payload = await c.req.json();
+    const tarea = await crearTareaProyectoMotor(serviceClient, orgId, id, userId, payload);
+    return c.json(tarea, 201);
+  } catch (err: any) {
+    return responderErrorProyecto(c, err, "POST /proyectos/:id/tareas");
+  }
+});
+
+app.post("/proyectos/:id/tareas/plantilla", async (c) => {
+  try {
+    const supabase = (c as any).get("supabase") as any;
+    const serviceClient = getServiceClient();
+    const orgId = (c as any).get("organizacionId") as string;
+    const userId = (c as any).get("user")?.id || null;
+    void supabase;
+
+    const id = c.req.param("id");
+    const res = await agregarTareasPlantillaMotor(serviceClient, orgId, id, userId);
+    return c.json(res, 201);
+  } catch (err: any) {
+    return responderErrorProyecto(c, err, "POST /proyectos/:id/tareas/plantilla");
+  }
+});
+
+app.put("/proyecto-tareas/:id", async (c) => {
+  try {
+    const supabase = (c as any).get("supabase") as any;
+    const serviceClient = getServiceClient();
+    const orgId = (c as any).get("organizacionId") as string;
+    void supabase;
+
+    const id = c.req.param("id");
+    const payload = await c.req.json();
+    const tarea = await actualizarTareaProyectoMotor(serviceClient, orgId, id, payload);
+    return c.json(tarea);
+  } catch (err: any) {
+    return responderErrorProyecto(c, err, "PUT /proyecto-tareas/:id");
+  }
+});
+
+app.put("/proyecto-tareas/:id/mover", async (c) => {
+  try {
+    const supabase = (c as any).get("supabase") as any;
+    const serviceClient = getServiceClient();
+    const orgId = (c as any).get("organizacionId") as string;
+    void supabase;
+
+    const id = c.req.param("id");
+    const payload = await c.req.json();
+    const tarea = await moverTareaProyectoMotor(serviceClient, orgId, id, payload);
+    return c.json(tarea);
+  } catch (err: any) {
+    return responderErrorProyecto(c, err, "PUT /proyecto-tareas/:id/mover");
+  }
+});
+
+app.delete("/proyecto-tareas/:id", async (c) => {
+  try {
+    const supabase = (c as any).get("supabase") as any;
+    const serviceClient = getServiceClient();
+    const orgId = (c as any).get("organizacionId") as string;
+    void supabase;
+
+    const id = c.req.param("id");
+    const res = await eliminarTareaProyectoMotor(serviceClient, orgId, id);
+    return c.json(res);
+  } catch (err: any) {
+    return responderErrorProyecto(c, err, "DELETE /proyecto-tareas/:id");
+  }
+});
+
 // ─── Pendientes por completar (solo lectura, paginado >1000 filas) ──────────
 app.get("/pendientes-completar", async (c) => {
   try {
@@ -6692,6 +6810,125 @@ app.get("/avisos/conteo", async (c) => {
   } catch (error: any) {
     const mapped = mapearErrorAvisos(error);
     return c.json({ error: mapped.message, codigo: mapped.codigo }, mapped.status as any);
+  }
+});
+
+// === PROYECTOS B2 — COSTOS ===
+// Solo propietario y admin ven costos, sueldos y margen (la validación vive en el motor, no en el front).
+// La captura de horas por operario es la excepción: no es dato sensible y la hace cualquier usuario.
+function responderErrorCostos(c: any, err: unknown) {
+  const mapped = mapearErrorCostos(err);
+  return c.json({ error: mapped.message, codigo: mapped.codigo }, mapped.status as any);
+}
+
+app.get("/proyectos/:id/costos", async (c) => {
+  try {
+    const data = await obtenerCostosProyectoMotor(getServiceClient(), {
+      orgId: c.get("organizacionId") as string,
+      usuarioId: (c.get("user") as any)?.id,
+      proyectoId: c.req.param("id"),
+    });
+    return c.json(data);
+  } catch (err) {
+    return responderErrorCostos(c, err);
+  }
+});
+
+app.get("/operarios/costos-hora", async (c) => {
+  try {
+    const data = await listarCostosHoraMotor(getServiceClient(), {
+      orgId: c.get("organizacionId") as string,
+      usuarioId: (c.get("user") as any)?.id,
+    });
+    return c.json(data);
+  } catch (err) {
+    return responderErrorCostos(c, err);
+  }
+});
+
+app.post("/operarios/:id/costos-hora", async (c) => {
+  try {
+    const body = await c.req.json().catch(() => ({}));
+    const data = await crearCostoHoraMotor(getServiceClient(), {
+      orgId: c.get("organizacionId") as string,
+      usuarioId: (c.get("user") as any)?.id,
+      operarioId: c.req.param("id"),
+      body,
+    });
+    return c.json(data, 201);
+  } catch (err) {
+    return responderErrorCostos(c, err);
+  }
+});
+
+app.delete("/operario-costos-hora/:id", async (c) => {
+  try {
+    const data = await eliminarCostoHoraMotor(getServiceClient(), {
+      orgId: c.get("organizacionId") as string,
+      usuarioId: (c.get("user") as any)?.id,
+      id: c.req.param("id"),
+    });
+    return c.json(data);
+  } catch (err) {
+    return responderErrorCostos(c, err);
+  }
+});
+
+app.get("/proyectos/:id/gastos", async (c) => {
+  try {
+    const data = await listarGastosMotor(getServiceClient(), {
+      orgId: c.get("organizacionId") as string,
+      usuarioId: (c.get("user") as any)?.id,
+      proyectoId: c.req.param("id"),
+    });
+    return c.json(data);
+  } catch (err) {
+    return responderErrorCostos(c, err);
+  }
+});
+
+app.post("/proyectos/:id/gastos", async (c) => {
+  try {
+    const body = await c.req.json().catch(() => ({}));
+    const data = await crearGastoMotor(getServiceClient(), {
+      orgId: c.get("organizacionId") as string,
+      usuarioId: (c.get("user") as any)?.id,
+      proyectoId: c.req.param("id"),
+      body,
+    });
+    return c.json(data, 201);
+  } catch (err) {
+    return responderErrorCostos(c, err);
+  }
+});
+
+app.put("/proyecto-gastos/:id/anular", async (c) => {
+  try {
+    const body = await c.req.json().catch(() => ({}));
+    const data = await anularGastoMotor(getServiceClient(), {
+      orgId: c.get("organizacionId") as string,
+      usuarioId: (c.get("user") as any)?.id,
+      gastoId: c.req.param("id"),
+      body,
+    });
+    return c.json(data);
+  } catch (err) {
+    return responderErrorCostos(c, err);
+  }
+});
+
+app.put("/produccion/tareas/:id/horas", async (c) => {
+  try {
+    const body = await c.req.json().catch(() => ({}));
+    const data = await capturarHorasTareaMotor(getServiceClient(), {
+      orgId: c.get("organizacionId") as string,
+      usuarioId: (c.get("user") as any)?.id,
+      tareaId: c.req.param("id"),
+      body,
+    });
+    return c.json(data);
+  } catch (err) {
+    return responderErrorCostos(c, err);
   }
 });
 

@@ -68,6 +68,8 @@ interface FormularioTareaModalProps {
   onEliminar?: (tareaId: string) => Promise<void>;
   onCambiarEstado?: (tareaId: string, nuevoEstado: EstadoPlanTarea, confirmarReapertura?: boolean) => Promise<void>;
   onCrearOperarioRapido?: (nombre: string, puesto?: string) => Promise<OperarioRef | null>;
+  /** B2: abre la captura de horas reales por operario de esta tarea */
+  onCapturarHoras?: (tareaId: string) => void;
 }
 
 const SUGERENCIAS_MOVILIDAD = ['Montacargas', 'Grúa', 'Camión', 'Patín', 'Plataforma', 'Camioneta'];
@@ -114,6 +116,7 @@ export function FormularioTareaModal({
   onGuardar,
   onEliminar,
   onCambiarEstado,
+  onCapturarHoras,
   onCrearOperarioRapido,
 }: FormularioTareaModalProps) {
   const [fecha, setFecha] = useState('');
@@ -1012,6 +1015,12 @@ export function FormularioTareaModal({
                     </span>
                   )}
                 </div>
+              )}
+
+              {tarea && onCapturarHoras && (estadoActual === 'en_proceso' || estadoActual === 'pausada' || estadoActual === 'terminada') && (tarea.operarios || []).length > 0 && (
+                <Button type="button" variant="outline" size="sm" className="h-7 text-xs gap-1.5" onClick={() => onCapturarHoras(tarea.id)}>
+                  <Clock className="w-3.5 h-3.5" /> Capturar horas por operario
+                </Button>
               )}
             </div>
 

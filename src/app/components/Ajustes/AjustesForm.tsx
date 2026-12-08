@@ -136,6 +136,18 @@ export function AjustesForm({ ajustes, onActualizarAjustes }: AjustesFormProps) 
     setFormData(ajustes);
   }, [ajustes]);
 
+  // Texto crudo de la plantilla de tareas: se guarda tal cual para poder escribir renglones nuevos;
+  // la lista limpia (sin vacíos) se calcula en cada cambio.
+  const textoPlantilla = (lista?: string[]) =>
+    (lista && lista.length > 0
+      ? lista
+      : ['Confirmar anticipo', 'Pedir ejes y rines', 'Enviar planos al cliente', 'Trámite de placas', 'Agendar entrega']
+    ).join('\n');
+  const [plantillaTexto, setPlantillaTexto] = useState(() => textoPlantilla(ajustes.proyecto_tareas_plantilla));
+  useEffect(() => {
+    setPlantillaTexto(textoPlantilla(ajustes.proyecto_tareas_plantilla));
+  }, [ajustes]);
+
   const validarFormulario = (): string[] => {
     const errores = [];
     
@@ -149,6 +161,10 @@ export function AjustesForm({ ajustes, onActualizarAjustes }: AjustesFormProps) 
     
     if (formData.offset_folio < 1) {
       errores.push('El offset de folio debe ser al menos 1');
+    }
+
+    if (formData.jornada_horas !== undefined && (formData.jornada_horas < 1 || formData.jornada_horas > 24)) {
+      errores.push('La jornada laboral debe estar entre 1 y 24 horas');
     }
 
     const rfcTrim = (formData.rfc || '').trim().toUpperCase();
@@ -324,6 +340,22 @@ export function AjustesForm({ ajustes, onActualizarAjustes }: AjustesFormProps) 
               />
               <p className="text-sm text-gray-500 mt-1">
                 Número inicial para la numeración consecutiva
+              </p>
+            </div>
+
+            <div>
+              <Label>Jornada laboral (horas)</Label>
+              <Input
+                type="number"
+                value={formData.jornada_horas ?? 9}
+                onChange={(e) => setFormData(prev => ({ ...prev, jornada_horas: parseFloat(e.target.value) || 9 }))}
+                min="1"
+                max="24"
+                step="0.5"
+                placeholder="9"
+              />
+              <p className="text-sm text-gray-500 mt-1">
+                Tope de las horas que se estiman por operario en una tarea cuando no se capturaron (costo real de proyectos)
               </p>
             </div>
           </div>
@@ -983,6 +1015,38 @@ export function AjustesForm({ ajustes, onActualizarAjustes }: AjustesFormProps) 
               <p>• {formData.resumen_servicios?.setup_completo || 'Incluye setup completo'}</p>
             </div>
           </div>
+        </CardContent>
+      </Card>
+
+      <Card className="bg-card border-border">
+        <CardHeader>
+          <CardTitle className="text-foreground">Plantilla de tareas de proyectos</CardTitle>
+          <CardDescription>
+            Títulos (uno por línea) que se agregan al presionar &quot;Agregar tareas de plantilla&quot; dentro de un proyecto.
+          </CardDescription>
+        </CardHeader>
+        <CardContent className="space-y-2">
+          <Label htmlFor="plantilla-tareas-proyecto">Tareas por defecto (una por línea)</Label>
+          <Textarea
+            id="plantilla-tareas-proyecto"
+            rows={6}
+            value={plantillaTexto}
+            onChange={(e) => {
+              setPlantillaTexto(e.target.value);
+              const lineas = e.target.value
+                .split('\n')
+                .map((l) => l.trim())
+                .filter((l) => l.length > 0);
+              setFormData((prev) => ({
+                ...prev,
+                proyecto_tareas_plantilla: lineas,
+              }));
+            }}
+            placeholder="Confirmar anticipo&#10;Pedir ejes y rines&#10;Enviar planos al cliente&#10;Trámite de placas&#10;Agendar entrega"
+          />
+          <p className="text-xs text-muted-foreground">
+            Si presionas dos veces &quot;Agregar tareas de plantilla&quot; en un proyecto, no se duplican las tareas que siguen abiertas.
+          </p>
         </CardContent>
       </Card>
 

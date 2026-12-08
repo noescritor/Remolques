@@ -31,7 +31,45 @@ import {
   SelectTrigger,
   SelectValue,
 } from '../ui/select';
-import { proyectosApi, ProyectoResumenItem } from './proyectosApi';
+import { CobranzaMonedaResumen, CobranzaProyectoResumen, proyectosApi, ProyectoResumenItem } from './proyectosApi';
+
+const ETIQUETA_SITUACION: Record<string, { texto: string; clase: string }> = {
+  sin_equipos: {
+    texto: 'Sin equipos',
+    clase: 'bg-muted text-muted-foreground border-border',
+  },
+  por_iniciar: {
+    texto: 'Por iniciar',
+    clase: 'bg-amber-500/10 text-amber-700 dark:text-amber-400 border-amber-500/30',
+  },
+  en_produccion: {
+    texto: 'En producción',
+    clase: 'bg-violet-500/10 text-violet-700 dark:text-violet-300 border-violet-500/30',
+  },
+  terminado: {
+    texto: 'Terminado',
+    clase: 'bg-emerald-500/10 text-emerald-700 dark:text-emerald-400 border-emerald-500/30',
+  },
+};
+
+function formatearMonedaLista(n: number | null | undefined, moneda = 'MXN'): string {
+  const num = Number(n ?? 0);
+  if (!Number.isFinite(num)) return '$0.00';
+  return num.toLocaleString('es-MX', { style: 'currency', currency: moneda === 'USD' ? 'USD' : 'MXN' });
+}
+
+function extraerResumenesCobranza(cob?: CobranzaProyectoResumen | null): CobranzaMonedaResumen[] {
+  if (!cob || typeof cob !== 'object') return [];
+  if ('moneda' in cob && typeof (cob as any).moneda === 'string') {
+    return [cob as CobranzaMonedaResumen];
+  }
+  const lista: CobranzaMonedaResumen[] = [];
+  for (const [k, v] of Object.entries(cob)) {
+    if (k === 'alertas' || !v || typeof v !== 'object' || Array.isArray(v)) continue;
+    lista.push(v as CobranzaMonedaResumen);
+  }
+  return lista;
+}
 
 interface ProyectosPageProps {
   clientes?: Array<{ id: string; nombre_razon_social?: string; nombre?: string; nombre_contacto?: string }>;
@@ -79,6 +117,9 @@ export function ProyectosPage({ clientes = [] }: ProyectosPageProps) {
   const [estado, setEstado] = useState('activo');
   const [origen, setOrigen] = useState('todos');
   const [clienteId, setClienteId] = useState('todos');
+  const [situacion, setSituacion] = useState('todas');
+  const [soloAtrasados, setSoloAtrasados] = useState(false);
+  const [soloConSaldo, setSoloConSaldo] = useState(false);
 
   // Modal nuevo proyecto
   const [modalNuevo, setModalNuevo] = useState(false);
@@ -96,6 +137,9 @@ export function ProyectosPage({ clientes = [] }: ProyectosPageProps) {
         estado: estado === 'todos' ? undefined : estado,
         origen: origen === 'todos' ? undefined : origen,
         cliente_id: clienteId === 'todos' ? undefined : clienteId,
+        situacion: situacion === 'todas' ? undefined : situacion,
+        atrasado: soloAtrasados || undefined,
+        con_saldo: soloConSaldo || undefined,
         busqueda: busquedaAplicada || undefined,
         pagina,
         limite: 30,
@@ -109,7 +153,7 @@ export function ProyectosPage({ clientes = [] }: ProyectosPageProps) {
     } finally {
       setCargando(false);
     }
-  }, [estado, origen, clienteId, busquedaAplicada, pagina]);
+  }, [estado, origen, clienteId, situacion, soloAtrasados, soloConSaldo, busquedaAplicada, pagina]);
 
   useEffect(() => {
     cargar();
@@ -190,7 +234,7 @@ export function ProyectosPage({ clientes = [] }: ProyectosPageProps) {
           </Button>
         </form>
 
-        <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2">
           <Select
             value={estado}
             onValueChange={(v) => {
@@ -207,6 +251,25 @@ export function ProyectosPage({ clientes = [] }: ProyectosPageProps) {
               <SelectItem value="cancelado">Estado: Cancelados</SelectItem>
               <SelectItem value="fusionado">Estado: Fusionados</SelectItem>
               <SelectItem value="todos">Estado: Todos</SelectItem>
+            </SelectContent>
+          </Select>
+
+          <Select
+            value={situacion}
+            onValueChange={(v) => {
+              setSituacion(v);
+              setPagina(1);
+            }}
+          >
+            <SelectTrigger className="h-9 text-xs">
+              <SelectValue placeholder="Situación" />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectItem value="todas">Situación: Todas</SelectItem>
+              <SelectItem value="sin_equipos">Sin equipos</SelectItem>
+              <SelectItem value="por_iniciar">Por iniciar</SelectItem>
+              <SelectItem value="en_produccion">En producción</SelectItem>
+              <SelectItem value="terminado">Terminado</SelectItem>
             </SelectContent>
           </Select>
 
@@ -249,6 +312,33 @@ export function ProyectosPage({ clientes = [] }: ProyectosPageProps) {
             </SelectContent>
           </Select>
         </div>
+
+        <div className="flex flex-wrap items-center gap-2">
+          <Button
+            type="button"
+            size="sm"
+            variant={soloAtrasados ? 'default' : 'outline'}
+            className="h-7 text-xs"
+            onClick={() => {
+              setSoloAtrasados((v) => !v);
+              setPagina(1);
+            }}
+          >
+            Solo atrasados
+          </Button>
+          <Button
+            type="button"
+            size="sm"
+            variant={soloConSaldo ? 'default' : 'outline'}
+            className="h-7 text-xs"
+            onClick={() => {
+              setSoloConSaldo((v) => !v);
+              setPagina(1);
+            }}
+          >
+            Con saldo pendiente
+          </Button>
+        </div>
       </div>
 
       {/* Estado de error */}
@@ -287,34 +377,85 @@ export function ProyectosPage({ clientes = [] }: ProyectosPageProps) {
           <div className="grid grid-cols-1 gap-3 md:hidden">
             {items.map((p) => {
               const est = ETIQUETA_ESTADO[p.estado] || { texto: p.estado, clase: 'bg-muted text-foreground border-border' };
+              const seg = p.seguimiento;
+              const sitInfo = seg ? ETIQUETA_SITUACION[seg.situacion] : null;
+              const cobs = extraerResumenesCobranza(p.cobranza);
               return (
                 <button
                   key={p.id}
                   type="button"
                   onClick={() => navigate(`/proyectos/${p.id}`)}
-                  className="text-left rounded-xl border border-border bg-card p-4 space-y-2 hover:border-primary/40 transition-colors w-full"
+                  className="text-left rounded-xl border border-border bg-card p-4 space-y-2.5 hover:border-primary/40 transition-colors w-full min-w-0"
                 >
-                  <div className="flex items-center justify-between gap-2">
+                  <div className="flex items-center justify-between gap-2 flex-wrap">
                     <span className="font-mono text-xs font-semibold text-primary">{p.folio}</span>
-                    <Badge variant="outline" className={`text-[11px] ${est.clase}`}>
-                      {est.texto}
-                    </Badge>
+                    <div className="flex items-center gap-1.5 flex-wrap">
+                      {sitInfo && (
+                        <Badge variant="outline" className={`text-[10px] ${sitInfo.clase}`}>
+                          {sitInfo.texto}
+                        </Badge>
+                      )}
+                      <Badge variant="outline" className={`text-[10px] ${est.clase}`}>
+                        {est.texto}
+                      </Badge>
+                    </div>
                   </div>
                   <div className="font-semibold text-sm text-foreground break-words">{p.nombre}</div>
                   <div className="text-xs text-muted-foreground truncate">
                     Cliente: {p.cliente_nombre || 'Sin cliente'}
                   </div>
-                  <div className="flex flex-wrap gap-2 pt-1 text-[11px] text-muted-foreground">
-                    <span>Equipos: <strong className="text-foreground">{p.conteos.equipos}</strong></span>
-                    <span>Cotiz.: <strong className="text-foreground">{p.conteos.cotizaciones}</strong></span>
-                    <span>Compras: <strong className="text-foreground">{p.conteos.compras}</strong></span>
-                    <span>Fact. cliente: <strong className="text-foreground">{p.conteos.facturas_cliente}</strong></span>
-                    <span>
-                      Almacén:{' '}
-                      <strong className="text-foreground">
-                        {p.avance_almacen.porcentaje !== null ? `${p.avance_almacen.porcentaje}%` : '—'}
+
+                  {/* Barra de avance de producción */}
+                  {seg && (
+                    <div className="space-y-1">
+                      <div className="flex items-center justify-between text-[11px]">
+                        <span className="text-muted-foreground">Avance producción</span>
+                        <span className="font-mono font-semibold text-foreground">
+                          {seg.avance_produccion.porcentaje !== null ? `${seg.avance_produccion.porcentaje}%` : '—'}
+                        </span>
+                      </div>
+                      <div className="h-1.5 w-full rounded-full bg-muted overflow-hidden">
+                        <div
+                          className="h-full bg-primary transition-all"
+                          style={{ width: `${seg.avance_produccion.porcentaje ?? 0}%` }}
+                        />
+                      </div>
+                    </div>
+                  )}
+
+                  <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] pt-0.5">
+                    <div className="text-muted-foreground">
+                      Compromiso:{' '}
+                      <strong className={seg?.atrasado ? 'text-destructive' : 'text-foreground'}>
+                        {seg?.fecha_compromiso || '—'}
                       </strong>
-                    </span>
+                      {seg?.atrasado && (
+                        <span className="ml-1.5 inline-flex items-center px-1.5 py-0.5 rounded bg-destructive/10 text-destructive font-semibold text-[10px]">
+                          Atrasado
+                        </span>
+                      )}
+                    </div>
+                    <div className="text-muted-foreground">
+                      Saldo:{' '}
+                      <strong className="font-mono text-foreground">
+                        {cobs.length > 0
+                          ? cobs.map((c) => `${formatearMonedaLista(c.saldo, c.moneda)}${cobs.length > 1 ? ` ${c.moneda}` : ''}`).join(' / ')
+                          : '—'}
+                      </strong>
+                    </div>
+                  </div>
+
+                  <div className="flex flex-wrap gap-2 pt-1 border-t border-border/50 text-[11px] text-muted-foreground">
+                    <span>Equipos: <strong className="text-foreground">{p.conteos.equipos}</strong></span>
+                    <span>Almacén: <strong className="text-foreground">{p.avance_almacen.porcentaje !== null ? `${p.avance_almacen.porcentaje}%` : '—'}</strong></span>
+                    {p.tareas_resumen && (
+                      <span>
+                        Tareas: <strong className="text-foreground">{p.tareas_resumen.abiertas}</strong>
+                        {p.tareas_resumen.vencidas > 0 && (
+                          <span className="text-destructive font-semibold ml-1">({p.tareas_resumen.vencidas} venc.)</span>
+                        )}
+                      </span>
+                    )}
                   </div>
                 </button>
               );
@@ -326,53 +467,132 @@ export function ProyectosPage({ clientes = [] }: ProyectosPageProps) {
             <table className="w-full text-sm">
               <thead className="bg-muted/50 border-b border-border text-xs text-muted-foreground">
                 <tr>
-                  <th className="text-left px-4 py-3 font-medium">Folio</th>
-                  <th className="text-left px-4 py-3 font-medium">Proyecto</th>
-                  <th className="text-left px-4 py-3 font-medium">Cliente</th>
-                  <th className="text-left px-4 py-3 font-medium">Estado</th>
-                  <th className="text-left px-4 py-3 font-medium">Origen</th>
+                  <th className="text-left px-3 py-3 font-medium">Folio</th>
+                  <th className="text-left px-3 py-3 font-medium">Proyecto</th>
+                  <th className="text-left px-3 py-3 font-medium">Cliente</th>
+                  <th className="text-left px-3 py-3 font-medium">Situación</th>
+                  <th className="text-left px-3 py-3 font-medium">Avance</th>
+                  <th className="text-left px-3 py-3 font-medium">Compromiso</th>
+                  <th className="text-right px-3 py-3 font-medium">Saldo</th>
                   <th className="text-center px-3 py-3 font-medium">Equipos</th>
-                  <th className="text-center px-3 py-3 font-medium">Cotiz.</th>
-                  <th className="text-center px-3 py-3 font-medium">Compras</th>
-                  <th className="text-center px-3 py-3 font-medium">Fact. Cli.</th>
+                  <th className="text-center px-3 py-3 font-medium">Tareas</th>
                   <th className="text-center px-3 py-3 font-medium">Almacén</th>
+                  <th className="text-left px-3 py-3 font-medium">Estado</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-border">
                 {items.map((p) => {
                   const est = ETIQUETA_ESTADO[p.estado] || { texto: p.estado, clase: 'bg-muted text-foreground border-border' };
+                  const seg = p.seguimiento;
+                  const sitInfo = seg ? ETIQUETA_SITUACION[seg.situacion] : null;
+                  const cobs = extraerResumenesCobranza(p.cobranza);
                   return (
                     <tr
                       key={p.id}
                       onClick={() => navigate(`/proyectos/${p.id}`)}
                       className="hover:bg-muted/40 cursor-pointer transition-colors"
                     >
-                      <td className="px-4 py-3 font-mono text-xs font-semibold text-primary whitespace-nowrap">
+                      <td className="px-3 py-3 font-mono text-xs font-semibold text-primary whitespace-nowrap">
                         {p.folio}
                       </td>
-                      <td className="px-4 py-3">
+                      <td className="px-3 py-3">
                         <div className="font-medium text-foreground">{p.nombre}</div>
-                        {p.fecha_pedido && (
-                          <div className="text-xs text-muted-foreground">Pedido: {p.fecha_pedido}</div>
-                        )}
+                        <div className="text-[11px] text-muted-foreground">
+                          {ETIQUETA_ORIGEN[p.origen] || p.origen}
+                          {p.fecha_pedido ? ` · Pedido: ${p.fecha_pedido}` : ''}
+                        </div>
                       </td>
-                      <td className="px-4 py-3 text-xs text-foreground">
+                      <td className="px-3 py-3 text-xs text-foreground">
                         {p.cliente_nombre || <span className="text-muted-foreground">Sin cliente</span>}
                       </td>
-                      <td className="px-4 py-3">
+                      <td className="px-3 py-3 whitespace-nowrap">
+                        {sitInfo ? (
+                          <Badge variant="outline" className={`text-[11px] ${sitInfo.clase}`}>
+                            {sitInfo.texto}
+                          </Badge>
+                        ) : (
+                          <span className="text-xs text-muted-foreground">—</span>
+                        )}
+                      </td>
+                      <td className="px-3 py-3 min-w-[115px]">
+                        {seg ? (
+                          <div className="space-y-1">
+                            <div className="flex items-center justify-between text-[11px]">
+                              <span className="font-mono font-semibold text-foreground">
+                                {seg.avance_produccion.porcentaje !== null ? `${seg.avance_produccion.porcentaje}%` : '—'}
+                              </span>
+                              {seg.avance_produccion.fases_totales > 0 && (
+                                <span className="text-[10px] text-muted-foreground">
+                                  {seg.avance_produccion.fases_terminadas}/{seg.avance_produccion.fases_totales}
+                                </span>
+                              )}
+                            </div>
+                            <div className="h-1.5 w-full rounded-full bg-muted overflow-hidden">
+                              <div
+                                className="h-full bg-primary transition-all"
+                                style={{ width: `${seg.avance_produccion.porcentaje ?? 0}%` }}
+                              />
+                            </div>
+                          </div>
+                        ) : (
+                          <span className="text-xs text-muted-foreground">—</span>
+                        )}
+                      </td>
+                      <td className="px-3 py-3 whitespace-nowrap text-xs">
+                        {seg?.fecha_compromiso ? (
+                          <div className="flex flex-col gap-0.5">
+                            <span className={seg.atrasado ? 'font-semibold text-destructive' : 'text-foreground'}>
+                              {seg.fecha_compromiso}
+                            </span>
+                            {seg.atrasado && (
+                              <span className="inline-flex w-fit items-center px-1.5 py-0.5 rounded bg-destructive/10 text-destructive font-semibold text-[10px]">
+                                Atrasado
+                              </span>
+                            )}
+                          </div>
+                        ) : (
+                          <span className="text-muted-foreground">—</span>
+                        )}
+                      </td>
+                      <td className="px-3 py-3 text-right font-mono text-xs whitespace-nowrap">
+                        {cobs.length > 0 ? (
+                          <div className="space-y-0.5">
+                            {cobs.map((c) => (
+                              <div
+                                key={c.moneda}
+                                className={c.saldo > 0.005 ? 'font-semibold text-foreground' : 'text-muted-foreground'}
+                              >
+                                {formatearMonedaLista(c.saldo, c.moneda)}
+                                {cobs.length > 1 ? ` ${c.moneda}` : ''}
+                              </div>
+                            ))}
+                          </div>
+                        ) : (
+                          <span className="text-muted-foreground">—</span>
+                        )}
+                      </td>
+                      <td className="px-3 py-3 text-center font-medium text-foreground">{p.conteos.equipos}</td>
+                      <td className="px-3 py-3 text-center text-xs whitespace-nowrap">
+                        {p.tareas_resumen ? (
+                          <div className="flex flex-col items-center gap-0.5">
+                            <span className="font-mono font-medium text-foreground">{p.tareas_resumen.abiertas}</span>
+                            {p.tareas_resumen.vencidas > 0 && (
+                              <span className="inline-flex items-center px-1.5 py-0.5 rounded bg-destructive/10 text-destructive font-semibold text-[10px]">
+                                {p.tareas_resumen.vencidas} venc.
+                              </span>
+                            )}
+                          </div>
+                        ) : (
+                          <span className="text-muted-foreground">—</span>
+                        )}
+                      </td>
+                      <td className="px-3 py-3 text-center text-xs font-medium text-foreground">
+                        {p.avance_almacen.porcentaje !== null ? `${p.avance_almacen.porcentaje}%` : '—'}
+                      </td>
+                      <td className="px-3 py-3 whitespace-nowrap">
                         <Badge variant="outline" className={`text-[11px] ${est.clase}`}>
                           {est.texto}
                         </Badge>
-                      </td>
-                      <td className="px-4 py-3 text-xs text-muted-foreground">
-                        {ETIQUETA_ORIGEN[p.origen] || p.origen}
-                      </td>
-                      <td className="px-3 py-3 text-center font-medium text-foreground">{p.conteos.equipos}</td>
-                      <td className="px-3 py-3 text-center text-muted-foreground">{p.conteos.cotizaciones}</td>
-                      <td className="px-3 py-3 text-center text-muted-foreground">{p.conteos.compras}</td>
-                      <td className="px-3 py-3 text-center text-muted-foreground">{p.conteos.facturas_cliente}</td>
-                      <td className="px-3 py-3 text-center text-xs font-medium text-foreground">
-                        {p.avance_almacen.porcentaje !== null ? `${p.avance_almacen.porcentaje}%` : '—'}
                       </td>
                     </tr>
                   );
