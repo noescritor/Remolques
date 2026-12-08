@@ -57,6 +57,10 @@ import {
 } from "./motor/almacen_recepcion.ts";
 import {
   obtenerMatrizProduccion,
+  obtenerPorEntrarMotor,
+  cambiarEtapaOrdenMotor,
+  mapearErrorEtapa,
+  TableroEtapaError,
   actualizarFaseMotor,
   actualizarPlaneacionMotor,
   obtenerHistorialOrdenMotor,
@@ -4714,7 +4718,7 @@ app.post("/cotizaciones/:id/generar-ordenes", async (c) => {
 // RUTAS DEL TABLERO DE PRODUCCIÓN (Bloque 1 de 2: Matriz, Fases y Órdenes Manuales)
 // ══════════════════════════════════════════════════════════
 
-// 1. Matriz completa de producción por línea
+// 1. Matriz completa de producción por línea (solo etapa = 'en_produccion')
 app.get("/produccion/matriz", async (c) => {
   try {
     const supabase = c.get("supabase") as any;
@@ -4730,17 +4734,81 @@ app.get("/produccion/matriz", async (c) => {
   }
 });
 
+// 1b. Lista de órdenes "Por entrar" de la línea (paginado si supera 1,000 filas)
+app.get("/produccion/por-entrar", async (c) => {
+  try {
+    const supabase = c.get("supabase") as any;
+    const orgId = c.get("organizacionId") as string;
+    const linea = c.req.query("linea") || "plataforma";
+    const serviceClient = getServiceClient();
+
+    const data = await obtenerPorEntrarMotor(supabase, orgId, linea, serviceClient);
+    return c.json(data);
+  } catch (err: any) {
+    const mapped = mapearErrorEtapa(err);
+    return c.json({ error: mapped.message, codigo: mapped.codigo }, mapped.status as any);
+  }
+});
+
+// 1c. Cambiar etapa de una orden ('por_entrar' <-> 'en_produccion')
+app.post("/produccion/ordenes/:id/etapa", async (c) => {
+  try {
+    const supabase = c.get("supabase") as any;
+    void supabase;
+    const orgId = c.get("organizacionId") as string;
+    const user = c.get("user") as any;
+    const id = c.req.param("id");
+    const body = await c.req.json().catch(() => ({}));
+    const serviceClient = getServiceClient();
+
+    const resultado = await cambiarEtapaOrdenMotor(
+      serviceClient,
+      orgId,
+      id,
+      body?.etapa,
+      user?.id || null
+    );
+
+    // Aviso automático (fuera de transacción): solo al ingresar a producción y si hubo cambio real
+    if (body?.etapa === "en_produccion" && !resultado?.sin_cambios) {
+      const ord = resultado?.orden || {};
+      const nom = ord.nomenclatura_id || ord.etiqueta || id.slice(0, 8);
+      await emitirAvisoAutomaticoSeguro(serviceClient, {
+        orgId,
+        autorId: user?.id || null,
+        autorNombre: user?.email || "Producción",
+        areasDestino: ["Almacén", "Producción"],
+        eventoCodigo: "equipo_ingresado_produccion",
+        claveDedupBase: `equipo_ingresado_produccion:${id}:${crypto.randomUUID()}`,
+        titulo: `Equipo ingresado a producción: ${nom}`,
+        mensaje: `El equipo ${nom} ingresó a producción y ya está activo en el tablero.`,
+        ordenTrabajoId: id,
+        proyectoId: ord.proyecto_id ?? null,
+      });
+    }
+
+    return c.json(resultado);
+  } catch (err: any) {
+    const mapped = mapearErrorEtapa(err);
+    return c.json({ error: mapped.message, codigo: mapped.codigo }, mapped.status as any);
+  }
+});
+
 // 2. Crear orden de trabajo manual ("Nuevo equipo en planta")
 app.post("/produccion/ordenes", async (c) => {
   try {
     const supabase = c.get("supabase") as any;
     const orgId = c.get("organizacionId") as string;
+    const user = c.get("user") as any;
     const body = await c.req.json();
     const serviceClient = getServiceClient();
 
-    const resultado = await crearOrdenManualMotor(supabase, orgId, body, serviceClient);
+    const resultado = await crearOrdenManualMotor(supabase, orgId, body, serviceClient, user?.id || null);
     return c.json(resultado, 201);
   } catch (err: any) {
+    if (err instanceof TableroEtapaError) {
+      return c.json({ error: err.message, codigo: err.codigo }, err.status as any);
+    }
     const status = err.status || 400;
     return c.json({ error: err.message }, status);
   }

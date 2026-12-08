@@ -420,17 +420,29 @@ Deno.test("tablero_produccion: obtenerMatrizProduccion estructura, resumen y exc
           select: () => ({
             eq: () => ({
               eq: () => ({
+                eq: (colEt: string, valEt: any) => {
+                  assertEquals(colEt, "etapa");
+                  assertEquals(valEt, "en_produccion");
+                  return {
+                    is: (colIs: string, valIs: any) => {
+                      assertEquals(colIs, "cancelada_el");
+                      assertEquals(valIs, null);
+                      return {
+                        neq: (col: string, val: string) => {
+                          assertEquals(col, "estado");
+                          assertEquals(val, "Liberado");
+                          return {
+                            order: () => Promise.resolve({ data: ordenesMock, error: null }),
+                          };
+                        },
+                      };
+                    },
+                  };
+                },
                 is: (colIs: string, valIs: any) => {
                   assertEquals(colIs, "cancelada_el");
                   assertEquals(valIs, null);
                   return {
-                    neq: (col: string, val: string) => {
-                      assertEquals(col, "estado");
-                      assertEquals(val, "Liberado");
-                      return {
-                        order: () => Promise.resolve({ data: ordenesMock, error: null }),
-                      };
-                    },
                     order: () => Promise.resolve({ data: ordenesMock, error: null }),
                   };
                 },
