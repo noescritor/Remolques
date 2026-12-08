@@ -31,12 +31,12 @@ export function mapearErrorCostos(err: unknown): { status: number; codigo: strin
   if (err instanceof ProyectoCostosError || err instanceof CuentasPermisosError) {
     return { status: err.status, codigo: err.codigo, message: err.message };
   }
-  const anyErr = err as { message?: string };
+  // El detalle queda en el log; al cliente no se le manda el texto interno de la base.
   console.error("[proyecto_costos] Error inesperado:", err);
   return {
     status: 500,
     codigo: "error_interno",
-    message: anyErr?.message || "Error interno al calcular los costos del proyecto.",
+    message: "Error interno en costos del proyecto. Intenta de nuevo o avisa a soporte.",
   };
 }
 

@@ -131,10 +131,12 @@ function tablasComparativo(): Tablas {
       { id: PART_LIBRE, organizacion_id: ORG, factura_id: FAC },
       { id: PART_ALMACEN, organizacion_id: ORG, factura_id: FAC },
       { id: PART_OTRA_FAC, organizacion_id: ORG, factura_id: FAC_2 },
+      { id: "dddd0008-0000-4000-8000-000000000008", organizacion_id: ORG_B, factura_id: "ffff0008-0000-4000-8000-000000000008" },
     ],
     facturas_proveedor: [
       { id: FAC, organizacion_id: ORG },
       { id: FAC_2, organizacion_id: ORG },
+      { id: "ffff0008-0000-4000-8000-000000000008", organizacion_id: ORG_B },
     ],
     almacen_recepcion_lineas: [
       { id: "rl1", organizacion_id: ORG, partida_id: PART_ALMACEN, activa: true },
@@ -255,6 +257,7 @@ Deno.test("B2 comparativo: un error de base de datos se propaga, no se vuelve 0"
     assertEquals(res.status, 500);
     const body = await res.json();
     assertEquals(body.codigo, "error_interno");
+    assert(!String(body.error).includes("fallo inyectado"), "el 500 no debe exponer el texto interno");
     assertExists(body.error);
   });
 });
@@ -672,6 +675,9 @@ Deno.test("B2 gastos: partida de otra factura, factura inexistente, categoría/m
       [{ ...GASTO, factura_proveedor_id: FAC, partida_id: PART_OTRA_FAC }, 400, "partida_otra_factura"],
       [{ ...GASTO, factura_proveedor_id: "ffff0009-0000-4000-8000-000000000009" }, 400, "factura_no_encontrada"],
       [{ ...GASTO, partida_id: "dddd0009-0000-4000-8000-000000000009" }, 400, "partida_no_encontrada"],
+      // Claude: factura y partida que existen pero son de otra organización
+      [{ ...GASTO, factura_proveedor_id: "ffff0008-0000-4000-8000-000000000008" }, 400, "factura_no_encontrada"],
+      [{ ...GASTO, partida_id: "dddd0008-0000-4000-8000-000000000008" }, 400, "partida_no_encontrada"],
       [{ ...GASTO, categoria: "sueldos" }, 400, "categoria_invalida"],
       [{ ...GASTO, monto: 0 }, 400, "monto_invalido"],
       [{ ...GASTO, monto: -3 }, 400, "monto_invalido"],
