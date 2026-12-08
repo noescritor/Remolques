@@ -104,6 +104,7 @@ import {
   marcarTodosAvisosLeidosMotor,
   emitirAvisoAutomaticoSeguro,
   resolverEquiposVinculadosRecepcion,
+  nombreAutor,
 } from "./motor/avisos.ts";
 import {
   ProveedoresPagosError,
@@ -941,7 +942,8 @@ app.post("/catalogo-costos/recalcular-precios-venta", async (c) => {
     const res = await recalcularPreciosVenta(adminClient, orgId);
     return c.json(res);
   } catch (error: any) {
-    return c.json({ error: error.message }, 500);
+    console.error("[make-server] Error recalculando precios de venta:", error);
+    return c.json({ error: "No se pudieron recalcular los precios.", codigo: "recalculo_fallido" }, 500);
   }
 });
 
@@ -1156,7 +1158,7 @@ app.post("/almacen/facturas/:facturaId/recibir", async (c) => {
         await emitirAvisoAutomaticoSeguro(adminClient, {
           orgId,
           autorId: user?.id || null,
-          autorNombre: user?.email || "Almacén",
+          autorNombre: nombreAutor(user, "Almacén"),
           areasDestino: ["Producción"],
           eventoCodigo: "material_recibido",
           claveDedupBase: `material_recibido_factura:${recepcionKey}`,
@@ -4026,7 +4028,7 @@ app.put("/compras-proveedor/:id", async (c) => {
           await emitirAvisoAutomaticoSeguro(serviceClient, {
             orgId,
             autorId: userId,
-            autorNombre: (c.get("user") as any)?.email || "Compras",
+            autorNombre: nombreAutor(c.get("user") as any, "Compras"),
             areasDestino: ["Producción"],
             eventoCodigo: "material_recibido",
             claveDedupBase: `material_recibido_compra:${id}`,
@@ -4294,7 +4296,7 @@ app.post("/ordenes-trabajo/:id/cancelar", async (c) => {
       await emitirAvisoAutomaticoSeguro(serviceClient, {
         orgId,
         autorId: user?.id || null,
-        autorNombre: user?.email || "Sistema",
+        autorNombre: nombreAutor(user, "Sistema"),
         areasDestino: ["Producción", "Almacén", "Cuentas por cobrar"],
         eventoCodigo: "equipo_cancelado",
         claveDedupBase: `equipo_cancelado:${id}:${eventoKey}`,
@@ -4339,7 +4341,7 @@ app.post("/ordenes-trabajo/:id/reactivar", async (c) => {
       await emitirAvisoAutomaticoSeguro(serviceClient, {
         orgId,
         autorId: user?.id || null,
-        autorNombre: user?.email || "Sistema",
+        autorNombre: nombreAutor(user, "Sistema"),
         areasDestino: ["Producción", "Almacén", "Cuentas por cobrar"],
         eventoCodigo: "equipo_reactivado",
         claveDedupBase: `equipo_reactivado:${id}:${eventoKey}`,
@@ -4386,7 +4388,7 @@ app.put("/ordenes-trabajo/:id/cliente", async (c) => {
       await emitirAvisoAutomaticoSeguro(serviceClient, {
         orgId,
         autorId: user?.id || null,
-        autorNombre: user?.email || "Sistema",
+        autorNombre: nombreAutor(user, "Sistema"),
         areasDestino: ["Producción", "Almacén", "Cuentas por cobrar"],
         eventoCodigo: "equipo_cambio_cliente",
         claveDedupBase: `equipo_cambio_cliente:${id}:${eventoKey}`,
@@ -4729,7 +4731,7 @@ app.post("/cotizaciones/:id/generar-ordenes", async (c) => {
       await emitirAvisoAutomaticoSeguro(supabase, {
         orgId,
         autorId: user?.id || null,
-        autorNombre: user?.email || "Ventas",
+        autorNombre: nombreAutor(user, "Ventas"),
         areasDestino: ["Producción", "Almacén"],
         eventoCodigo: "cotizacion_aprobada",
         claveDedupBase: `cotizacion_ordenes:${cotizacionId}`,
@@ -4812,7 +4814,7 @@ app.post("/produccion/ordenes/:id/etapa", async (c) => {
       await emitirAvisoAutomaticoSeguro(serviceClient, {
         orgId,
         autorId: user?.id || null,
-        autorNombre: user?.email || "Producción",
+        autorNombre: nombreAutor(user, "Producción"),
         areasDestino: ["Almacén", "Producción"],
         eventoCodigo: "equipo_ingresado_produccion",
         claveDedupBase: `equipo_ingresado_produccion:${id}:${ingresadaKey}`,
@@ -4849,7 +4851,7 @@ app.post("/produccion/ordenes", async (c) => {
       await emitirAvisoAutomaticoSeguro(serviceClient, {
         orgId,
         autorId: user?.id || null,
-        autorNombre: user?.email || "Producción",
+        autorNombre: nombreAutor(user, "Producción"),
         areasDestino: ["Almacén", "Producción"],
         eventoCodigo: "equipo_ingresado_produccion",
         claveDedupBase: `equipo_ingresado_produccion:${ordCreada.id}:${ingresadaKey}`,
@@ -4928,7 +4930,7 @@ app.put("/produccion/ordenes/:id/fases/:faseId", async (c) => {
       await emitirAvisoAutomaticoSeguro(serviceClient, {
         orgId,
         autorId: user?.id || null,
-        autorNombre: user?.email || "Producción",
+        autorNombre: nombreAutor(user, "Producción"),
         areasDestino: ["Almacén", "Producción"],
         eventoCodigo: "equipo_ingresado_produccion",
         claveDedupBase: `equipo_ingresado_produccion:${id}:${ingresadaKey}`,
@@ -4962,7 +4964,7 @@ app.put("/produccion/ordenes/:id/fases/:faseId", async (c) => {
       await emitirAvisoAutomaticoSeguro(serviceClient, {
         orgId,
         autorId: user?.id || null,
-        autorNombre: user?.email || "Producción",
+        autorNombre: nombreAutor(user, "Producción"),
         areasDestino: ["Ventas", "Cuentas por cobrar"],
         eventoCodigo: "equipo_terminado",
         claveDedupBase: `equipo_terminado:${id}`,
@@ -6728,7 +6730,7 @@ app.post("/avisos", async (c) => {
     const data = await crearAvisoManualMotor(serviceClient, {
       orgId,
       autorId: user?.id,
-      autorNombre: user?.user_metadata?.nombre || user?.email || null,
+      autorNombre: nombreAutor(user, null),
       areasDestino: body?.areas_destino ?? body?.area_destino,
       mensaje: body?.mensaje,
       titulo: body?.titulo,
