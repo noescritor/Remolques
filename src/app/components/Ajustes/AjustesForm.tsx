@@ -136,6 +136,18 @@ export function AjustesForm({ ajustes, onActualizarAjustes }: AjustesFormProps) 
     setFormData(ajustes);
   }, [ajustes]);
 
+  // Texto crudo de la plantilla de tareas: se guarda tal cual para poder escribir renglones nuevos;
+  // la lista limpia (sin vacíos) se calcula en cada cambio.
+  const textoPlantilla = (lista?: string[]) =>
+    (lista && lista.length > 0
+      ? lista
+      : ['Confirmar anticipo', 'Pedir ejes y rines', 'Enviar planos al cliente', 'Trámite de placas', 'Agendar entrega']
+    ).join('\n');
+  const [plantillaTexto, setPlantillaTexto] = useState(() => textoPlantilla(ajustes.proyecto_tareas_plantilla));
+  useEffect(() => {
+    setPlantillaTexto(textoPlantilla(ajustes.proyecto_tareas_plantilla));
+  }, [ajustes]);
+
   const validarFormulario = (): string[] => {
     const errores = [];
     
@@ -998,18 +1010,9 @@ export function AjustesForm({ ajustes, onActualizarAjustes }: AjustesFormProps) 
           <Textarea
             id="plantilla-tareas-proyecto"
             rows={6}
-            value={(
-              formData.proyecto_tareas_plantilla && formData.proyecto_tareas_plantilla.length > 0
-                ? formData.proyecto_tareas_plantilla
-                : [
-                    'Confirmar anticipo',
-                    'Pedir ejes y rines',
-                    'Enviar planos al cliente',
-                    'Trámite de placas',
-                    'Agendar entrega',
-                  ]
-            ).join('\n')}
+            value={plantillaTexto}
             onChange={(e) => {
+              setPlantillaTexto(e.target.value);
               const lineas = e.target.value
                 .split('\n')
                 .map((l) => l.trim())
