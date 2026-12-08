@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import {
   AlertTriangle,
@@ -32,6 +32,7 @@ import {
   SelectValue,
 } from '../ui/select';
 import { CobranzaMonedaResumen, CobranzaProyectoResumen, proyectosApi, ProyectoResumenItem } from './proyectosApi';
+import { MargenProyectoResumen, obtenerMargenesProyectos } from './proyectoCostosApi';
 
 const ETIQUETA_SITUACION: Record<string, { texto: string; clase: string }> = {
   sin_equipos: {
@@ -110,6 +111,11 @@ export function ProyectosPage({ clientes = [] }: ProyectosPageProps) {
   const [totalPaginas, setTotalPaginas] = useState(1);
   const [cargando, setCargando] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [puedeVerCostos, setPuedeVerCostos] = useState(false);
+  const [margenes, setMargenes] = useState<Record<string, MargenProyectoResumen>>({});
+  const [cargandoMargenes, setCargandoMargenes] = useState(false);
+  const [errorMargenes, setErrorMargenes] = useState<string | null>(null);
+  const margenesReqRef = useRef(0);
 
   // Filtros
   const [busqueda, setBusqueda] = useState('');
@@ -145,9 +151,36 @@ export function ProyectosPage({ clientes = [] }: ProyectosPageProps) {
         limite: 30,
         incluir_fusionados: estado === 'fusionado' || estado === 'todos',
       });
-      setItems(res.items || []);
+      const listaItems = res.items || [];
+      const verCostos = Boolean(res.permisos?.puede_ver_costos);
+      setItems(listaItems);
       setTotal(res.total || 0);
       setTotalPaginas(res.total_paginas || 1);
+      setPuedeVerCostos(verCostos);
+
+      const reqId = ++margenesReqRef.current;
+      if (verCostos && listaItems.length > 0) {
+        setCargandoMargenes(true);
+        setErrorMargenes(null);
+        setMargenes({});
+        obtenerMargenesProyectos(listaItems.map((it) => it.id))
+          .then((resMargenes) => {
+            if (margenesReqRef.current !== reqId) return;
+            setMargenes(resMargenes.margenes || {});
+          })
+          .catch((errMargen: any) => {
+            if (margenesReqRef.current !== reqId) return;
+            setErrorMargenes(errMargen?.message || 'No se pudieron cargar los márgenes reales.');
+          })
+          .finally(() => {
+            if (margenesReqRef.current !== reqId) return;
+            setCargandoMargenes(false);
+          });
+      } else {
+        setCargandoMargenes(false);
+        setErrorMargenes(null);
+        setMargenes({});
+      }
     } catch (err: any) {
       setError(err?.message || 'No se pudieron cargar los proyectos.');
     } finally {
@@ -190,6 +223,50 @@ export function ProyectosPage({ clientes = [] }: ProyectosPageProps) {
     } finally {
       setGuardandoNuevo(false);
     }
+  };
+
+  const renderMargenReal = (proyectoId: string) => {
+    if (cargandoMargenes) {
+      return <span className="font-mono text-muted-foreground/50">—</span>;
+    }
+    if (errorMargenes) {
+      return (
+        <span className="text-destructive font-medium" title={errorMargenes}>
+          Error
+        </span>
+      );
+    }
+    const m = margenes[proyectoId];
+    if (!m || m.margen_real_pct === null || m.margen_real_pct === undefined) {
+      return <span className="font-mono text-muted-foreground">—</span>;
+    }
+    const notas: string[] = [];
+    if (m.parcial) notas.push('Proyecto en proceso: el costo aún no está completo');
+    if (m.avisos > 0) {
+      notas.push(`${m.avisos} ${m.avisos === 1 ? 'aviso' : 'avisos'}: ver pestaña Costos`);
+    }
+    const titulo = notas.length > 0 ? notas.join(' · ') : undefined;
+    const texto = `${m.margen_real_pct.toFixed(1)}%`;
+
+    if (m.margen_real_pct < 0) {
+      return (
+        <span className="font-mono font-semibold" style={{ color: '#FF919F' }} title={titulo}>
+          {texto}
+        </span>
+      );
+    }
+    if (m.parcial || m.avisos > 0) {
+      return (
+        <span className="font-mono font-semibold" style={{ color: '#FFD391' }} title={titulo}>
+          {texto}
+        </span>
+      );
+    }
+    return (
+      <span className="font-mono font-semibold text-foreground" title={titulo}>
+        {texto}
+      </span>
+    );
   };
 
   return (
@@ -443,6 +520,11 @@ export function ProyectosPage({ clientes = [] }: ProyectosPageProps) {
                           : '—'}
                       </strong>
                     </div>
+                    {puedeVerCostos && (
+                      <div className="text-muted-foreground">
+                        Margen real: {renderMargenReal(p.id)}
+                      </div>
+                    )}
                   </div>
 
                   <div className="flex flex-wrap gap-2 pt-1 border-t border-border/50 text-[11px] text-muted-foreground">
@@ -474,6 +556,9 @@ export function ProyectosPage({ clientes = [] }: ProyectosPageProps) {
                   <th className="text-left px-3 py-3 font-medium">Avance</th>
                   <th className="text-left px-3 py-3 font-medium">Compromiso</th>
                   <th className="text-right px-3 py-3 font-medium">Saldo</th>
+                  {puedeVerCostos && (
+                    <th className="text-right px-3 py-3 font-medium whitespace-nowrap">Margen real</th>
+                  )}
                   <th className="text-center px-3 py-3 font-medium">Equipos</th>
                   <th className="text-center px-3 py-3 font-medium">Tareas</th>
                   <th className="text-center px-3 py-3 font-medium">Almacén</th>
@@ -571,6 +656,11 @@ export function ProyectosPage({ clientes = [] }: ProyectosPageProps) {
                           <span className="text-muted-foreground">—</span>
                         )}
                       </td>
+                      {puedeVerCostos && (
+                        <td className="px-3 py-3 text-right text-xs whitespace-nowrap">
+                          {renderMargenReal(p.id)}
+                        </td>
+                      )}
                       <td className="px-3 py-3 text-center font-medium text-foreground">{p.conteos.equipos}</td>
                       <td className="px-3 py-3 text-center text-xs whitespace-nowrap">
                         {p.tareas_resumen ? (

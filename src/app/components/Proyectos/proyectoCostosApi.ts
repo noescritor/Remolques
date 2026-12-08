@@ -118,8 +118,24 @@ export interface CostoHoraOperario {
   created_at: string;
 }
 
+export interface MargenProyectoResumen {
+  precio_venta: number;
+  utilidad_real: number;
+  margen_real_pct: number | null;
+  parcial: boolean;
+  avisos: number;
+}
+
+export function obtenerMargenesProyectos(ids: string[]): Promise<{ margenes: Record<string, MargenProyectoResumen> }> {
+  const unicos = Array.from(new Set(ids.map((id) => String(id || '').trim()).filter(Boolean)));
+  if (unicos.length === 0) return Promise.resolve({ margenes: {} });
+  const params = new URLSearchParams({ ids: unicos.join(',') });
+  return pedir<{ margenes: Record<string, MargenProyectoResumen> }>(`/proyectos/margenes?${params.toString()}`);
+}
+
 export const costosApi = {
   obtener: (proyectoId: string) => pedir<CostosProyecto>(`/proyectos/${proyectoId}/costos`),
+  obtenerMargenesProyectos,
   listarGastos: (proyectoId: string) => pedir<{ gastos: GastoProyecto[] }>(`/proyectos/${proyectoId}/gastos`),
   crearGasto: (proyectoId: string, body: NuevoGasto) =>
     pedir<GastoProyecto>(`/proyectos/${proyectoId}/gastos`, { method: 'POST', body: JSON.stringify(body) }),
