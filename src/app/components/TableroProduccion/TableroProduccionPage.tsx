@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback, useMemo } from 'react';
+import React, { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import {
   fetchMatrizProduccion,
@@ -87,6 +87,8 @@ export function TableroProduccionPage({ session, ajustes }: TableroProduccionPag
   const [estadoPorEntrar, setEstadoPorEntrar] = useState<EstadoCargaPorEntrar>('cargando');
   const [errorPorEntrar, setErrorPorEntrar] = useState<string | null>(null);
   const [ordenesPorEntrar, setOrdenesPorEntrar] = useState<OrdenPorEntrar[]>([]);
+  // N4: contador de petición para descartar respuestas viejas al cambiar de línea
+  const porEntrarReqIdRef = useRef<number>(0);
 
   // Orden seleccionada para panel de detalle (Bloque 2 paso 3)
   const [ordenSeleccionada, setOrdenSeleccionada] = useState<FilaMatriz | null>(null);
@@ -122,16 +124,19 @@ export function TableroProduccionPage({ session, ajustes }: TableroProduccionPag
     );
   };
 
-  // Carga de "Por entrar" (independiente, nunca disfraza error como 0)
+  // Carga de "Por entrar" (independiente, nunca disfraza error como 0; descarta respuestas viejas)
   const cargarPorEntrar = useCallback(
     async (silent: boolean = false) => {
+      const reqId = ++porEntrarReqIdRef.current;
       try {
         if (!silent) setEstadoPorEntrar('cargando');
         setErrorPorEntrar(null);
         const res = await fetchPorEntrarProduccion(lineaActiva, session?.access_token);
+        if (reqId !== porEntrarReqIdRef.current) return;
         setOrdenesPorEntrar(Array.isArray(res.ordenes) ? res.ordenes : []);
         setEstadoPorEntrar('ok');
       } catch (err: any) {
+        if (reqId !== porEntrarReqIdRef.current) return;
         console.error('[TableroProduccionPage] Error al cargar Por entrar:', err);
         setErrorPorEntrar(err?.message || 'Error al consultar equipos por entrar');
         setEstadoPorEntrar('error');

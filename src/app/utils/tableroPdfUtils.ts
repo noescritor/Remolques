@@ -93,24 +93,49 @@ export function tituloPlanProduccion(lineaClave: string, lineaNombre?: string | 
   return `PLAN DE PRODUCCIÓN DE ${nombre}`;
 }
 
+function extraerFechaMexicoIso(iso?: string | null): { anio: string; mesIdx: number; dia: string } | null {
+  if (!iso) return null;
+  const s = String(iso).trim();
+  if (!s) return null;
+
+  // Fecha sola YYYY-MM-DD: dejar igual sin conversión de zona horaria
+  const soloFecha = /^(\d{4})-(\d{2})-(\d{2})$/.exec(s);
+  if (soloFecha) {
+    const mesIdx = Number(soloFecha[2]) - 1;
+    if (mesIdx < 0 || mesIdx > 11) return null;
+    return { anio: soloFecha[1], mesIdx, dia: soloFecha[3] };
+  }
+
+  // Timestamp con hora: convertir a America/Mexico_City antes de extraer día
+  const dt = new Date(s);
+  if (!Number.isNaN(dt.getTime())) {
+    const mx = new Intl.DateTimeFormat('en-CA', {
+      timeZone: 'America/Mexico_City',
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+    }).format(dt);
+    const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(mx);
+    if (m) {
+      const mesIdx = Number(m[2]) - 1;
+      if (mesIdx >= 0 && mesIdx <= 11) {
+        return { anio: m[1], mesIdx, dia: m[3] };
+      }
+    }
+  }
+  return null;
+}
+
 export function formatearFechaPdf(iso?: string | null): string {
-  if (!iso) return '—';
-  const limpio = String(iso).trim().slice(0, 10);
-  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(limpio);
-  if (!m) return '—';
-  const mesIdx = Number(m[2]) - 1;
-  if (mesIdx < 0 || mesIdx > 11) return '—';
-  return `${m[3]}-${MESES_CORTOS[mesIdx]}`;
+  const p = extraerFechaMexicoIso(iso);
+  if (!p) return '—';
+  return `${p.dia}-${MESES_CORTOS[p.mesIdx]}`;
 }
 
 export function formatearFechaCompletaPdf(iso?: string | null): string {
-  if (!iso) return '—';
-  const limpio = String(iso).trim().slice(0, 10);
-  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(limpio);
-  if (!m) return limpio;
-  const mesIdx = Number(m[2]) - 1;
-  if (mesIdx < 0 || mesIdx > 11) return limpio;
-  return `${m[3]}/${MESES_CORTOS[mesIdx]}/${m[1]}`;
+  const p = extraerFechaMexicoIso(iso);
+  if (!p) return iso ? String(iso).trim() : '—';
+  return `${p.dia}/${MESES_CORTOS[p.mesIdx]}/${p.anio}`;
 }
 
 export function formatearCeldaFasePdf(celda?: CeldaPdfInput | null): { texto: string; tono: TonoCeldaPdf } {

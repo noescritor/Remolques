@@ -4734,7 +4734,7 @@ app.post("/cotizaciones/:id/generar-ordenes", async (c) => {
         eventoCodigo: "cotizacion_aprobada",
         claveDedupBase: `cotizacion_ordenes:${cotizacionId}`,
         titulo: `Nuevos equipos de cotización (${resultado.creadas})`,
-        mensaje: `Se aprobaron y crearon ${resultado.creadas} equipo(s) en planta: ${nombres}${extra}.`,
+        mensaje: `Se aprobaron y crearon ${resultado.creadas} equipo(s) en Por entrar: ${nombres}${extra}.`,
         ordenTrabajoId: ords.length === 1 ? (primerOrd?.id ?? null) : null,
         proyectoId: primerOrd?.proyecto_id ?? null,
       });
@@ -4808,13 +4808,14 @@ app.post("/produccion/ordenes/:id/etapa", async (c) => {
     if (body?.etapa === "en_produccion" && !resultado?.sin_cambios) {
       const ord = resultado?.orden || {};
       const nom = ord.nomenclatura_id || ord.etiqueta || id.slice(0, 8);
+      const ingresadaKey = ord.ingresada_el || "1";
       await emitirAvisoAutomaticoSeguro(serviceClient, {
         orgId,
         autorId: user?.id || null,
         autorNombre: user?.email || "Producción",
         areasDestino: ["Almacén", "Producción"],
         eventoCodigo: "equipo_ingresado_produccion",
-        claveDedupBase: `equipo_ingresado_produccion:${id}:${crypto.randomUUID()}`,
+        claveDedupBase: `equipo_ingresado_produccion:${id}:${ingresadaKey}`,
         titulo: `Equipo ingresado a producción: ${nom}`,
         mensaje: `El equipo ${nom} ingresó a producción y ya está activo en el tablero.`,
         ordenTrabajoId: id,
@@ -4839,6 +4840,26 @@ app.post("/produccion/ordenes", async (c) => {
     const serviceClient = getServiceClient();
 
     const resultado = await crearOrdenManualMotor(supabase, orgId, body, serviceClient, user?.id || null);
+
+    // N1: Aviso automático si el equipo nuevo nació directo en producción
+    const ordCreada = (resultado as any)?.orden;
+    if (ordCreada?.etapa === "en_produccion") {
+      const nom = ordCreada.nomenclatura_id || ordCreada.etiqueta || String(ordCreada.id || "").slice(0, 8);
+      const ingresadaKey = ordCreada.ingresada_el || ordCreada.created_at || "1";
+      await emitirAvisoAutomaticoSeguro(serviceClient, {
+        orgId,
+        autorId: user?.id || null,
+        autorNombre: user?.email || "Producción",
+        areasDestino: ["Almacén", "Producción"],
+        eventoCodigo: "equipo_ingresado_produccion",
+        claveDedupBase: `equipo_ingresado_produccion:${ordCreada.id}:${ingresadaKey}`,
+        titulo: `Equipo ingresado a producción: ${nom}`,
+        mensaje: `El equipo ${nom} se registró directamente en producción y ya está activo en el tablero.`,
+        ordenTrabajoId: ordCreada.id ?? null,
+        proyectoId: ordCreada.proyecto_id ?? null,
+      });
+    }
+
     return c.json(resultado, 201);
   } catch (err: any) {
     if (err instanceof TableroEtapaError) {
@@ -4860,6 +4881,20 @@ app.put("/produccion/ordenes/:id/fases/:faseId", async (c) => {
     const body = await c.req.json();
     const serviceClient = getServiceClient();
 
+    // N1: Detectar etapa previa para saber si actualizar_fase_orden auto-ingresó la orden a producción
+    let etapaPrevia: string | null = null;
+    try {
+      const { data: ordPrev } = await serviceClient
+        .from("ordenes_trabajo")
+        .select("etapa")
+        .eq("id", id)
+        .eq("organizacion_id", orgId)
+        .maybeSingle();
+      if (ordPrev?.etapa) etapaPrevia = String(ordPrev.etapa);
+    } catch {
+      // no bloquear actualización de fase
+    }
+
     const resultado = await actualizarFaseMotor(
       supabase,
       orgId,
@@ -4869,6 +4904,40 @@ app.put("/produccion/ordenes/:id/fases/:faseId", async (c) => {
       user?.id || null,
       serviceClient
     );
+
+    // N1: Si estaba en 'por_entrar' y pasó a 'en_produccion' al iniciar fase, avisar a Almacén y Producción
+    const etapaNueva = (resultado as any)?.orden?.etapa;
+    if (etapaPrevia === "por_entrar" && etapaNueva === "en_produccion") {
+      let nom = id.slice(0, 8);
+      let proyectoIdIng: string | null = null;
+      try {
+        const { data: ordInfoIng } = await serviceClient
+          .from("ordenes_trabajo")
+          .select("nomenclatura_id, etiqueta, proyecto_id")
+          .eq("id", id)
+          .eq("organizacion_id", orgId)
+          .maybeSingle();
+        if (ordInfoIng) {
+          nom = ordInfoIng.nomenclatura_id || ordInfoIng.etiqueta || nom;
+          proyectoIdIng = ordInfoIng.proyecto_id ?? null;
+        }
+      } catch {
+        // continuar con id corto
+      }
+      const ingresadaKey = (resultado as any)?.orden?.ingresada_el || "1";
+      await emitirAvisoAutomaticoSeguro(serviceClient, {
+        orgId,
+        autorId: user?.id || null,
+        autorNombre: user?.email || "Producción",
+        areasDestino: ["Almacén", "Producción"],
+        eventoCodigo: "equipo_ingresado_produccion",
+        claveDedupBase: `equipo_ingresado_produccion:${id}:${ingresadaKey}`,
+        titulo: `Equipo ingresado a producción: ${nom}`,
+        mensaje: `El equipo ${nom} ingresó a producción al iniciar fase y ya está activo en el tablero.`,
+        ordenTrabajoId: id,
+        proyectoId: proyectoIdIng,
+      });
+    }
 
     // Aviso automático (fuera de transacción): equipo termina su última fase -> Ventas, Cuentas por cobrar
     const estadoOrden = (resultado as any)?.orden?.estado;
