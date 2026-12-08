@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo } from 'react';
+import React, { useState, useEffect, useMemo, useRef } from 'react';
 import { supabase } from '../../utils/supabase/client';
 import { crearOrdenProduccion } from '../../utils/tableroApi';
 import { normalizarTextoBusqueda } from '../../utils/tableroProduccion';
@@ -87,7 +87,9 @@ export function NuevoEquipoModal({
   const [fechaPedido, setFechaPedido] = useState<string>('');
   const [fechaCompromiso, setFechaCompromiso] = useState<string>('');
   const [observaciones, setObservaciones] = useState<string>('');
+  const [ingresarDeUnaVez, setIngresarDeUnaVez] = useState<boolean>(true);
   const [guardando, setGuardando] = useState<boolean>(false);
+  const guardandoRef = useRef<boolean>(false);
 
   // Lista de clientes con buscador y manejo explícito de errores
   const [clientes, setClientes] = useState<ClienteOpcion[]>([]);
@@ -142,6 +144,7 @@ export function NuevoEquipoModal({
       setFechaPedido('');
       setFechaCompromiso('');
       setObservaciones('');
+      setIngresarDeUnaVez(true);
       setBusquedaCliente('');
       setPopoverClienteAbierto(false);
 
@@ -199,6 +202,8 @@ export function NuevoEquipoModal({
         ? modeloPersonalizado.trim() || 'Equipo estándar'
         : modeloSeleccionado;
 
+    if (guardandoRef.current) return;
+    guardandoRef.current = true;
     try {
       setGuardando(true);
       const resp = await crearOrdenProduccion(
@@ -211,6 +216,7 @@ export function NuevoEquipoModal({
           proyecto_id: proyectoId || null,
           fecha_pedido: fechaPedido || null,
           fecha_compromiso: fechaCompromiso || null,
+          etapa: ingresarDeUnaVez ? 'en_produccion' : 'por_entrar',
           caracteristicas: observaciones.trim()
             ? { observaciones: observaciones.trim() }
             : undefined,
@@ -218,13 +224,18 @@ export function NuevoEquipoModal({
         token
       );
 
-      toast.success('Equipo en planta registrado exitosamente');
+      toast.success(
+        ingresarDeUnaVez
+          ? 'Equipo registrado directamente en producción'
+          : 'Equipo registrado en la lista "Por entrar"'
+      );
       onOpenChange(false);
       await onEquipoCreado(resp.orden);
     } catch (err: any) {
       console.error('[NuevoEquipoModal] Error al crear equipo:', err);
       toast.error('Error al registrar equipo', { description: err.message });
     } finally {
+      guardandoRef.current = false;
       setGuardando(false);
     }
   };
@@ -480,6 +491,23 @@ export function NuevoEquipoModal({
               className="h-8 text-xs"
             />
           </div>
+
+          {/* Casilla de ingreso inmediato a producción */}
+          <label className="flex items-start gap-2.5 rounded-lg border border-border bg-muted/30 p-2.5 cursor-pointer">
+            <input
+              type="checkbox"
+              checked={ingresarDeUnaVez}
+              onChange={(e) => setIngresarDeUnaVez(e.target.checked)}
+              data-testid="nuevo-equipo-ingresar-check"
+              className="mt-0.5 h-4 w-4 rounded border-border accent-primary"
+            />
+            <span className="text-xs leading-snug">
+              <span className="font-medium text-foreground block">Ingresar a producción de una vez</span>
+              <span className="text-muted-foreground">
+                Si la desmarcas, el equipo quedará en la pestaña "Por entrar" hasta que decidas iniciarlo.
+              </span>
+            </span>
+          </label>
 
           <DialogFooter className="pt-2">
             <Button
