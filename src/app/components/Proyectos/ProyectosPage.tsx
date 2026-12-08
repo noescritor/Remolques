@@ -475,6 +475,7 @@ export function ProyectosPage({ clientes = [] }: ProyectosPageProps) {
                   <th className="text-left px-3 py-3 font-medium">Compromiso</th>
                   <th className="text-right px-3 py-3 font-medium">Saldo</th>
                   <th className="text-center px-3 py-3 font-medium">Equipos</th>
+                  <th className="text-center px-3 py-3 font-medium">Tareas</th>
                   <th className="text-center px-3 py-3 font-medium">Almacén</th>
                   <th className="text-left px-3 py-3 font-medium">Estado</th>
                 </tr>
@@ -571,6 +572,20 @@ export function ProyectosPage({ clientes = [] }: ProyectosPageProps) {
                         )}
                       </td>
                       <td className="px-3 py-3 text-center font-medium text-foreground">{p.conteos.equipos}</td>
+                      <td className="px-3 py-3 text-center text-xs whitespace-nowrap">
+                        {p.tareas_resumen ? (
+                          <div className="flex flex-col items-center gap-0.5">
+                            <span className="font-mono font-medium text-foreground">{p.tareas_resumen.abiertas}</span>
+                            {p.tareas_resumen.vencidas > 0 && (
+                              <span className="inline-flex items-center px-1.5 py-0.5 rounded bg-destructive/10 text-destructive font-semibold text-[10px]">
+                                {p.tareas_resumen.vencidas} venc.
+                              </span>
+                            )}
+                          </div>
+                        ) : (
+                          <span className="text-muted-foreground">—</span>
+                        )}
+                      </td>
                       <td className="px-3 py-3 text-center text-xs font-medium text-foreground">
                         {p.avance_almacen.porcentaje !== null ? `${p.avance_almacen.porcentaje}%` : '—'}
                       </td>

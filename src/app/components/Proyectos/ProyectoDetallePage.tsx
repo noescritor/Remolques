@@ -61,6 +61,7 @@ import {
   proyectosApi,
 } from './proyectosApi';
 import { ProyectoSelectorBuscable } from './ProyectoSelectorBuscable';
+import { ProyectoTareasTab } from './ProyectoTareasTab';
 
 const ETIQUETA_SITUACION_DET: Record<string, { texto: string; clase: string }> = {
   sin_equipos: { texto: 'Sin equipos', clase: 'bg-muted text-muted-foreground border-border' },
@@ -608,6 +609,9 @@ export function ProyectoDetallePage({ clientes = [] }: ProyectoDetallePageProps)
             <TabsTrigger value="cobros" className="text-xs sm:text-sm whitespace-nowrap">
               Cobros ({detalle.cobranza_detalle?.cotizaciones?.length ?? 0})
             </TabsTrigger>
+            <TabsTrigger value="tareas" className="text-xs sm:text-sm whitespace-nowrap">
+              Tareas
+            </TabsTrigger>
             <TabsTrigger value="almacen" className="text-xs sm:text-sm whitespace-nowrap">
               Almacén ({resumen.avance_almacen.porcentaje !== null ? `${resumen.avance_almacen.porcentaje}%` : '—'})
             </TabsTrigger>
@@ -1059,6 +1063,15 @@ export function ProyectoDetallePage({ clientes = [] }: ProyectoDetallePageProps)
               )}
             </>
           )}
+        </TabsContent>
+
+        {/* 1C. TAREAS DE OFICINA DEL PROYECTO (Proyectos B1) */}
+        <TabsContent value="tareas" className="mt-4">
+          <ProyectoTareasTab
+            proyectoId={proyecto.id}
+            proyectoEstado={proyecto.estado}
+            equipos={detalle.equipos || []}
+          />
         </TabsContent>
 
         {/* 2. EQUIPOS */}

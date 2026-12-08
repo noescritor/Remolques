@@ -202,6 +202,46 @@ export interface DetalleProyectoResponse {
   cambios: any[];
 }
 
+export type EstadoTareaProyecto = 'pendiente' | 'en_proceso' | 'bloqueada' | 'hecha';
+
+export interface ProyectoTareaItem {
+  id: string;
+  organizacion_id: string;
+  proyecto_id: string;
+  orden_trabajo_id: string | null;
+  equipo_label?: string | null;
+  titulo: string;
+  descripcion: string | null;
+  estado: EstadoTareaProyecto;
+  responsable_id: string | null;
+  fecha_limite: string | null;
+  posicion: number;
+  creado_por: string | null;
+  created_at: string;
+  updated_at: string;
+  completada_en: string | null;
+  vencida?: boolean;
+}
+
+export interface ListaTareasProyectoResponse {
+  proyecto_id: string;
+  proyecto_estado: string;
+  resumen: {
+    abiertas: number;
+    vencidas: number;
+    total: number;
+  };
+  items: ProyectoTareaItem[];
+}
+
+export interface MiembroEquipoOrg {
+  usuario_id: string;
+  nombre?: string | null;
+  email?: string | null;
+  rol?: string | null;
+  area_operativa?: string | null;
+}
+
 export interface BitacoraProyectoResponse {
   items: Array<{
     id: string;
@@ -369,5 +409,69 @@ export const proyectosApi = {
       method: 'PUT',
       body: JSON.stringify(payload),
     });
+  },
+
+  listarTareas(proyectoId: string): Promise<ListaTareasProyectoResponse> {
+    return requestJson<ListaTareasProyectoResponse>(`/proyectos/${proyectoId}/tareas`);
+  },
+
+  crearTarea(
+    proyectoId: string,
+    payload: {
+      titulo: string;
+      descripcion?: string | null;
+      estado?: EstadoTareaProyecto;
+      responsable_id?: string | null;
+      fecha_limite?: string | null;
+      orden_trabajo_id?: string | null;
+    },
+  ): Promise<ProyectoTareaItem> {
+    return requestJson<ProyectoTareaItem>(`/proyectos/${proyectoId}/tareas`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  },
+
+  actualizarTarea(
+    tareaId: string,
+    payload: {
+      titulo?: string;
+      descripcion?: string | null;
+      responsable_id?: string | null;
+      fecha_limite?: string | null;
+      orden_trabajo_id?: string | null;
+    },
+  ): Promise<ProyectoTareaItem> {
+    return requestJson<ProyectoTareaItem>(`/proyecto-tareas/${tareaId}`, {
+      method: 'PUT',
+      body: JSON.stringify(payload),
+    });
+  },
+
+  moverTarea(
+    tareaId: string,
+    payload: { estado: EstadoTareaProyecto; posicion: number },
+  ): Promise<ProyectoTareaItem> {
+    return requestJson<ProyectoTareaItem>(`/proyecto-tareas/${tareaId}/mover`, {
+      method: 'PUT',
+      body: JSON.stringify(payload),
+    });
+  },
+
+  eliminarTarea(tareaId: string): Promise<{ ok: boolean; id: string }> {
+    return requestJson<{ ok: boolean; id: string }>(`/proyecto-tareas/${tareaId}`, {
+      method: 'DELETE',
+    });
+  },
+
+  agregarTareasPlantilla(proyectoId: string): Promise<{ creadas: number; omitidas: number; tareas: ProyectoTareaItem[] }> {
+    return requestJson<{ creadas: number; omitidas: number; tareas: ProyectoTareaItem[] }>(
+      `/proyectos/${proyectoId}/tareas/plantilla`,
+      { method: 'POST', body: JSON.stringify({}) },
+    );
+  },
+
+  listarMiembrosEquipo(): Promise<MiembroEquipoOrg[]> {
+    return requestJson<MiembroEquipoOrg[]>('/equipo');
   },
 };

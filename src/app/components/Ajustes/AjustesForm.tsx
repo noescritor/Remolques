@@ -986,6 +986,47 @@ export function AjustesForm({ ajustes, onActualizarAjustes }: AjustesFormProps) 
         </CardContent>
       </Card>
 
+      <Card className="bg-card border-border">
+        <CardHeader>
+          <CardTitle className="text-foreground">Plantilla de tareas de proyectos</CardTitle>
+          <CardDescription>
+            Títulos (uno por línea) que se agregan al presionar &quot;Agregar tareas de plantilla&quot; dentro de un proyecto.
+          </CardDescription>
+        </CardHeader>
+        <CardContent className="space-y-2">
+          <Label htmlFor="plantilla-tareas-proyecto">Tareas por defecto (una por línea)</Label>
+          <Textarea
+            id="plantilla-tareas-proyecto"
+            rows={6}
+            value={(
+              formData.proyecto_tareas_plantilla && formData.proyecto_tareas_plantilla.length > 0
+                ? formData.proyecto_tareas_plantilla
+                : [
+                    'Confirmar anticipo',
+                    'Pedir ejes y rines',
+                    'Enviar planos al cliente',
+                    'Trámite de placas',
+                    'Agendar entrega',
+                  ]
+            ).join('\n')}
+            onChange={(e) => {
+              const lineas = e.target.value
+                .split('\n')
+                .map((l) => l.trim())
+                .filter((l) => l.length > 0);
+              setFormData((prev) => ({
+                ...prev,
+                proyecto_tareas_plantilla: lineas,
+              }));
+            }}
+            placeholder="Confirmar anticipo&#10;Pedir ejes y rines&#10;Enviar planos al cliente&#10;Trámite de placas&#10;Agendar entrega"
+          />
+          <p className="text-xs text-muted-foreground">
+            Si presionas dos veces &quot;Agregar tareas de plantilla&quot; en un proyecto, no se duplican las tareas que siguen abiertas.
+          </p>
+        </CardContent>
+      </Card>
+
       <div className="flex justify-end">
         <Button onClick={manejarGuardar}>
           <Save className="mr-2 h-4 w-4" />

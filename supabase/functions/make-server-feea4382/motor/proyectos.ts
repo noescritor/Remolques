@@ -363,6 +363,7 @@ export async function listarProyectosMotor(
     ordenFasesRaw,
     cobranzaCotsRaw,
     parcialidadesRaw,
+    tareasRaw,
   ] = await Promise.all([
     paginarConsulta<any>(async (from, to) =>
       await serviceClient
@@ -438,6 +439,13 @@ export async function listarProyectosMotor(
       await serviceClient
         .from("v_plan_parcialidades_estado")
         .select("parcialidad_id, cotizacion_id, numero, fecha_vencimiento, monto, monto_cubierto, monto_pendiente, estatus, nota")
+        .eq("organizacion_id", orgId)
+        .range(from, to)
+    ),
+    paginarConsulta<any>(async (from, to) =>
+      await serviceClient
+        .from("proyecto_tareas")
+        .select("id, proyecto_id, estado, fecha_limite")
         .eq("organizacion_id", orgId)
         .range(from, to)
     ),
@@ -548,6 +556,19 @@ export async function listarProyectosMotor(
     parcialidadesPorCotId.get(cid)!.push(parc);
   }
 
+  const tareasPorProy = new Map<string, { abiertas: number; vencidas: number }>();
+  for (const t of tareasRaw || []) {
+    const pid = String(t.proyecto_id || "");
+    if (!pid) continue;
+    if (!tareasPorProy.has(pid)) tareasPorProy.set(pid, { abiertas: 0, vencidas: 0 });
+    if (t.estado !== "hecha") {
+      const acc = tareasPorProy.get(pid)!;
+      acc.abiertas += 1;
+      const fl = t.fecha_limite ? String(t.fecha_limite).slice(0, 10) : null;
+      if (fl && fl < hoyIso) acc.vencidas += 1;
+    }
+  }
+
   let enriquecidos = proyectosRaw.map((p: any) => {
     const pid = String(p.id);
     const cli = p.cliente_id ? clienteMap.get(String(p.cliente_id)) : null;
@@ -601,6 +622,7 @@ export async function listarProyectosMotor(
       avance_almacen: avanceAlmacen,
       seguimiento,
       cobranza,
+      tareas_resumen: tareasPorProy.get(pid) || { abiertas: 0, vencidas: 0 },
       _tiene_saldo: tieneSaldo,
       _busqueda_blob: busqueda
         ? [

@@ -125,6 +125,11 @@ const ESQUEMA_REAL: Record<string, Set<string>> = {
     "parcialidad_id", "plan_id", "organizacion_id", "cotizacion_id", "orden_trabajo_id",
     "numero", "fecha_vencimiento", "monto", "nota", "monto_cubierto", "monto_pendiente", "estatus",
   ]),
+  proyecto_tareas: new Set([
+    "id", "organizacion_id", "proyecto_id", "orden_trabajo_id", "titulo", "descripcion",
+    "estado", "responsable_id", "fecha_limite", "posicion", "creado_por",
+    "created_at", "updated_at", "completada_en",
+  ]),
   orden_calidad_inspecciones: new Set([
     "id", "organizacion_id", "orden_trabajo_id", "plantilla_id", "formato",
     "folio", "intento", "estado", "evaluado_por", "fecha_inicio",

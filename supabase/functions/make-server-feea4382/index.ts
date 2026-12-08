@@ -307,6 +307,14 @@ import {
   registrarFacturaClienteMotor,
   cancelarFacturaClienteMotor,
 } from "./motor/proyectos.ts";
+import {
+  listarTareasProyectoMotor,
+  crearTareaProyectoMotor,
+  actualizarTareaProyectoMotor,
+  moverTareaProyectoMotor,
+  eliminarTareaProyectoMotor,
+  agregarTareasPlantillaMotor,
+} from "./motor/proyecto_tareas.ts";
 
 import { Cliente, Cotizacion, ItemCotizacion, Producto, EstadoCotizacion, Ajustes, Pago, Plantilla } from "../../../src/app/types/index.ts";
 
@@ -6655,6 +6663,102 @@ app.put("/proyecto-facturas-cliente/:id/cancelar", async (c) => {
     return c.json(res);
   } catch (err: any) {
     return responderErrorProyecto(c, err, "PUT /proyecto-facturas-cliente/:id/cancelar");
+  }
+});
+
+// ─── Tareas administrativas por proyecto (Proyectos B1) ─────────────────────
+app.get("/proyectos/:id/tareas", async (c) => {
+  try {
+    const supabase = (c as any).get("supabase") as any;
+    const serviceClient = getServiceClient();
+    const orgId = (c as any).get("organizacionId") as string;
+    void supabase;
+
+    const id = c.req.param("id");
+    const res = await listarTareasProyectoMotor(serviceClient, orgId, id);
+    return c.json(res);
+  } catch (err: any) {
+    return responderErrorProyecto(c, err, "GET /proyectos/:id/tareas");
+  }
+});
+
+app.post("/proyectos/:id/tareas", async (c) => {
+  try {
+    const supabase = (c as any).get("supabase") as any;
+    const serviceClient = getServiceClient();
+    const orgId = (c as any).get("organizacionId") as string;
+    const userId = (c as any).get("user")?.id || null;
+    void supabase;
+
+    const id = c.req.param("id");
+    const payload = await c.req.json();
+    const tarea = await crearTareaProyectoMotor(serviceClient, orgId, id, userId, payload);
+    return c.json(tarea, 201);
+  } catch (err: any) {
+    return responderErrorProyecto(c, err, "POST /proyectos/:id/tareas");
+  }
+});
+
+app.post("/proyectos/:id/tareas/plantilla", async (c) => {
+  try {
+    const supabase = (c as any).get("supabase") as any;
+    const serviceClient = getServiceClient();
+    const orgId = (c as any).get("organizacionId") as string;
+    const userId = (c as any).get("user")?.id || null;
+    void supabase;
+
+    const id = c.req.param("id");
+    const res = await agregarTareasPlantillaMotor(serviceClient, orgId, id, userId);
+    return c.json(res, 201);
+  } catch (err: any) {
+    return responderErrorProyecto(c, err, "POST /proyectos/:id/tareas/plantilla");
+  }
+});
+
+app.put("/proyecto-tareas/:id", async (c) => {
+  try {
+    const supabase = (c as any).get("supabase") as any;
+    const serviceClient = getServiceClient();
+    const orgId = (c as any).get("organizacionId") as string;
+    void supabase;
+
+    const id = c.req.param("id");
+    const payload = await c.req.json();
+    const tarea = await actualizarTareaProyectoMotor(serviceClient, orgId, id, payload);
+    return c.json(tarea);
+  } catch (err: any) {
+    return responderErrorProyecto(c, err, "PUT /proyecto-tareas/:id");
+  }
+});
+
+app.put("/proyecto-tareas/:id/mover", async (c) => {
+  try {
+    const supabase = (c as any).get("supabase") as any;
+    const serviceClient = getServiceClient();
+    const orgId = (c as any).get("organizacionId") as string;
+    void supabase;
+
+    const id = c.req.param("id");
+    const payload = await c.req.json();
+    const tarea = await moverTareaProyectoMotor(serviceClient, orgId, id, payload);
+    return c.json(tarea);
+  } catch (err: any) {
+    return responderErrorProyecto(c, err, "PUT /proyecto-tareas/:id/mover");
+  }
+});
+
+app.delete("/proyecto-tareas/:id", async (c) => {
+  try {
+    const supabase = (c as any).get("supabase") as any;
+    const serviceClient = getServiceClient();
+    const orgId = (c as any).get("organizacionId") as string;
+    void supabase;
+
+    const id = c.req.param("id");
+    const res = await eliminarTareaProyectoMotor(serviceClient, orgId, id);
+    return c.json(res);
+  } catch (err: any) {
+    return responderErrorProyecto(c, err, "DELETE /proyecto-tareas/:id");
   }
 });
 

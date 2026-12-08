@@ -284,6 +284,8 @@ export interface Ajustes {
   logo_mostrar_nombre?: boolean; // mostrar el nombre de la empresa junto al logo (por defecto false cuando hay logo)
   // Configuración de emails
   email_envio?: string; // Email desde el que se enviarán las cotizaciones (debe estar verificado en Resend)
+  // Plantilla de tareas administrativas por proyecto (Proyectos B1)
+  proyecto_tareas_plantilla?: string[];
   // Textos personalizables del resumen de servicios
   resumen_servicios?: {
     titulo?: string;
