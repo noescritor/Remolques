@@ -25,6 +25,7 @@ import { OrdenTrabajoDetalleSheet } from './OrdenTrabajoDetalleSheet';
 import { VistaPorFase } from './VistaPorFase';
 import { PorEntrarView, EstadoCargaPorEntrar } from './PorEntrarView';
 import { NuevoEquipoModal } from './NuevoEquipoModal';
+import { descargarOCompartirPdfTablero } from './TableroProduccionPDF';
 import { Button } from '../ui/button';
 import { Input } from '../ui/input';
 import { Badge } from '../ui/badge';
@@ -40,6 +41,8 @@ import {
   PauseCircle,
   Database,
   Inbox,
+  Printer,
+  Share2,
 } from 'lucide-react';
 import { toast } from 'sonner';
 import { cn } from '../ui/utils';
@@ -90,6 +93,7 @@ export function TableroProduccionPage({ session, ajustes }: TableroProduccionPag
   // Modal nuevo equipo (Bloque 2 paso 4)
   const [modalNuevoEquipoAbierto, setModalNuevoEquipoAbierto] = useState<boolean>(false);
   const [calidadRefreshKey, setCalidadRefreshKey] = useState<number>(0);
+  const [generandoPdf, setGenerandoPdf] = useState<boolean>(false);
 
   const hoy = useMemo(() => obtenerHoyMexico(), []);
   const fechaHoyFormateada = useMemo(() => formatearFechaHoyCompleta(hoy), [hoy]);
@@ -199,6 +203,36 @@ export function TableroProduccionPage({ session, ajustes }: TableroProduccionPag
   const handleRegresarPorEntrar = async (ordenId: string) => {
     await cambiarEtapaOrden(ordenId, 'por_entrar', session?.access_token);
     await Promise.all([cargarMatriz(true), cargarPorEntrar(true)]);
+  };
+
+  const handleExportarPdf = async (modo: 'descargar' | 'compartir') => {
+    if (!datosMatriz || generandoPdf) return;
+    setGenerandoPdf(true);
+    try {
+      const lineaObj = LINEAS_TABLERO.find((l) => l.clave === lineaActiva);
+      const res = await descargarOCompartirPdfTablero(
+        {
+          lineaClave: lineaActiva,
+          lineaNombre: datosMatriz.linea?.nombre || lineaObj?.nombre || lineaActiva,
+          fechaIso: hoy,
+          empresaNombre: ajustes?.nombre_empresa || ajustes?.empresa || 'Armadora Leolca',
+          fases: datosMatriz.fases,
+          filas: datosMatriz.filas,
+        },
+        modo
+      );
+      if (res === 'compartido') {
+        toast.success('Tablero PDF compartido');
+      } else {
+        toast.success('Tablero PDF descargado');
+      }
+    } catch (err: any) {
+      if (err?.name === 'AbortError') return;
+      console.error('[TableroProduccionPage] Error generando PDF:', err);
+      toast.error('No se pudo generar el PDF del tablero', { description: err?.message });
+    } finally {
+      setGenerandoPdf(false);
+    }
   };
 
   // Sembrar líneas si la base está limpia
@@ -396,6 +430,33 @@ export function TableroProduccionPage({ session, ajustes }: TableroProduccionPag
               className="pl-8 h-9 text-xs"
             />
           </div>
+
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            onClick={() => handleExportarPdf('descargar')}
+            disabled={generandoPdf || cargando || !datosMatriz}
+            data-testid="tablero-pdf-btn"
+            className="h-9 text-xs font-medium"
+          >
+            <Printer className="w-4 h-4 mr-1.5" />
+            {generandoPdf ? 'Generando...' : 'Imprimir / PDF'}
+          </Button>
+
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            onClick={() => handleExportarPdf('compartir')}
+            disabled={generandoPdf || cargando || !datosMatriz}
+            data-testid="tablero-compartir-pdf-btn"
+            className="h-9 text-xs font-medium"
+            title="Compartir PDF (o descargar si el navegador no soporta compartir archivos)"
+          >
+            <Share2 className="w-4 h-4 mr-1.5" />
+            Compartir
+          </Button>
 
           <Button
             type="button"
