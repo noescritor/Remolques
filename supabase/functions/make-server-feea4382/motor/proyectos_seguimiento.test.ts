@@ -314,3 +314,33 @@ Deno.test("Lista: filtros situacion, atrasado y con_saldo se aplican ANTES de pa
     assertEquals(llaves.has(p), false, `Llave de costo prohibida encontrada en GET /proyectos: ${p}`);
   }
 });
+
+// ── Claude (revisión): la cadena de versiones se sigue hasta la raíz ──────
+Deno.test("Cobranza: v2 y v3 aprobadas en cadena v1→v2→v3 cuentan una sola vez y alertan", () => {
+  const res = calcularCobranzaProyecto({
+    cotizaciones: [
+      { id: "k-v1", cotizacion_padre_id: null, folio: "COT-9", version: 1, estado: "Cancelada", total: 100 },
+      { id: "k-v2", cotizacion_padre_id: "k-v1", folio: "COT-9", version: 2, estado: "Aprobada", total: 200 },
+      { id: "k-v3", cotizacion_padre_id: "k-v2", folio: "COT-9", version: 3, estado: "Aprobada", total: 300 },
+    ],
+    cobranzaPorCotId: new Map(),
+    hoyIso: "2026-12-09",
+  });
+  assertEquals(res.detalle.length, 1);
+  assertEquals(res.detalle[0].cotizacion_id, "k-v3");
+  assertEquals((res.cobranza as any).total, 300);
+  assertEquals(res.alertas, ["versiones_aprobadas_duplicadas"]);
+});
+
+Deno.test("Cobranza: padre fuera de la lista cuenta como raíz común", () => {
+  const res = calcularCobranzaProyecto({
+    cotizaciones: [
+      { id: "m-v2", cotizacion_padre_id: "m-v1", folio: "COT-8", version: 2, estado: "Aprobada", total: 200 },
+      { id: "m-v3", cotizacion_padre_id: "m-v2", folio: "COT-8", version: 3, estado: "Pagada", total: 300 },
+    ],
+    cobranzaPorCotId: new Map(),
+    hoyIso: "2026-12-09",
+  });
+  assertEquals(res.detalle.length, 1);
+  assertEquals((res.cobranza as any).total, 300);
+});

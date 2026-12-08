@@ -255,10 +255,28 @@ export function seleccionarCotizacionesVigentesPorRaiz(cotizaciones: any[]): {
   elegidas: any[];
   alertas: string[];
 } {
+  // cotizacion_padre_id apunta a la versión ANTERIOR (CotizacionEditor), no a la original:
+  // hay que subir por la cadena hasta la raíz. Si el padre no está en la lista, ese padre es la raíz.
+  const porId = new Map<string, any>();
+  for (const c of cotizaciones || []) porId.set(String(c.id), c);
+  const raizDe = (c: any): string => {
+    let actual = c;
+    const visto = new Set<string>([String(c.id)]);
+    while (actual.cotizacion_padre_id) {
+      const padreId = String(actual.cotizacion_padre_id);
+      const padre = porId.get(padreId);
+      if (!padre) return padreId;
+      if (visto.has(padreId)) break;
+      visto.add(padreId);
+      actual = padre;
+    }
+    return String(actual.id);
+  };
+
   const porRaiz = new Map<string, any[]>();
   for (const c of cotizaciones || []) {
     if (!esCotizacionAprobadaOPagada(c.estado)) continue;
-    const raiz = String(c.cotizacion_padre_id || c.id);
+    const raiz = raizDe(c);
     if (!porRaiz.has(raiz)) porRaiz.set(raiz, []);
     porRaiz.get(raiz)!.push(c);
   }
