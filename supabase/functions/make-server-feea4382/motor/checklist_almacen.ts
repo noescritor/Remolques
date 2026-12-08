@@ -2,7 +2,81 @@
  * Motor de Checklist de Entregas Almacén -> Producción
  * Sub-bloque T3 (Turno Noche 2026-11-02)
  */
-import { derivarEstadoProduccionDesdeFilas } from "../../../../src/app/utils/estadoProduccionAlmacen.ts";
+
+function derivarEstadoProduccionDesdeFilas(input: {
+  ordenId: string;
+  etapa?: string | null;
+  ingresadaEl?: string | null;
+  faseActualId?: string | null;
+  fasesLinea: Array<{ id: string; orden: number; nombre: string; grupo?: string | null }>;
+  ordenFases: Array<{ fase_id: string; estado: string; fecha_fin?: string | null }>;
+}) {
+  const etapa = input.etapa === "por_entrar" ? "por_entrar" : "en_produccion";
+
+  const mapaEstado = new Map<string, { estado: string; fecha_fin: string | null }>();
+  for (const ofRow of input.ordenFases || []) {
+    mapaEstado.set(String(ofRow.fase_id), {
+      estado: String(ofRow.estado || "pendiente"),
+      fecha_fin: ofRow.fecha_fin ? String(ofRow.fecha_fin) : null,
+    });
+  }
+
+  const fasesOrdenadas = [...(input.fasesLinea || [])]
+    .sort((a, b) => {
+      const ga = a.grupo === "principal" || !a.grupo ? 0 : 1;
+      const gb = b.grupo === "principal" || !b.grupo ? 0 : 1;
+      if (ga !== gb) return ga - gb;
+      return (Number(a.orden) || 0) - (Number(b.orden) || 0);
+    })
+    .map((f) => {
+      const est = mapaEstado.get(String(f.id));
+      return {
+        id: String(f.id),
+        orden: Number(f.orden) || 0,
+        nombre: String(f.nombre || ""),
+        grupo: String(f.grupo || "principal"),
+        estado: est?.estado || "pendiente",
+        fecha_fin: est?.fecha_fin || null,
+      };
+    });
+
+  let faseActual: { id: string; nombre: string; estado: string } | null = null;
+  if (input.faseActualId) {
+    const found = fasesOrdenadas.find((f) => f.id === String(input.faseActualId));
+    if (found) {
+      faseActual = { id: found.id, nombre: found.nombre, estado: found.estado };
+    }
+  }
+  if (!faseActual) {
+    const activa = fasesOrdenadas.find(
+      (f) =>
+        f.grupo === "principal" &&
+        (f.estado === "en_proceso" || f.estado === "incompleta" || f.estado === "pausada")
+    );
+    if (activa) {
+      faseActual = { id: activa.id, nombre: activa.nombre, estado: activa.estado };
+    }
+  }
+
+  let siguienteFase: { id: string; nombre: string; estado: string } | null = null;
+  if (!faseActual) {
+    const pend =
+      fasesOrdenadas.find((f) => f.grupo === "principal" && f.estado === "pendiente") ||
+      fasesOrdenadas.find((f) => f.estado === "pendiente");
+    if (pend) {
+      siguienteFase = { id: pend.id, nombre: pend.nombre, estado: pend.estado };
+    }
+  }
+
+  return {
+    orden_id: input.ordenId,
+    etapa,
+    ingresada_el: input.ingresadaEl ? String(input.ingresadaEl) : null,
+    fase_actual: faseActual,
+    siguiente_fase: siguienteFase,
+    fases: fasesOrdenadas,
+  };
+}
 
 export interface ParametrosEntrega {
   orgId: string;

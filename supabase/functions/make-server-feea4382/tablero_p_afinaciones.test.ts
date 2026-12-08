@@ -254,3 +254,73 @@ Deno.test("N2: aviso de cotizacion_aprobada indica que los equipos quedaron en P
     assertStringIncludes(String(avisos[0].mensaje), "Por entrar");
   });
 });
+
+Deno.test("Ruta GET /ordenes-trabajo/:id/estado-produccion responde 200 con fase actual y 404 para otra org", async () => {
+  let existeEnOrg = true;
+  const server = Deno.serve({ port: 0, hostname: "127.0.0.1", onListen: () => {} }, (req) => {
+    const url = new URL(req.url);
+    const json = (data: unknown, status = 200) =>
+      new Response(JSON.stringify(data), { status, headers: { "content-type": "application/json" } });
+    const wantSingle = (req.headers.get("accept") || "").includes("vnd.pgrst.object+json");
+
+    if (url.pathname === "/auth/v1/user") return json({ id: U_A, email: "alm@leolca.test" });
+    if (url.pathname === "/rest/v1/perfiles_organizacion") {
+      const row = { organizacion_id: ORG_A, usuario_id: U_A, rol: "usuario", area_operativa: "Almacén" };
+      return json(wantSingle ? row : [row]);
+    }
+    if (url.pathname === "/rest/v1/ordenes_trabajo") {
+      if (!existeEnOrg) return json(wantSingle ? null : [], wantSingle ? 406 : 200);
+      const row = {
+        id: ORD_1,
+        organizacion_id: ORG_A,
+        linea_producto_id: LIN_PLAT,
+        etapa: "en_produccion",
+        ingresada_el: "2026-12-08T10:00:00Z",
+        fase_actual_id: "f2",
+      };
+      return json(wantSingle ? row : [row]);
+    }
+    if (url.pathname === "/rest/v1/fases_produccion") {
+      return json([
+        { id: "f1", orden: 1, nombre: "Corte", grupo: "principal" },
+        { id: "f2", orden: 2, nombre: "Chasis", grupo: "principal" },
+      ]);
+    }
+    if (url.pathname === "/rest/v1/orden_fases") {
+      return json([
+        { fase_id: "f1", estado: "terminada", fecha_fin: "2026-12-07T15:00:00Z" },
+        { fase_id: "f2", estado: "en_proceso", fecha_fin: null },
+      ]);
+    }
+    return json([]);
+  });
+
+  const addr = server.addr as Deno.NetAddr;
+  const prev = {
+    url: Deno.env.get("SUPABASE_URL"),
+    anon: Deno.env.get("SUPABASE_ANON_KEY"),
+    service: Deno.env.get("SUPABASE_SERVICE_ROLE_KEY"),
+  };
+  Deno.env.set("SUPABASE_URL", `http://127.0.0.1:${addr.port}`);
+  Deno.env.set("SUPABASE_ANON_KEY", "test-anon");
+  Deno.env.set("SUPABASE_SERVICE_ROLE_KEY", "test-service");
+
+  try {
+    const rOk = await app.request(`/ordenes-trabajo/${ORD_1}/estado-produccion`, { headers: HEADERS });
+    assertEquals(rOk.status, 200, await rOk.clone().text());
+    const j = await rOk.json();
+    assertEquals(j.etapa, "en_produccion");
+    assertEquals(j.fase_actual.nombre, "Chasis");
+    assertEquals(j.fases.length, 2);
+
+    existeEnOrg = false;
+    const r404 = await app.request(`/ordenes-trabajo/${ORD_1}/estado-produccion`, { headers: HEADERS });
+    assertEquals(r404.status, 404);
+  } finally {
+    await server.shutdown();
+    for (const [k, v] of [["SUPABASE_URL", prev.url], ["SUPABASE_ANON_KEY", prev.anon], ["SUPABASE_SERVICE_ROLE_KEY", prev.service]] as const) {
+      if (v === undefined) Deno.env.delete(k);
+      else Deno.env.set(k, v);
+    }
+  }
+});
