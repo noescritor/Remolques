@@ -6,6 +6,7 @@ import {
   PiePdf,
   SeccionPdf,
   TarjetaCifraPdf,
+  TablaPdf,
   PastillaPdf,
   acentoEstado,
   COLOR,
@@ -55,7 +56,9 @@ function Th({ children, ancho, al = 'izq' }: { children: React.ReactNode; ancho:
   return <Text style={[st.th, st[al], { width: ancho }]}>{children}</Text>;
 }
 
-/** Celda de cifra: valor principal en mono y, opcional, una línea secundaria gris. */
+const alinear = (al: Alineacion) => (al === 'der' ? 'right' : al === 'centro' ? 'center' : 'left');
+
+/** Celda de cifra: valor principal en mono y, opcional, una línea secundaria gris (sans). */
 function CeldaCifra({
   valor,
   sub,
@@ -71,14 +74,8 @@ function CeldaCifra({
 }) {
   return (
     <View style={[st[al], { width: ancho }]}>
-      <Text style={[st.mono, { textAlign: al === 'der' ? 'right' : al === 'centro' ? 'center' : 'left' }, fuerte ? { fontWeight: 500 } : {}]}>
-        {valor}
-      </Text>
-      {sub ? (
-        <Text style={[st.muted, { textAlign: al === 'der' ? 'right' : al === 'centro' ? 'center' : 'left' }]}>
-          {sub}
-        </Text>
-      ) : null}
+      <Text style={[st.mono, { textAlign: alinear(al) }, fuerte ? { fontWeight: 500 } : {}]}>{valor}</Text>
+      {sub ? <Text style={[st.muted, { textAlign: alinear(al) }]}>{sub}</Text> : null}
     </View>
   );
 }
@@ -90,6 +87,8 @@ function fecha(v: string | null | undefined): string {
   return formatearFechaCortaCxp(v).toUpperCase();
 }
 
+const plural = (n: number, uno: string, varios: string) => `${n} ${n === 1 ? uno : varios}`;
+
 // ── 1. PDF GENERAL (todos los proveedores, separado por moneda) ──
 
 export interface CxpReporteGeneralPDFProps {
@@ -98,6 +97,66 @@ export interface CxpReporteGeneralPDFProps {
   filtros: FiltrosPdfInfo;
   generadoPor: string;
   generadoEn: string;
+}
+
+const W = {
+  prov: '19%',
+  compradas: '11%',
+  pag: '5%',
+  abon: '5%',
+  spag: '5%',
+  canc: '5%',
+  pagos: '11%',
+  notas: '8%',
+  pedidos: '6%',
+  inicial: '8.5%',
+  debe: '9.5%',
+  favor: '7%',
+};
+
+function FilaGeneralPdf({ f, mon, total = false }: { f: any; mon: any; total?: boolean }) {
+  return (
+    <View style={total ? st.totalFila : st.tdFila} wrap={false}>
+      {total ? (
+        <Text style={[st.th, st.izq, { width: W.prov, color: COLOR.texto }]}>Total {mon}</Text>
+      ) : (
+        <View style={[st.izq, { width: W.prov }]}>
+          <Text style={st.medio}>{f.proveedor}</Text>
+          {f.rfc ? <Text style={[st.mono, st.muted]}>{f.rfc}</Text> : null}
+        </View>
+      )}
+      <CeldaCifra
+        ancho={W.compradas}
+        valor={formatearMonedaDe(f.total_facturado || 0, mon)}
+        sub={plural(f.num_facturas || 0, 'factura', 'facturas')}
+        fuerte={total}
+      />
+      <CeldaCifra ancho={W.pag} al="centro" valor={String(f.facturas_pagadas ?? 0)} fuerte={total} />
+      <CeldaCifra ancho={W.abon} al="centro" valor={String(f.facturas_con_abono ?? 0)} fuerte={total} />
+      <CeldaCifra ancho={W.spag} al="centro" valor={String(f.facturas_sin_pagar ?? 0)} fuerte={total} />
+      <CeldaCifra ancho={W.canc} al="centro" valor={String(f.facturas_canceladas ?? 0)} fuerte={total} />
+      <CeldaCifra
+        ancho={W.pagos}
+        valor={formatearMonedaDe(f.total_pagado || 0, mon)}
+        sub={plural(f.num_pagos ?? 0, 'pago', 'pagos')}
+        fuerte={total}
+      />
+      <CeldaCifra
+        ancho={W.notas}
+        valor={total || (f.total_notas_credito || 0) > 0 ? formatearMonedaDe(f.total_notas_credito || 0, mon) : guion}
+        sub={(f.num_notas_credito ?? 0) > 0 ? plural(f.num_notas_credito, 'nota', 'notas') : null}
+        fuerte={total}
+      />
+      <CeldaCifra ancho={W.pedidos} al="centro" valor={String(f.pedidos ?? 0)} fuerte={total} />
+      <CeldaCifra ancho={W.inicial} valor={formatearMonedaDe(f.saldo_inicial || 0, mon)} fuerte={total} />
+      <CeldaCifra ancho={W.debe} valor={formatearMonedaDe(f.debe_al_corte || 0, mon)} fuerte />
+      <CeldaCifra
+        ancho={W.favor}
+        valor={total || (f.saldo_a_favor || 0) > 0 ? formatearMonedaDe(f.saldo_a_favor || 0, mon) : guion}
+        fuerte={total}
+      />
+    </View>
+  );
 }
 
 export function CxpReporteGeneralPDF({
@@ -112,21 +171,6 @@ export function CxpReporteGeneralPDF({
   const secciones = construirSeccionesGeneral(data, filtros);
   const periodoTexto = etiquetaPeriodoConFechas(filtros.periodo, filtros.desde, filtros.hasta);
 
-  const W = {
-    prov: '19%',
-    compradas: '11%',
-    pag: '5%',
-    abon: '5%',
-    spag: '5%',
-    canc: '5%',
-    pagos: '11%',
-    notas: '8%',
-    pedidos: '6%',
-    inicial: '8.5%',
-    debe: '9.5%',
-    favor: '7%',
-  };
-
   return (
     <Document title={`Reporte CxP Proveedores ${filtros.desde} a ${filtros.hasta}`}>
       <Page size="LETTER" orientation="landscape" style={st.paginaHorizontal}>
@@ -134,10 +178,7 @@ export function CxpReporteGeneralPDF({
           empresa={empresa?.nombre}
           titulo="Cuentas por pagar por proveedor"
           subtitulo={periodoTexto}
-          lineas={[
-            `Filtros: ${describirFiltros(filtros)}`,
-            empresa?.rfc ? `RFC ${empresa.rfc}` : null,
-          ]}
+          lineas={[`Filtros: ${describirFiltros(filtros)}`, empresa?.rfc ? `RFC ${empresa.rfc}` : null]}
           meta={[
             { etiqueta: 'Generado', valor: generadoEn },
             { etiqueta: 'Por', valor: generadoPor || 'Usuario' },
@@ -152,18 +193,18 @@ export function CxpReporteGeneralPDF({
               <TarjetaCifraPdf
                 etiqueta={`Debe al corte ${mon}`}
                 valor={formatearMonedaDe(tot.debe_al_corte || 0, mon)}
-                sub={`${filas.length} ${filas.length === 1 ? 'proveedor' : 'proveedores'}`}
+                sub={plural(filas.length, 'proveedor', 'proveedores')}
                 acento="violeta"
               />
               <TarjetaCifraPdf
                 etiqueta={`Compras ${mon}`}
                 valor={formatearMonedaDe(tot.total_facturado || 0, mon)}
-                sub={`${tot.num_facturas || 0} facturas`}
+                sub={plural(tot.num_facturas || 0, 'factura', 'facturas')}
               />
               <TarjetaCifraPdf
                 etiqueta={`Pagos ${mon}`}
                 valor={formatearMonedaDe(tot.total_pagado || 0, mon)}
-                sub={`${tot.num_pagos ?? 0} pagos`}
+                sub={plural(tot.num_pagos ?? 0, 'pago', 'pagos')}
                 ultima={i === secciones.length - 1}
               />
             </React.Fragment>
@@ -172,92 +213,31 @@ export function CxpReporteGeneralPDF({
         <Text style={[st.muted, { marginBottom: 2 }]}>Cada moneda se reporta por separado, sin conversión.</Text>
 
         {secciones.map(({ moneda: mon, filas, totales: tot }) => (
-          <View key={mon} wrap>
-            <SeccionPdf
-              titulo={`Proveedores en ${mon}`}
-              detalle={`${filas.length} ${filas.length === 1 ? 'proveedor' : 'proveedores'}`}
-            />
-
-            <View style={st.thFila} fixed>
-              <Th ancho={W.prov}>Proveedor</Th>
-              <Th ancho={W.compradas} al="der">Compradas</Th>
-              <Th ancho={W.pag} al="centro">Pag.</Th>
-              <Th ancho={W.abon} al="centro">Abon.</Th>
-              <Th ancho={W.spag} al="centro">S/pag</Th>
-              <Th ancho={W.canc} al="centro">Canc.</Th>
-              <Th ancho={W.pagos} al="der">Pagos periodo</Th>
-              <Th ancho={W.notas} al="der">Notas créd.</Th>
-              <Th ancho={W.pedidos} al="centro">Ped.</Th>
-              <Th ancho={W.inicial} al="der">Saldo inicial</Th>
-              <Th ancho={W.debe} al="der">Debe al corte</Th>
-              <Th ancho={W.favor} al="der">A favor</Th>
-            </View>
-
-            {filas.length === 0 ? (
-              <Text style={st.vacio}>Sin movimientos en {mon} para el periodo seleccionado.</Text>
-            ) : (
-              filas.map((p) => (
-                <View key={`${p.proveedor_id}-${mon}`} style={st.tdFila} wrap={false}>
-                  <View style={[st.izq, { width: W.prov }]}>
-                    <Text style={st.medio}>{p.proveedor}</Text>
-                    {p.rfc ? <Text style={[st.mono, st.muted]}>{p.rfc}</Text> : null}
-                  </View>
-                  <CeldaCifra
-                    ancho={W.compradas}
-                    valor={formatearMonedaDe(p.total_facturado || 0, mon)}
-                    sub={`${p.num_facturas || 0} fact.`}
-                  />
-                  <CeldaCifra ancho={W.pag} al="centro" valor={String(p.facturas_pagadas ?? 0)} />
-                  <CeldaCifra ancho={W.abon} al="centro" valor={String(p.facturas_con_abono ?? 0)} />
-                  <CeldaCifra ancho={W.spag} al="centro" valor={String(p.facturas_sin_pagar ?? 0)} />
-                  <CeldaCifra ancho={W.canc} al="centro" valor={String(p.facturas_canceladas ?? 0)} />
-                  <CeldaCifra
-                    ancho={W.pagos}
-                    valor={formatearMonedaDe(p.total_pagado || 0, mon)}
-                    sub={`${p.num_pagos ?? 0} pagos`}
-                  />
-                  <CeldaCifra
-                    ancho={W.notas}
-                    valor={(p.total_notas_credito || 0) > 0 ? formatearMonedaDe(p.total_notas_credito, mon) : guion}
-                    sub={(p.num_notas_credito ?? 0) > 0 ? `${p.num_notas_credito} ${p.num_notas_credito === 1 ? 'nota' : 'notas'}` : null}
-                  />
-                  <CeldaCifra ancho={W.pedidos} al="centro" valor={String(p.pedidos ?? 0)} />
-                  <CeldaCifra ancho={W.inicial} valor={formatearMonedaDe(p.saldo_inicial || 0, mon)} />
-                  <CeldaCifra ancho={W.debe} valor={formatearMonedaDe(p.debe_al_corte, mon)} fuerte />
-                  <CeldaCifra
-                    ancho={W.favor}
-                    valor={(p.saldo_a_favor || 0) > 0 ? formatearMonedaDe(p.saldo_a_favor, mon) : guion}
-                  />
-                </View>
-              ))
-            )}
-
-            {/* Totales */}
-            <View style={st.totalFila} wrap={false}>
-              <Text style={[st.th, st.izq, { width: W.prov, color: COLOR.texto }]}>Total {mon}</Text>
-              <CeldaCifra
-                ancho={W.compradas}
-                valor={formatearMonedaDe(tot.total_facturado || 0, mon)}
-                sub={`${tot.num_facturas || 0} fact.`}
-                fuerte
-              />
-              <CeldaCifra ancho={W.pag} al="centro" valor={String(tot.facturas_pagadas ?? 0)} fuerte />
-              <CeldaCifra ancho={W.abon} al="centro" valor={String(tot.facturas_con_abono ?? 0)} fuerte />
-              <CeldaCifra ancho={W.spag} al="centro" valor={String(tot.facturas_sin_pagar ?? 0)} fuerte />
-              <CeldaCifra ancho={W.canc} al="centro" valor={String(tot.facturas_canceladas ?? 0)} fuerte />
-              <CeldaCifra
-                ancho={W.pagos}
-                valor={formatearMonedaDe(tot.total_pagado || 0, mon)}
-                sub={`${tot.num_pagos ?? 0} pagos`}
-                fuerte
-              />
-              <CeldaCifra ancho={W.notas} valor={formatearMonedaDe(tot.total_notas_credito || 0, mon)} fuerte />
-              <CeldaCifra ancho={W.pedidos} al="centro" valor={String(tot.pedidos ?? 0)} fuerte />
-              <CeldaCifra ancho={W.inicial} valor={formatearMonedaDe(tot.saldo_inicial || 0, mon)} fuerte />
-              <CeldaCifra ancho={W.debe} valor={formatearMonedaDe(tot.debe_al_corte, mon)} fuerte />
-              <CeldaCifra ancho={W.favor} valor={formatearMonedaDe(tot.saldo_a_favor || 0, mon)} fuerte />
-            </View>
-          </View>
+          <TablaPdf
+            key={mon}
+            titulo={
+              <SeccionPdf titulo={`Proveedores en ${mon}`} detalle={plural(filas.length, 'proveedor', 'proveedores')} />
+            }
+            encabezado={
+              <View style={st.thFila}>
+                <Th ancho={W.prov}>Proveedor</Th>
+                <Th ancho={W.compradas} al="der">Compradas</Th>
+                <Th ancho={W.pag} al="centro">Pag.</Th>
+                <Th ancho={W.abon} al="centro">Abon.</Th>
+                <Th ancho={W.spag} al="centro">S/pag</Th>
+                <Th ancho={W.canc} al="centro">Canc.</Th>
+                <Th ancho={W.pagos} al="der">Pagos periodo</Th>
+                <Th ancho={W.notas} al="der">Notas créd.</Th>
+                <Th ancho={W.pedidos} al="centro">Ped.</Th>
+                <Th ancho={W.inicial} al="der">Saldo inicial</Th>
+                <Th ancho={W.debe} al="der">Debe al corte</Th>
+                <Th ancho={W.favor} al="der">A favor</Th>
+              </View>
+            }
+            vacio={<Text style={st.vacio}>Sin movimientos en {mon} para el periodo seleccionado.</Text>}
+            filas={filas.map((p) => <FilaGeneralPdf key={`${p.proveedor_id}-${mon}`} f={p} mon={mon} />)}
+            total={<FilaGeneralPdf f={tot} mon={mon} total />}
+          />
         ))}
 
         <PiePdf texto={`${empresa?.nombre || 'Empresa'} · Cuentas por pagar · ${periodoTexto}`} />
@@ -305,10 +285,7 @@ export function CxpReporteProveedorPDF({
           empresa={empresa?.nombre}
           titulo={prov.nombre || 'Proveedor'}
           subtitulo={`Estado de cuenta de proveedor · ${periodoTexto}`}
-          lineas={[
-            prov.rfc ? `RFC ${prov.rfc}` : null,
-            `Filtros: ${describirFiltros(filtros)}`,
-          ]}
+          lineas={[prov.rfc ? `RFC ${prov.rfc}` : null, `Filtros: ${describirFiltros(filtros)}`]}
           meta={meta}
         />
 
@@ -328,12 +305,12 @@ export function CxpReporteProveedorPDF({
                 <TarjetaCifraPdf
                   etiqueta="Compras"
                   valor={formatearMonedaDe(r.total_facturado || 0, mon)}
-                  sub={`${r.num_facturas} facturas`}
+                  sub={plural(r.num_facturas, 'factura', 'facturas')}
                 />
                 <TarjetaCifraPdf
                   etiqueta="Pagos en periodo"
                   valor={formatearMonedaDe(r.total_pagado || 0, mon)}
-                  sub={`${r.num_pagos} pagos · Notas ${formatearMonedaDe(r.total_notas_credito || 0, mon)}`}
+                  sub={`${plural(r.num_pagos, 'pago', 'pagos')} · Notas ${formatearMonedaDe(r.total_notas_credito || 0, mon)}`}
                 />
                 <TarjetaCifraPdf
                   etiqueta="Pagadas / abono / sin pagar"
@@ -347,177 +324,179 @@ export function CxpReporteProveedorPDF({
         })}
 
         {/* Facturas del periodo */}
-        <View wrap>
-          <SeccionPdf titulo="Facturas del periodo" detalle={`${facturas.length}`} />
-          <View style={st.thFila} fixed>
-            <Th ancho="10%">Folio</Th>
-            <Th ancho="17%">UUID</Th>
-            <Th ancho="11.5%" al="centro">Emisión</Th>
-            <Th ancho="11.5%" al="centro">Vence</Th>
-            <Th ancho="12%" al="der">Importe</Th>
-            <Th ancho="12%" al="der">Pagado</Th>
-            <Th ancho="12%" al="der">Saldo</Th>
-            <Th ancho="14%" al="centro">Estado</Th>
-          </View>
-          {facturas.length === 0 ? (
-            <Text style={st.vacio}>Sin facturas emitidas en el periodo.</Text>
-          ) : (
-            facturas.map((f) => (
-              <View key={f.id} style={st.tdFila} wrap={false}>
-                <Text style={[st.mono, st.izq, { width: '10%', fontWeight: 500 }]}>{f.folio || guion}</Text>
-                <Text style={[st.mono, st.muted, st.izq, { width: '17%', fontSize: 5.8 }]}>
-                  {f.uuid_fiscal ? String(f.uuid_fiscal).slice(0, 22).toUpperCase() : 'SIN UUID'}
-                </Text>
-                <Text style={[st.mono, st.centro, { width: '11.5%' }]}>{fecha(f.emision)}</Text>
-                <Text style={[st.mono, st.centro, { width: '11.5%' }]}>{fecha(f.vencimiento)}</Text>
-                <CeldaCifra ancho="12%" valor={formatearMonedaDe(f.importe || 0, f.moneda || 'MXN')} />
-                <CeldaCifra ancho="12%" valor={formatearMonedaDe(f.pagado || 0, f.moneda || 'MXN')} />
-                <CeldaCifra ancho="12%" valor={formatearMonedaDe(f.saldo || 0, f.moneda || 'MXN')} fuerte />
-                <View style={{ width: '14%' }}>
-                  <PastillaPdf texto={f.estado || guion} acento={acentoEstado(f.estado)} />
-                </View>
+        <TablaPdf
+          titulo={<SeccionPdf titulo="Facturas del periodo" detalle={`${facturas.length}`} />}
+          encabezado={
+            <View style={st.thFila}>
+              <Th ancho="10%">Folio</Th>
+              <Th ancho="17%">UUID</Th>
+              <Th ancho="11.5%" al="centro">Emisión</Th>
+              <Th ancho="11.5%" al="centro">Vence</Th>
+              <Th ancho="12%" al="der">Importe</Th>
+              <Th ancho="12%" al="der">Pagado</Th>
+              <Th ancho="12%" al="der">Saldo</Th>
+              <Th ancho="14%" al="centro">Estado</Th>
+            </View>
+          }
+          vacio={<Text style={st.vacio}>Sin facturas emitidas en el periodo.</Text>}
+          filas={facturas.map((f) => (
+            <View key={f.id} style={st.tdFila} wrap={false}>
+              <Text style={[st.mono, st.izq, { width: '10%', fontWeight: 500 }]}>{f.folio || guion}</Text>
+              <Text style={[st.mono, st.muted, st.izq, { width: '17%', fontSize: 5.8 }]}>
+                {f.uuid_fiscal ? String(f.uuid_fiscal).slice(0, 22).toUpperCase() : 'SIN UUID'}
+              </Text>
+              <Text style={[st.mono, st.centro, { width: '11.5%' }]}>{fecha(f.emision)}</Text>
+              <Text style={[st.mono, st.centro, { width: '11.5%' }]}>{fecha(f.vencimiento)}</Text>
+              <CeldaCifra ancho="12%" valor={formatearMonedaDe(f.importe || 0, f.moneda || 'MXN')} />
+              <CeldaCifra ancho="12%" valor={formatearMonedaDe(f.pagado || 0, f.moneda || 'MXN')} />
+              <CeldaCifra ancho="12%" valor={formatearMonedaDe(f.saldo || 0, f.moneda || 'MXN')} fuerte />
+              <View style={{ width: '14%' }}>
+                <PastillaPdf texto={f.estado || guion} acento={acentoEstado(f.estado)} />
               </View>
-            ))
-          )}
-        </View>
+            </View>
+          ))}
+        />
 
         {/* Pagos del periodo */}
-        <View wrap>
-          <SeccionPdf titulo="Pagos del periodo" detalle={`${pagos.length}`} />
-          <View style={st.thFila} fixed>
-            <Th ancho="11%" al="centro">Fecha</Th>
-            <Th ancho="14%" al="der">Monto</Th>
-            <Th ancho="13%" al="centro">Método</Th>
-            <Th ancho="16%">Referencia</Th>
-            <Th ancho="15%">Recibió</Th>
-            <Th ancho="31%">Aplicado a facturas</Th>
-          </View>
-          {pagos.length === 0 ? (
-            <Text style={st.vacio}>Sin pagos registrados en el periodo.</Text>
-          ) : (
-            pagos.map((p) => (
-              <View key={p.id} style={st.tdFila} wrap={false}>
-                <Text style={[st.mono, st.centro, { width: '11%' }]}>{fecha(p.fecha)}</Text>
-                <CeldaCifra ancho="14%" valor={formatearMonedaDe(p.monto || 0, p.moneda || 'MXN')} fuerte />
-                <Text style={[st.centro, { width: '13%' }]}>{p.metodo}</Text>
-                <Text style={[st.izq, { width: '16%' }]}>{p.referencia}</Text>
-                <Text style={[st.izq, { width: '15%' }]}>{p.recibio}</Text>
-                <Text style={[st.izq, st.sec, { width: '31%', fontSize: 7 }]}>{p.aplicado}</Text>
-              </View>
-            ))
-          )}
-        </View>
+        <TablaPdf
+          titulo={<SeccionPdf titulo="Pagos del periodo" detalle={`${pagos.length}`} />}
+          encabezado={
+            <View style={st.thFila}>
+              <Th ancho="11%" al="centro">Fecha</Th>
+              <Th ancho="14%" al="der">Monto</Th>
+              <Th ancho="13%" al="centro">Método</Th>
+              <Th ancho="16%">Referencia</Th>
+              <Th ancho="15%">Recibió</Th>
+              <Th ancho="31%">Aplicado a facturas</Th>
+            </View>
+          }
+          vacio={<Text style={st.vacio}>Sin pagos registrados en el periodo.</Text>}
+          filas={pagos.map((p) => (
+            <View key={p.id} style={st.tdFila} wrap={false}>
+              <Text style={[st.mono, st.centro, { width: '11%' }]}>{fecha(p.fecha)}</Text>
+              <CeldaCifra ancho="14%" valor={formatearMonedaDe(p.monto || 0, p.moneda || 'MXN')} fuerte />
+              <Text style={[st.centro, { width: '13%' }]}>{p.metodo}</Text>
+              <Text style={[st.izq, { width: '16%' }]}>{p.referencia}</Text>
+              <Text style={[st.izq, { width: '15%' }]}>{p.recibio}</Text>
+              <Text style={[st.izq, st.sec, { width: '31%', fontSize: 7 }]}>{p.aplicado}</Text>
+            </View>
+          ))}
+        />
 
         {/* Pedidos (órdenes de compra) del periodo */}
-        <View wrap>
-          <SeccionPdf titulo="Pedidos (órdenes de compra)" detalle={`${pedidos.length}`} />
-          <View style={st.thFila} fixed>
-            <Th ancho="14%">Folio</Th>
-            <Th ancho="11%" al="centro">Fecha</Th>
-            <Th ancho="13%" al="centro">Estado</Th>
-            <Th ancho="37%">Partidas</Th>
-            <Th ancho="25%">Facturas ligadas</Th>
-          </View>
-          {pedidos.length === 0 ? (
-            <Text style={st.vacio}>Sin pedidos registrados en el periodo.</Text>
-          ) : (
-            pedidos.map((ped) => (
-              <View key={ped.id} style={st.tdFila} wrap={false}>
-                <Text style={[st.mono, st.izq, { width: '14%', fontWeight: 500 }]}>{ped.folio}</Text>
-                <Text style={[st.mono, st.centro, { width: '11%' }]}>{fecha(ped.fecha)}</Text>
-                <View style={{ width: '13%' }}>
-                  <PastillaPdf texto={ped.estado || guion} acento={acentoEstado(ped.estado)} />
-                </View>
-                <Text style={[st.izq, st.sec, { width: '37%', fontSize: 7 }]}>{ped.partidas}</Text>
-                <Text style={[st.izq, st.sec, { width: '25%', fontSize: 7 }]}>{ped.facturas}</Text>
+        <TablaPdf
+          titulo={<SeccionPdf titulo="Pedidos (órdenes de compra)" detalle={`${pedidos.length}`} />}
+          encabezado={
+            <View style={st.thFila}>
+              <Th ancho="14%">Folio</Th>
+              <Th ancho="11%" al="centro">Fecha</Th>
+              <Th ancho="13%" al="centro">Estado</Th>
+              <Th ancho="37%">Partidas</Th>
+              <Th ancho="25%">Facturas ligadas</Th>
+            </View>
+          }
+          vacio={<Text style={st.vacio}>Sin pedidos registrados en el periodo.</Text>}
+          filas={pedidos.map((ped) => (
+            <View key={ped.id} style={st.tdFila} wrap={false}>
+              <Text style={[st.mono, st.izq, { width: '14%', fontWeight: 500 }]}>{ped.folio}</Text>
+              <Text style={[st.mono, st.centro, { width: '11%' }]}>{fecha(ped.fecha)}</Text>
+              <View style={{ width: '13%' }}>
+                <PastillaPdf texto={ped.estado || guion} acento={acentoEstado(ped.estado)} />
               </View>
-            ))
-          )}
-        </View>
+              <Text style={[st.izq, st.sec, { width: '37%', fontSize: 7 }]}>{ped.partidas}</Text>
+              <Text style={[st.izq, st.sec, { width: '25%', fontSize: 7 }]}>{ped.facturas}</Text>
+            </View>
+          ))}
+        />
 
         {/* Notas de crédito y devoluciones */}
-        <View wrap>
-          <SeccionPdf
-            titulo="Notas de crédito y devoluciones"
-            detalle={`${notas.length} ${notas.length === 1 ? 'nota' : 'notas'} · ${devoluciones.length} ${devoluciones.length === 1 ? 'devolución' : 'devoluciones'}`}
-          />
-          {notas.length === 0 && devoluciones.length === 0 ? (
+        {notas.length === 0 && devoluciones.length === 0 ? (
+          <View wrap={false}>
+            <SeccionPdf titulo="Notas de crédito y devoluciones" detalle="0" />
             <Text style={st.vacio}>Sin notas de crédito ni devoluciones en el periodo.</Text>
-          ) : (
-            <>
-              {notas.length > 0 && (
-                <View wrap>
-                  <View style={st.thFila} fixed>
+          </View>
+        ) : (
+          <>
+            {notas.length > 0 && (
+              <TablaPdf
+                titulo={<SeccionPdf titulo="Notas de crédito" detalle={`${notas.length}`} />}
+                encabezado={
+                  <View style={st.thFila}>
                     <Th ancho="13%" al="centro">Fecha</Th>
                     <Th ancho="17%">Folio / tipo</Th>
                     <Th ancho="48%">Motivo / UUID</Th>
                     <Th ancho="22%" al="der">Importe</Th>
                   </View>
-                  {notas.map((nc) => (
-                    <View key={nc.id} style={st.tdFila} wrap={false}>
-                      <Text style={[st.mono, st.centro, { width: '13%' }]}>{fecha(nc.fecha)}</Text>
-                      <Text style={[st.izq, { width: '17%' }]}>{nc.folio}</Text>
-                      <Text style={[st.izq, st.sec, { width: '48%', fontSize: 7 }]}>{nc.motivo}</Text>
-                      <CeldaCifra ancho="22%" valor={formatearMonedaDe(nc.importe || 0, nc.moneda || 'MXN')} fuerte />
-                    </View>
-                  ))}
-                </View>
-              )}
-              {devoluciones.length > 0 && (
-                <View wrap style={{ marginTop: 6 }}>
-                  <View style={st.thFila} fixed>
+                }
+                filas={notas.map((nc) => (
+                  <View key={nc.id} style={st.tdFila} wrap={false}>
+                    <Text style={[st.mono, st.centro, { width: '13%' }]}>{fecha(nc.fecha)}</Text>
+                    <Text style={[st.izq, { width: '17%' }]}>{nc.folio}</Text>
+                    <Text style={[st.izq, st.sec, { width: '48%', fontSize: 7 }]}>{nc.motivo}</Text>
+                    <CeldaCifra ancho="22%" valor={formatearMonedaDe(nc.importe || 0, nc.moneda || 'MXN')} fuerte />
+                  </View>
+                ))}
+              />
+            )}
+            {devoluciones.length > 0 && (
+              <TablaPdf
+                titulo={<SeccionPdf titulo="Devoluciones" detalle={`${devoluciones.length}`} />}
+                encabezado={
+                  <View style={st.thFila}>
                     <Th ancho="13%" al="centro">Fecha</Th>
                     <Th ancho="17%" al="centro">Estado</Th>
                     <Th ancho="48%">Descripción de la devolución</Th>
                     <Th ancho="22%" al="der">Importe</Th>
                   </View>
-                  {devoluciones.map((dv) => (
-                    <View key={dv.id} style={st.tdFila} wrap={false}>
-                      <Text style={[st.mono, st.centro, { width: '13%' }]}>{fecha(dv.fecha)}</Text>
-                      <View style={{ width: '17%' }}>
-                        <PastillaPdf texto={dv.estado || guion} acento={acentoEstado(dv.estado)} />
-                      </View>
-                      <Text style={[st.izq, st.sec, { width: '48%', fontSize: 7 }]}>{dv.descripcion}</Text>
-                      <CeldaCifra ancho="22%" valor={formatearMonedaDe(dv.importe || 0, dv.moneda || 'MXN')} fuerte />
+                }
+                filas={devoluciones.map((dv) => (
+                  <View key={dv.id} style={st.tdFila} wrap={false}>
+                    <Text style={[st.mono, st.centro, { width: '13%' }]}>{fecha(dv.fecha)}</Text>
+                    <View style={{ width: '17%' }}>
+                      <PastillaPdf texto={dv.estado || guion} acento={acentoEstado(dv.estado)} />
                     </View>
-                  ))}
-                </View>
-              )}
-            </>
-          )}
-        </View>
+                    <Text style={[st.izq, st.sec, { width: '48%', fontSize: 7 }]}>{dv.descripcion}</Text>
+                    <CeldaCifra ancho="22%" valor={formatearMonedaDe(dv.importe || 0, dv.moneda || 'MXN')} fuerte />
+                  </View>
+                ))}
+              />
+            )}
+          </>
+        )}
 
         {/* Movimientos cronológicos por moneda, terminando en Debe al corte */}
         {datos.movimientos.map(({ moneda: mon, filas: movs, debe_al_corte: saldoCorte }) => (
-          <View key={`movs-${mon}`} wrap>
-            <SeccionPdf titulo={`Movimientos en orden de fecha (${mon})`} detalle={`${movs.length}`} minPresenceAhead={60} />
-            <View style={st.thFila} fixed={movs.length > 15}>
-              <Th ancho="12%" al="centro">Fecha</Th>
-              <Th ancho="17%">Referencia</Th>
-              <Th ancho="35%">Concepto</Th>
-              <Th ancho="12%" al="der">Cargo (+)</Th>
-              <Th ancho="12%" al="der">Abono (−)</Th>
-              <Th ancho="12%" al="der">Saldo</Th>
-            </View>
-            {movs.length === 0 ? (
-              <Text style={st.vacio}>Sin movimientos en {mon}.</Text>
-            ) : (
-              movs.map((mv, idx) => (
-                <View key={`${mon}-${idx}`} style={st.tdFila} wrap={false}>
-                  <Text style={[st.mono, st.centro, { width: '12%' }]}>{fecha(mv.fecha)}</Text>
-                  <Text style={[st.mono, st.izq, { width: '17%' }]}>{String(mv.referencia || guion).toUpperCase()}</Text>
-                  <Text style={[st.izq, { width: '35%' }]}>{mv.concepto}</Text>
-                  <CeldaCifra ancho="12%" valor={mv.cargo > 0 ? formatearMonedaDe(mv.cargo, mon) : guion} />
-                  <CeldaCifra ancho="12%" valor={mv.abono > 0 ? formatearMonedaDe(mv.abono, mon) : guion} />
-                  <CeldaCifra ancho="12%" valor={formatearMonedaDe(mv.saldo, mon)} fuerte />
-                </View>
-              ))
-            )}
-            <View style={st.totalFila} wrap={false}>
-              <Text style={[st.th, st.izq, { width: '88%', color: COLOR.texto }]}>Debe al corte ({mon})</Text>
-              <CeldaCifra ancho="12%" valor={formatearMonedaDe(saldoCorte, mon)} fuerte />
-            </View>
-          </View>
+          <TablaPdf
+            key={`movs-${mon}`}
+            titulo={<SeccionPdf titulo={`Movimientos en orden de fecha (${mon})`} detalle={`${movs.length}`} />}
+            encabezado={
+              <View style={st.thFila}>
+                <Th ancho="12%" al="centro">Fecha</Th>
+                <Th ancho="17%">Referencia</Th>
+                <Th ancho="35%">Concepto</Th>
+                <Th ancho="12%" al="der">Cargo (+)</Th>
+                <Th ancho="12%" al="der">Abono (−)</Th>
+                <Th ancho="12%" al="der">Saldo</Th>
+              </View>
+            }
+            vacio={<Text style={st.vacio}>Sin movimientos en {mon}.</Text>}
+            filas={movs.map((mv, idx) => (
+              <View key={`${mon}-${idx}`} style={st.tdFila} wrap={false}>
+                <Text style={[st.mono, st.centro, { width: '12%' }]}>{fecha(mv.fecha)}</Text>
+                <Text style={[st.mono, st.izq, { width: '17%' }]}>{String(mv.referencia || guion).toUpperCase()}</Text>
+                <Text style={[st.izq, { width: '35%' }]}>{mv.concepto}</Text>
+                <CeldaCifra ancho="12%" valor={mv.cargo > 0 ? formatearMonedaDe(mv.cargo, mon) : guion} />
+                <CeldaCifra ancho="12%" valor={mv.abono > 0 ? formatearMonedaDe(mv.abono, mon) : guion} />
+                <CeldaCifra ancho="12%" valor={formatearMonedaDe(mv.saldo, mon)} fuerte />
+              </View>
+            ))}
+            total={
+              <View style={st.totalFila} wrap={false}>
+                <Text style={[st.th, st.izq, { width: '88%', color: COLOR.texto }]}>Debe al corte ({mon})</Text>
+                <CeldaCifra ancho="12%" valor={formatearMonedaDe(saldoCorte, mon)} fuerte />
+              </View>
+            }
+          />
         ))}
 
         <PiePdf texto={`${empresa?.nombre || 'Empresa'} · ${prov.nombre || 'Proveedor'} · ${periodoTexto}`} />

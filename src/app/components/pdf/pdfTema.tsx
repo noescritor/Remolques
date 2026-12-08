@@ -11,7 +11,8 @@
  * Reglas: sin gradientes, sin sombras, sin emojis. DM Mono solo en MAYÚSCULAS cuando es texto.
  */
 import React from 'react';
-import { Font, StyleSheet, Text, View } from '@react-pdf/renderer';
+import { Font, StyleSheet, Text, View, Svg, G, Path } from '@react-pdf/renderer';
+import { LOGO_LEOLCA_PATH, LOGO_LEOLCA_PROPORCION, LOGO_LEOLCA_TRANSFORM, LOGO_LEOLCA_VIEWBOX } from './logoLeolca';
 
 import dmSans400 from '@fontsource/dm-sans/files/dm-sans-latin-400-normal.woff?url';
 import dmSans500 from '@fontsource/dm-sans/files/dm-sans-latin-500-normal.woff?url';
@@ -128,7 +129,7 @@ export const pdfBase = StyleSheet.create({
   },
   encabezadoIzq: { flexGrow: 1, flexShrink: 1, paddingRight: 16 },
   encabezadoDer: { alignItems: 'flex-end', flexShrink: 0 },
-  marca: { flexDirection: 'row', alignItems: 'center', marginBottom: 6 },
+  marca: { flexDirection: 'row', alignItems: 'center', marginBottom: 9 },
   marcaBarra: { width: 14, height: 3, backgroundColor: ACENTO.violeta.base, marginRight: 6, borderRadius: 1 },
   titulo: { fontSize: 15, fontWeight: 700, color: COLOR.texto, letterSpacing: -0.2 },
   subtitulo: { fontSize: 8, color: COLOR.textoSec, marginTop: 3 },
@@ -230,6 +231,17 @@ export const pdfBase = StyleSheet.create({
 
 // ── Piezas comunes ──
 
+/** Logo de Leolca en vector. `alto` en puntos; el ancho sale de la proporción. */
+export function LogoLeolcaPdf({ alto = 22, color = COLOR.texto }: { alto?: number; color?: string }) {
+  return (
+    <Svg viewBox={LOGO_LEOLCA_VIEWBOX} style={{ width: alto * LOGO_LEOLCA_PROPORCION, height: alto }}>
+      <G transform={LOGO_LEOLCA_TRANSFORM}>
+        <Path d={LOGO_LEOLCA_PATH} fill={color} />
+      </G>
+    </Svg>
+  );
+}
+
 export interface MetaEncabezado {
   etiqueta: string;
   valor: string;
@@ -241,8 +253,11 @@ export function EncabezadoPdf({
   subtitulo,
   lineas = [],
   meta = [],
+  conLogo = true,
 }: {
   empresa?: string | null;
+  /** Logo de Leolca arriba a la izquierda (por defecto). Sin logo muestra el nombre de la empresa. */
+  conLogo?: boolean;
   titulo: string;
   subtitulo?: string | null;
   /** Renglones extra bajo el subtítulo (texto normal, gris). */
@@ -254,8 +269,14 @@ export function EncabezadoPdf({
     <View style={pdfBase.encabezado} fixed>
       <View style={pdfBase.encabezadoIzq}>
         <View style={pdfBase.marca}>
-          <View style={pdfBase.marcaBarra} />
-          <Text style={pdfBase.etiqueta}>{(empresa || 'Armadora Leolca').toUpperCase()}</Text>
+          {conLogo ? (
+            <LogoLeolcaPdf alto={20} />
+          ) : (
+            <>
+              <View style={pdfBase.marcaBarra} />
+              <Text style={pdfBase.etiqueta}>{(empresa || 'Armadora Leolca').toUpperCase()}</Text>
+            </>
+          )}
         </View>
         <Text style={pdfBase.titulo}>{titulo}</Text>
         {subtitulo ? <Text style={pdfBase.subtitulo}>{subtitulo}</Text> : null}
@@ -302,6 +323,61 @@ export function SeccionPdf({
     <View style={pdfBase.seccion} minPresenceAhead={minPresenceAhead ?? 40} wrap={false}>
       <Text style={pdfBase.seccionTitulo}>{titulo}</Text>
       {detalle ? <Text style={pdfBase.etiqueta}>{detalle.toUpperCase()}</Text> : null}
+    </View>
+  );
+}
+
+/**
+ * Tabla con saltos de página limpios: el título y el encabezado nunca quedan solos al
+ * final de una hoja (viajan con la primera fila) y el total nunca queda solo al inicio
+ * de la siguiente (viaja con la última fila).
+ */
+export function TablaPdf({
+  titulo,
+  encabezado,
+  filas,
+  total,
+  vacio,
+}: {
+  titulo?: React.ReactNode;
+  encabezado: React.ReactNode;
+  filas: React.ReactNode[];
+  total?: React.ReactNode;
+  vacio?: React.ReactNode;
+}) {
+  if (filas.length === 0) {
+    return (
+      <View wrap={false}>
+        {titulo}
+        {encabezado}
+        {vacio}
+        {total}
+      </View>
+    );
+  }
+  if (filas.length === 1) {
+    return (
+      <View wrap={false}>
+        {titulo}
+        {encabezado}
+        {filas[0]}
+        {total}
+      </View>
+    );
+  }
+  const medio = filas.slice(1, -1);
+  return (
+    <View>
+      <View wrap={false}>
+        {titulo}
+        {encabezado}
+        {filas[0]}
+      </View>
+      {medio}
+      <View wrap={false}>
+        {filas[filas.length - 1]}
+        {total}
+      </View>
     </View>
   );
 }
