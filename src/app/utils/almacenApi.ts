@@ -141,6 +141,85 @@ export interface RecepcionAlmacenItem {
   }>;
 }
 
+export interface AlmacenItem {
+  id: string;
+  organizacion_id: string;
+  nombre: string;
+  tipo: 'principal' | 'produccion' | 'corte';
+  activo: boolean;
+  es_principal: boolean;
+  created_at: string;
+}
+
+export interface ExistenciaDetalle {
+  id: string;
+  almacen_id: string;
+  almacen_nombre: string;
+  almacen_tipo: string;
+  producto_id: string;
+  orden_trabajo_id: string | null;
+  equipo_etiqueta: string | null;
+  tipo_disponibilidad: 'libre' | 'apartado';
+  cantidad: number;
+  updated_at: string | null;
+}
+
+export interface ExistenciaPorAlmacenProducto {
+  almacen_id: string;
+  almacen_nombre: string;
+  almacen_tipo: string;
+  libre: number;
+  apartado: number;
+  total: number;
+  apartados: Array<{
+    orden_trabajo_id: string;
+    equipo_etiqueta: string;
+    cantidad: number;
+  }>;
+}
+
+export interface ResumenExistenciasProducto {
+  producto_id: string;
+  libre: number;
+  apartado: number;
+  total: number;
+  por_almacen: ExistenciaPorAlmacenProducto[];
+}
+
+export interface ExistenciasResponse {
+  almacenes: AlmacenItem[];
+  existencias: ExistenciaDetalle[];
+  por_producto: Record<string, ResumenExistenciasProducto>;
+}
+
+export async function fetchAlmacenesApi(supabase: any): Promise<AlmacenItem[]> {
+  const headers = await getAuthHeaders(supabase);
+  const res = await fetch(`${BASE_URL}/almacenes`, { headers });
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({}));
+    throw new Error(err.error || 'No se pudieron cargar los almacenes');
+  }
+  const data = await res.json();
+  return Array.isArray(data?.almacenes) ? data.almacenes : [];
+}
+
+export async function fetchExistenciasApi(
+  supabase: any,
+  filtros?: { productoId?: string; almacenId?: string }
+): Promise<ExistenciasResponse> {
+  const headers = await getAuthHeaders(supabase);
+  const params = new URLSearchParams();
+  if (filtros?.productoId) params.set('producto_id', filtros.productoId);
+  if (filtros?.almacenId) params.set('almacen_id', filtros.almacenId);
+  const qs = params.toString() ? `?${params.toString()}` : '';
+  const res = await fetch(`${BASE_URL}/inventario/existencias${qs}`, { headers });
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({}));
+    throw new Error(err.error || 'No se pudieron cargar las existencias por almacén');
+  }
+  return res.json();
+}
+
 export async function fetchPropuestaAlmacenApi(
   supabase: any,
   facturaId: string
@@ -163,6 +242,7 @@ export async function recibirFacturaAlmacenApi(
     lineas: LineaRecibirAlmacen[];
     confirmo_doble?: boolean;
     notas?: string;
+    almacen_id?: string | null;
   }
 ): Promise<{
   ok: boolean;

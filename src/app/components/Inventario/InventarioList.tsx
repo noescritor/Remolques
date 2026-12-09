@@ -1,4 +1,4 @@
-import { useState, useCallback } from 'react';
+import { useState, useCallback, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { Button } from '../ui/button';
 import { Input } from '../ui/input';
@@ -27,6 +27,9 @@ import {
   formatearCantidadStock,
   fetchRecepcionesAlmacenApi,
   anularRecepcionAlmacenApi,
+  fetchExistenciasApi,
+  AlmacenItem,
+  ResumenExistenciasProducto,
   RecepcionAlmacenItem,
 } from '../../utils/almacenApi';
 
@@ -74,12 +77,42 @@ export function InventarioList({
   const [motivoAnulacion, setMotivoAnulacion] = useState('');
   const [anulandoRec, setAnulandoRec] = useState(false);
 
+  // Almacenes y existencias por almacén (K1)
+  const [almacenes, setAlmacenes] = useState<AlmacenItem[]>([]);
+  const [existenciasPorProd, setExistenciasPorProd] = useState<Record<string, ResumenExistenciasProducto>>({});
+  const [estadoExistencias, setEstadoExistencias] = useState<'cargando' | 'error' | 'ok'>('cargando');
+  const [errorExistencias, setErrorExistencias] = useState<string | null>(null);
+
   const [productoSeleccionado, setProductoSeleccionado] = useState<string>('');
+  const [almacenSeleccionado, setAlmacenSeleccionado] = useState<string>('');
   const [formData, setFormData] = useState({
-    tipo_movimiento: 'Entrada' as 'Entrada' | 'Salida' | 'Ajuste' | 'Devolucion_Interna' | 'Devolucion_Cliente' | 'Devolucion_Proveedor',
+    tipo_movimiento: 'Entrada' as 'Entrada' | 'Salida' | 'Ajuste',
+    sentido: '+' as '+' | '-',
     cantidad: 1,
     referencia: '',
   });
+  const [guardandoMov, setGuardandoMov] = useState(false);
+
+  const cargarExistencias = useCallback(async () => {
+    setEstadoExistencias('cargando');
+    setErrorExistencias(null);
+    try {
+      const data = await fetchExistenciasApi(supabase);
+      const listaAlm = Array.isArray(data?.almacenes) ? data.almacenes : [];
+      setAlmacenes(listaAlm);
+      setExistenciasPorProd(data?.por_producto || {});
+      const principal = listaAlm.find((a) => a.es_principal && a.activo) || listaAlm.find((a) => a.activo);
+      setAlmacenSeleccionado((prev) => prev || principal?.id || '');
+      setEstadoExistencias('ok');
+    } catch (err: any) {
+      setErrorExistencias(err?.message || 'No se pudieron cargar las existencias por almacén.');
+      setEstadoExistencias('error');
+    }
+  }, []);
+
+  useEffect(() => {
+    cargarExistencias();
+  }, [cargarExistencias]);
 
   // Filtramos solo los bienes (los servicios no tienen inventario)
   const bienes = productos.filter((p) => p.tipo === 'bien');
@@ -145,6 +178,7 @@ export function InventarioList({
       setMotivoAnulacion('');
       await cargarRecepciones(filtroEstadoRec);
       await onRecargarProductos?.();
+      await cargarExistencias();
     } catch (err: any) {
       toast.error(err?.message || 'No se pudo anular la recepción');
     } finally {
@@ -153,6 +187,7 @@ export function InventarioList({
   };
 
   const handleGuardarAjuste = async () => {
+    if (guardandoMov) return;
     if (!productoSeleccionado) {
       toast.error('Selecciona un producto');
       return;
@@ -162,21 +197,27 @@ export function InventarioList({
       return;
     }
 
+    setGuardandoMov(true);
     try {
       await registrarMovimientoInventario({
         producto_id: productoSeleccionado,
+        almacen_id: almacenSeleccionado || undefined,
         tipo_movimiento: formData.tipo_movimiento,
+        ...(formData.tipo_movimiento === 'Ajuste' ? { sentido: formData.sentido } : {}),
         cantidad: formData.cantidad,
         referencia: formData.referencia || 'Ajuste manual',
       });
       toast.success('Movimiento registrado con éxito');
       setModalOpen(false);
-      setFormData({ tipo_movimiento: 'Entrada', cantidad: 1, referencia: '' });
+      setFormData({ tipo_movimiento: 'Entrada', sentido: '+', cantidad: 1, referencia: '' });
       setProductoSeleccionado('');
+      await cargarExistencias();
     } catch (error: any) {
       console.error('Error al registrar movimiento:', error);
       const msg = error?.message || JSON.stringify(error) || 'Error desconocido';
       toast.error(`Error al registrar movimiento: ${msg}`);
+    } finally {
+      setGuardandoMov(false);
     }
   };
 
@@ -220,6 +261,16 @@ export function InventarioList({
             </div>
           </div>
 
+          {estadoExistencias === 'error' && (
+            <div className="mb-4 rounded-md border border-destructive/40 bg-destructive/10 p-3 flex flex-wrap items-center justify-between gap-2 text-xs text-destructive">
+              <span>{errorExistencias}</span>
+              <Button size="sm" variant="outline" onClick={cargarExistencias} className="h-7 text-xs gap-1">
+                <RefreshCw className="w-3 h-3" />
+                Reintentar
+              </Button>
+            </div>
+          )}
+
           {loading ? (
             <div className="space-y-2">
               <Skeleton className="h-12 w-full" />
@@ -233,6 +284,7 @@ export function InventarioList({
                   <TableRow>
                     <TableHead>Producto</TableHead>
                     <TableHead className="text-right">Stock Actual</TableHead>
+                    <TableHead>Por almacén</TableHead>
                     <TableHead className="text-right">Stock Reservado</TableHead>
                     <TableHead className="text-right">Stock Disponible</TableHead>
                     <TableHead className="text-right">Último costo compra (s/IVA)</TableHead>
@@ -242,7 +294,7 @@ export function InventarioList({
                 <TableBody>
                   {productosFiltrados.length === 0 ? (
                     <TableRow>
-                      <TableCell colSpan={6} className="text-center py-8 text-muted-foreground">
+                      <TableCell colSpan={7} className="text-center py-8 text-muted-foreground">
                         No se encontraron bienes en el inventario.
                       </TableCell>
                     </TableRow>
@@ -281,6 +333,58 @@ export function InventarioList({
                             )}
                           </TableCell>
                           <TableCell className="text-right font-mono">{formatearCantidadStock(actual)}</TableCell>
+                          <TableCell className="min-w-[180px]">
+                            {estadoExistencias === 'cargando' ? (
+                              <span className="font-mono text-xs text-muted-foreground/60">—</span>
+                            ) : estadoExistencias === 'error' ? (
+                              <span className="text-xs text-destructive" title={errorExistencias || undefined}>Error</span>
+                            ) : (
+                              (() => {
+                                const resProd = existenciasPorProd[producto.id];
+                                const almacenesVisibles = almacenes.filter((a) => a.activo);
+                                if (almacenesVisibles.length === 0) {
+                                  return <span className="text-xs text-muted-foreground">—</span>;
+                                }
+                                return (
+                                  <div className="flex flex-wrap gap-1.5">
+                                    {almacenesVisibles.map((alm) => {
+                                      const exAlm = resProd?.por_almacen.find((x) => x.almacen_id === alm.id);
+                                      const libre = exAlm?.libre ?? 0;
+                                      const apartado = exAlm?.apartado ?? 0;
+                                      const totalAlm = exAlm?.total ?? 0;
+                                      const tituloApartados =
+                                        exAlm && exAlm.apartados.length > 0
+                                          ? `Libre: ${formatearCantidadStock(libre)} · Apartado: ${exAlm.apartados.map((ap) => `${ap.equipo_etiqueta} (${formatearCantidadStock(ap.cantidad)})`).join(', ')}`
+                                          : `${alm.nombre}: ${formatearCantidadStock(totalAlm)}`;
+                                      return (
+                                        <span
+                                          key={alm.id}
+                                          title={tituloApartados}
+                                          className={`inline-flex items-center gap-1 rounded border px-1.5 py-0.5 text-[11px] ${
+                                            totalAlm > 0
+                                              ? 'border-border bg-muted/40 text-foreground'
+                                              : 'border-border/50 bg-transparent text-muted-foreground'
+                                          }`}
+                                        >
+                                          <span className="uppercase tracking-wider text-[10px] text-muted-foreground">
+                                            {alm.nombre}
+                                          </span>
+                                          <span className="font-mono font-semibold">
+                                            {formatearCantidadStock(totalAlm)}
+                                          </span>
+                                          {apartado > 0 && (
+                                            <span className="font-mono text-[10px] text-amber-600 dark:text-amber-400">
+                                              ({formatearCantidadStock(apartado)} ap.)
+                                            </span>
+                                          )}
+                                        </span>
+                                      );
+                                    })}
+                                  </div>
+                                );
+                              })()
+                            )}
+                          </TableCell>
                           <TableCell className="text-right font-mono text-amber-600 dark:text-amber-400">
                             {formatearCantidadStock(reservado)}
                           </TableCell>
@@ -352,6 +456,23 @@ export function InventarioList({
               </select>
             </div>
 
+            <div className="space-y-2">
+              <Label>Almacén</Label>
+              <select
+                className="flex h-10 w-full rounded-md border border-input bg-background px-3 py-2 text-sm ring-offset-background"
+                value={almacenSeleccionado}
+                onChange={(e) => setAlmacenSeleccionado(e.target.value)}
+              >
+                {almacenes
+                  .filter((a) => a.activo)
+                  .map((a) => (
+                    <option key={a.id} value={a.id}>
+                      {a.nombre} {a.es_principal ? '(Principal)' : ''}
+                    </option>
+                  ))}
+              </select>
+            </div>
+
             <div className="grid grid-cols-2 gap-4">
               <div className="space-y-2">
                 <Label>Tipo de Movimiento</Label>
@@ -363,9 +484,6 @@ export function InventarioList({
                   <option value="Entrada">Entrada (+)</option>
                   <option value="Salida">Salida (-)</option>
                   <option value="Ajuste">Ajuste / Mermas</option>
-                  <option value="Devolucion_Interna">Devolución Interna</option>
-                  <option value="Devolucion_Cliente">Devolución de Cliente</option>
-                  <option value="Devolucion_Proveedor">Devolución a Proveedor</option>
                 </select>
               </div>
               <div className="space-y-2">
@@ -380,6 +498,20 @@ export function InventarioList({
               </div>
             </div>
 
+            {formData.tipo_movimiento === 'Ajuste' && (
+              <div className="space-y-2">
+                <Label>Sentido del Ajuste</Label>
+                <select
+                  className="flex h-10 w-full rounded-md border border-input bg-background px-3 py-2 text-sm ring-offset-background"
+                  value={formData.sentido}
+                  onChange={(e) => setFormData({ ...formData, sentido: e.target.value as '+' | '-' })}
+                >
+                  <option value="+">Sumar existencia (+)</option>
+                  <option value="-">Restar existencia (-)</option>
+                </select>
+              </div>
+            )}
+
             <div className="space-y-2">
               <Label>Referencia / Motivo</Label>
               <Input
@@ -393,7 +525,9 @@ export function InventarioList({
             <Button variant="outline" onClick={() => setModalOpen(false)}>
               Cancelar
             </Button>
-            <Button onClick={handleGuardarAjuste}>Guardar Movimiento</Button>
+            <Button onClick={handleGuardarAjuste} disabled={guardandoMov}>
+              {guardandoMov ? 'Guardando...' : 'Guardar Movimiento'}
+            </Button>
           </DialogFooter>
         </DialogContent>
       </Dialog>
@@ -412,6 +546,7 @@ export function InventarioList({
                 <TableRow>
                   <TableHead>Fecha</TableHead>
                   <TableHead>Producto</TableHead>
+                  <TableHead>Almacén</TableHead>
                   <TableHead>Tipo</TableHead>
                   <TableHead className="text-right">Cant.</TableHead>
                   <TableHead>Referencia</TableHead>
@@ -422,6 +557,15 @@ export function InventarioList({
                   <TableRow key={mov.id}>
                     <TableCell className="text-xs">{new Date(mov.created_at).toLocaleString()}</TableCell>
                     <TableCell className="font-medium text-foreground">{mov.producto?.nombre || 'Desconocido'}</TableCell>
+                    <TableCell className="text-xs text-muted-foreground">
+                      {mov.almacen?.nombre ? (
+                        <span className="uppercase tracking-wider text-[10px] font-medium px-1.5 py-0.5 rounded border border-border bg-muted/40 text-foreground">
+                          {mov.almacen.nombre}
+                        </span>
+                      ) : (
+                        '—'
+                      )}
+                    </TableCell>
                     <TableCell>
                       <span
                         className={`px-2 py-1 rounded-full text-xs font-semibold ${
@@ -447,7 +591,7 @@ export function InventarioList({
                 ))}
                 {movimientos.length === 0 && (
                   <TableRow>
-                    <TableCell colSpan={5} className="text-center py-4 text-muted-foreground">
+                    <TableCell colSpan={6} className="text-center py-4 text-muted-foreground">
                       No hay movimientos registrados.
                     </TableCell>
                   </TableRow>

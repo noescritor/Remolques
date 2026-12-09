@@ -670,6 +670,7 @@ export default function App() {
               actualizarCompraProveedor(id, {
                 estado: 'Recibida',
                 ...(opts?.confirmo_doble ? { confirmo_doble: true } : {}),
+                ...(opts?.almacen_id ? { almacen_id: opts.almacen_id } : {}),
               } as any)
             }
             rolActual={rolActual}

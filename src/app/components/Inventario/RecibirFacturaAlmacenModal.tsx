@@ -26,6 +26,8 @@ import {
 } from 'lucide-react';
 import { toast } from 'sonner';
 import {
+  AlmacenItem,
+  fetchAlmacenesApi,
   fetchPropuestaAlmacenApi,
   formatearCantidadStock,
   LineaRecibirAlmacen,
@@ -80,6 +82,9 @@ export function RecibirFacturaAlmacenModal({
   const [filas, setFilas] = useState<Record<string, EstadoFilaRecepcion>>({});
   const [busquedaProducto, setBusquedaProducto] = useState('');
   const [confirmoDoble, setConfirmoDoble] = useState(false);
+  const [almacenes, setAlmacenes] = useState<AlmacenItem[]>([]);
+  const [almacenDestinoId, setAlmacenDestinoId] = useState<string>('');
+  const [errorAlmacenes, setErrorAlmacenes] = useState<string | null>(null);
 
   const [recibiendo, setRecibiendo] = useState(false);
   const guardandoRef = useRef(false);
@@ -151,6 +156,17 @@ export function RecibirFacturaAlmacenModal({
     if (open && facturaId) {
       setBusquedaProducto('');
       cargarPropuesta();
+      setErrorAlmacenes(null);
+      fetchAlmacenesApi(supabase)
+        .then((lista) => {
+          const activos = lista.filter((a) => a.activo);
+          setAlmacenes(activos);
+          const prin = activos.find((a) => a.es_principal) || activos[0];
+          setAlmacenDestinoId((prev) => (prev && activos.some((a) => a.id === prev) ? prev : prin?.id || ''));
+        })
+        .catch((err: any) => {
+          setErrorAlmacenes(err?.message || 'No se pudieron cargar los almacenes.');
+        });
     }
   }, [open, facturaId]);
 
@@ -322,6 +338,7 @@ export function RecibirFacturaAlmacenModal({
       const res = await recibirFacturaAlmacenApi(supabase, facturaId, {
         lineas,
         confirmo_doble: confirmoDoble,
+        ...(almacenDestinoId ? { almacen_id: almacenDestinoId } : {}),
       });
       setResumenExito({
         recepcion_id: res.recepcion_id,
@@ -359,6 +376,30 @@ export function RecibirFacturaAlmacenModal({
           <DialogDescription>
             Confirma el producto y las cantidades a ingresar al inventario. El costo del XML se guarda solo como último costo de compra (sin IVA) y nunca modifica precios de cotización.
           </DialogDescription>
+          <div className="pt-2 flex flex-wrap items-center gap-2">
+            <label
+              htmlFor="almacen-destino-factura"
+              className="text-[11px] uppercase tracking-wider font-semibold text-muted-foreground"
+            >
+              Almacén destino
+            </label>
+            <select
+              id="almacen-destino-factura"
+              value={almacenDestinoId}
+              onChange={(e) => setAlmacenDestinoId(e.target.value)}
+              disabled={recibiendo || almacenes.length === 0}
+              className="h-8 rounded-md border border-input bg-background px-2.5 text-xs text-foreground"
+            >
+              {almacenes.map((a) => (
+                <option key={a.id} value={a.id}>
+                  {a.nombre} {a.es_principal ? '(Principal)' : ''}
+                </option>
+              ))}
+            </select>
+            {errorAlmacenes && (
+              <span className="text-xs text-destructive">{errorAlmacenes}</span>
+            )}
+          </div>
         </DialogHeader>
 
         {estadoCarga === 'cargando' && (

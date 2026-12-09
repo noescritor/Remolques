@@ -96,6 +96,10 @@ export interface MovimientoInventario {
   id: string;
   producto_id: string;
   organizacion_id: string;
+  almacen_id?: string | null;
+  orden_trabajo_id?: string | null;
+  costo_unitario?: number | null;
+  sentido?: '+' | '-';
   tipo_movimiento: 'Entrada' | 'Salida' | 'Reserva' | 'Liberacion' | 'Ajuste' | 'Devolucion_Interna' | 'Devolucion_Cliente' | 'Devolucion_Proveedor';
   cantidad: number;
   referencia?: string;
@@ -103,6 +107,7 @@ export interface MovimientoInventario {
   usuario_id?: string;
   created_at: string;
   producto?: { nombre: string }; // Join relation
+  almacen?: { id: string; nombre: string; tipo: string } | null;
 }
 
 export interface SubItemCotizacion {
