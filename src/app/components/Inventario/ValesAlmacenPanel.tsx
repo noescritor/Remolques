@@ -661,7 +661,7 @@ export function ValesAlmacenPanel({
                   </Table>
                 </div>
 
-                {mostrandoCancelacion && valeDetalle.estado === 'entregado' && (
+                {mostrandoCancelacion && valeDetalle.estado === 'entregado' && !(valeDetalle.lineas || []).some((l) => Boolean(l.despiece_linea_id)) && (
                   <div className="p-3 rounded-md border border-destructive/40 bg-destructive/10 space-y-2">
                     <Label htmlFor="motivo-cancel-vale" className="text-xs text-destructive font-semibold">
                       Motivo de cancelación (obligatorio)
@@ -686,31 +686,47 @@ export function ValesAlmacenPanel({
                 )}
               </div>
 
-              <DialogFooter className="gap-2 flex-wrap">
-                {valeDetalle.estado === 'entregado' && !mostrandoCancelacion && (
-                  <Button
-                    variant="outline"
-                    className="text-destructive border-destructive/40 hover:bg-destructive/10 gap-1.5 mr-auto"
-                    onClick={() => setMostrandoCancelacion(true)}
-                  >
-                    <Ban className="w-4 h-4" />
-                    Cancelar vale
-                  </Button>
-                )}
-                <Button
-                  variant="outline"
-                  className="gap-1.5"
-                  onClick={() => {
-                    if (!imprimirValeAlmacen(valeDetalle)) {
-                      toast.error('El navegador bloqueó la ventana de impresión.');
-                    }
-                  }}
-                >
-                  <Printer className="w-4 h-4" />
-                  Imprimir vale
-                </Button>
-                <Button onClick={() => setValeDetalle(null)}>Cerrar</Button>
-              </DialogFooter>
+              {(() => {
+                const esValeDeDespiece = (valeDetalle.lineas || []).some((l) => Boolean(l.despiece_linea_id));
+                return (
+                  <div className="space-y-3">
+                    {valeDetalle.estado === 'entregado' && esValeDeDespiece && (
+                      <div
+                        role="status"
+                        data-testid="aviso-vale-despiece"
+                        className="p-2.5 rounded-md border border-amber-500/35 bg-amber-500/10 text-xs text-amber-300"
+                      >
+                        Este vale viene de una entrega de despiece; anúlala desde el checklist del equipo
+                      </div>
+                    )}
+                    <DialogFooter className="gap-2 flex-wrap">
+                      {valeDetalle.estado === 'entregado' && !mostrandoCancelacion && !esValeDeDespiece && (
+                        <Button
+                          variant="outline"
+                          className="text-destructive border-destructive/40 hover:bg-destructive/10 gap-1.5 mr-auto"
+                          onClick={() => setMostrandoCancelacion(true)}
+                        >
+                          <Ban className="w-4 h-4" />
+                          Cancelar vale
+                        </Button>
+                      )}
+                      <Button
+                        variant="outline"
+                        className="gap-1.5"
+                        onClick={() => {
+                          if (!imprimirValeAlmacen(valeDetalle)) {
+                            toast.error('El navegador bloqueó la ventana de impresión.');
+                          }
+                        }}
+                      >
+                        <Printer className="w-4 h-4" />
+                        Imprimir vale
+                      </Button>
+                      <Button onClick={() => setValeDetalle(null)}>Cerrar</Button>
+                    </DialogFooter>
+                  </div>
+                );
+              })()}
             </>
           )}
         </DialogContent>
@@ -988,6 +1004,46 @@ export function ValesAlmacenPanel({
                   </div>
                 )}
 
+                {faltantes.some((f) => Array.isArray(f.en_otros_almacenes) && f.en_otros_almacenes.length > 0) && (
+                  <div
+                    data-testid="faltante-otros-almacenes"
+                    className="space-y-2 rounded-md border border-primary/35 bg-primary/10 p-2.5 text-xs"
+                  >
+                    {faltantes.flatMap((f) =>
+                      (f.en_otros_almacenes || []).map((otro) => (
+                        <div
+                          key={`${f.producto_id}-${otro.almacen_id}`}
+                          className="flex flex-wrap items-center justify-between gap-2"
+                        >
+                          <span className="text-foreground">
+                            {faltantes.length > 1 ? <strong>{f.producto_nombre}: </strong> : null}
+                            Hay <strong className="font-mono">{formatearCantidadStock(otro.disponible_libre)}</strong> en{' '}
+                            <strong>{otro.almacen_nombre}</strong>. Haz un traspaso o cambia el almacén de salida
+                          </span>
+                          <Button
+                            type="button"
+                            size="sm"
+                            variant="outline"
+                            className="h-7 text-xs border-primary/40 text-primary hover:bg-primary/15 shrink-0"
+                            onClick={() => {
+                              setOrigenId(otro.almacen_id);
+                              if (tipo === 'traspaso' && destinoId === otro.almacen_id) {
+                                const alt = almacenesActivos.find((a) => a.id !== otro.almacen_id);
+                                setDestinoId(alt?.id || '');
+                              }
+                              setFaltantes(null);
+                              setErrorForm(null);
+                              setMotivoAjuste('');
+                            }}
+                          >
+                            Sacar de {otro.almacen_nombre}
+                          </Button>
+                        </div>
+                      )),
+                    )}
+                  </div>
+                )}
+
                 <div className="space-y-1.5">
                   <Label htmlFor="vale-motivo-ajuste" className="text-xs text-foreground">
                     Motivo del ajuste por faltante (obligatorio)
@@ -1013,26 +1069,33 @@ export function ValesAlmacenPanel({
             )}
           </div>
 
-          <DialogFooter className="gap-2 flex-wrap">
-            <Button variant="outline" onClick={() => setNuevoOpen(false)} disabled={guardando}>
-              Cancelar
-            </Button>
-            {faltantes !== null ? (
-              <Button
-                onClick={() => enviarVale(true)}
-                disabled={guardando || !motivoAjuste.trim()}
-                className="bg-amber-500 text-black hover:bg-amber-400 gap-1.5"
-              >
-                {guardando && <Loader2 className="w-4 h-4 animate-spin" />}
-                Ajustar y entregar
+          <div className="space-y-1.5">
+            <DialogFooter className="gap-2 flex-wrap">
+              <Button variant="outline" onClick={() => setNuevoOpen(false)} disabled={guardando}>
+                Cancelar
               </Button>
-            ) : (
-              <Button onClick={() => enviarVale(false)} disabled={guardando} className="gap-1.5">
-                {guardando && <Loader2 className="w-4 h-4 animate-spin" />}
-                Registrar y entregar
-              </Button>
+              {faltantes !== null ? (
+                <Button
+                  onClick={() => enviarVale(true)}
+                  disabled={guardando || !motivoAjuste.trim()}
+                  className="bg-amber-500 text-black hover:bg-amber-400 gap-1.5"
+                >
+                  {guardando && <Loader2 className="w-4 h-4 animate-spin" />}
+                  Ajustar y entregar
+                </Button>
+              ) : (
+                <Button onClick={() => enviarVale(false)} disabled={guardando} className="gap-1.5">
+                  {guardando && <Loader2 className="w-4 h-4 animate-spin" />}
+                  Registrar y entregar
+                </Button>
+              )}
+            </DialogFooter>
+            {faltantes !== null && (
+              <p className="text-[11px] text-muted-foreground text-right">
+                Úsalo solo si el material está físicamente aquí y el sistema no lo tiene
+              </p>
             )}
-          </DialogFooter>
+          </div>
         </DialogContent>
       </Dialog>
     </Card>

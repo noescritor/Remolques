@@ -24,6 +24,7 @@ async function conMockK2(
     fallarRpc?: boolean;
     faltanteRpc?: boolean;
     yaCanceladoRpc?: boolean;
+    valeDeDespieceRpc?: boolean;
   },
   fn: (ctx: { rpcCalls: Array<{ rpc: string; body: any }> }) => Promise<void>,
 ) {
@@ -107,9 +108,8 @@ async function conMockK2(
       ]);
     }
     if (url.pathname === "/rest/v1/ordenes_trabajo") {
-      return jsonRes([
-        { id: ORD_1, organizacion_id: ORG_A, nomenclatura_id: "PLAT-01", etiqueta: "Plataforma Norte #1", modelo: "Plataforma" },
-      ]);
+      const row = { id: ORD_1, organizacion_id: ORG_A, nomenclatura_id: "PLAT-01", etiqueta: "Plataforma Norte #1", modelo: "Plataforma" };
+      return jsonRes(wantSingle ? row : [row]);
     }
     if (url.pathname === "/rest/v1/productos") {
       return jsonRes([
@@ -118,6 +118,10 @@ async function conMockK2(
     }
     if (url.pathname === "/rest/v1/orden_despiece_lineas") {
       const row = { id: LINEA_DESP, orden_trabajo_id: ORD_1, organizacion_id: ORG_A };
+      return jsonRes(wantSingle ? row : [row]);
+    }
+    if (url.pathname === "/rest/v1/fases_despiece") {
+      const row = { clave: "paso_1", nombre: "Paso 1", organizacion_id: ORG_A };
       return jsonRes(wantSingle ? row : [row]);
     }
     if (url.pathname === "/rest/v1/rpc/registrar_vale_almacen") {
@@ -141,6 +145,9 @@ async function conMockK2(
               disponible_apartado: 0,
               pedido: 5,
               faltante: 3,
+              en_otros_almacenes: [
+                { almacen_id: ALM_PROD, almacen_nombre: "Producción", disponible_libre: 12 },
+              ],
             },
           ]),
         }, 400);
@@ -153,7 +160,48 @@ async function conMockK2(
       if (opts.yaCanceladoRpc) {
         return jsonRes({ code: "P0001", message: "vale_ya_cancelado: El vale VA-0001 ya fue cancelado" }, 400);
       }
+      if (opts.valeDeDespieceRpc) {
+        return jsonRes({
+          code: "P0001",
+          message: "vale_de_despiece: Este vale viene de una entrega de despiece; anúlala desde el checklist del equipo",
+        }, 400);
+      }
       return jsonRes({ ok: true, vale_id: VALE_1, folio: "VA-0001", estado: "cancelado" });
+    }
+    if (url.pathname === "/rest/v1/rpc/entregar_fase_despiece") {
+      const body = await req.json();
+      rpcCalls.push({ rpc: "entregar_fase_despiece", body });
+      if (opts.faltanteRpc) {
+        return jsonRes({
+          code: "P0001",
+          message: "existencia_insuficiente: Existencia insuficiente para entregar la fase completa (2 productos con faltante)",
+          details: JSON.stringify([
+            {
+              producto_id: "prod-1",
+              producto_nombre: "Placa 1/4",
+              almacen_id: ALM_PROD,
+              almacen_nombre: "Producción",
+              disponible: 0,
+              pedido: 4,
+              faltante: 4,
+              en_otros_almacenes: [
+                { almacen_id: ALM_PRIN, almacen_nombre: "Principal", disponible_libre: 50 },
+              ],
+            },
+            {
+              producto_id: "prod-2",
+              producto_nombre: "Canal 6",
+              almacen_id: ALM_PROD,
+              almacen_nombre: "Producción",
+              disponible: 1,
+              pedido: 3,
+              faltante: 2,
+              en_otros_almacenes: [],
+            },
+          ]),
+        }, 400);
+      }
+      return jsonRes({ success: true, entregas_creadas: 3, vales_creados: 2 });
     }
     if (url.pathname === "/rest/v1/rpc/registrar_entrega_despiece") {
       const body = await req.json();
@@ -378,5 +426,148 @@ Deno.test("K2 POST /ordenes-trabajo/:id/despiece/entregar envía almacen_id/ajus
     assertEquals(rpcCalls[0].body.p_almacen_id, ALM_PROD);
     assertEquals(rpcCalls[0].body.p_ajustar_faltante, true);
     assertEquals(rpcCalls[0].body.p_motivo_ajuste, "Conteo pendiente");
+  });
+});
+
+Deno.test("K2 R2 B1: cancelar vale de despiece responde 409 vale_de_despiece", async () => {
+  await conMockK2({ rol: "admin", valeDeDespieceRpc: true }, async () => {
+    const r = await app.request(`/vales-almacen/${VALE_1}/cancelar`, {
+      method: "POST",
+      headers: HEADERS,
+      body: JSON.stringify({ motivo: "Intento directo" }),
+    });
+    assertEquals(r.status, 409);
+    const body = await r.json();
+    assertEquals(body.codigo, "vale_de_despiece");
+  });
+});
+
+Deno.test("K2 R2 B3: faltante en POST /vales-almacen preserva en_otros_almacenes", async () => {
+  await conMockK2({ rol: "admin", faltanteRpc: true }, async () => {
+    const r = await app.request("/vales-almacen", {
+      method: "POST",
+      headers: HEADERS,
+      body: JSON.stringify({
+        tipo: "salida",
+        almacen_origen_id: ALM_PRIN,
+        orden_trabajo_id: ORD_1,
+        lineas: [{ producto_id: "prod-1", cantidad: 5 }],
+      }),
+    });
+    assertEquals(r.status, 409);
+    const body = await r.json();
+    assertEquals(body.faltantes[0].en_otros_almacenes.length, 1);
+    assertEquals(body.faltantes[0].en_otros_almacenes[0].almacen_nombre, "Producción");
+    assertEquals(body.faltantes[0].en_otros_almacenes[0].disponible_libre, 12);
+  });
+});
+
+Deno.test("K2 R2 B4: /despiece/entregar con ajustar_faltante=true exige permiso de vales", async () => {
+  // Usuario sin área + ajustar_faltante=true -> 403 sin llamar RPC
+  await conMockK2({ rol: "usuario", areaOperativa: null }, async ({ rpcCalls }) => {
+    const r = await app.request(`/ordenes-trabajo/${ORD_1}/despiece/entregar`, {
+      method: "POST",
+      headers: HEADERS,
+      body: JSON.stringify({
+        linea_id: LINEA_DESP,
+        cantidad: 2,
+        almacen_id: ALM_PROD,
+        ajustar_faltante: true,
+        motivo_ajuste: "Intento sin permiso",
+      }),
+    });
+    assertEquals(r.status, 403);
+    const body = await r.json();
+    assertEquals(body.codigo, "sin_permiso_vales");
+    assertEquals(rpcCalls.length, 0);
+
+    // Sin ajustar_faltante -> 200 permitido
+    const rSin = await app.request(`/ordenes-trabajo/${ORD_1}/despiece/entregar`, {
+      method: "POST",
+      headers: HEADERS,
+      body: JSON.stringify({
+        linea_id: LINEA_DESP,
+        cantidad: 2,
+        almacen_id: ALM_PROD,
+        ajustar_faltante: false,
+      }),
+    });
+    assertEquals(rSin.status, 200);
+    assertEquals(rpcCalls.length, 1);
+  });
+
+  // Usuario con área Producción + ajustar_faltante=true -> 200
+  await conMockK2({ rol: "usuario", areaOperativa: "Producción" }, async ({ rpcCalls }) => {
+    const r = await app.request(`/ordenes-trabajo/${ORD_1}/despiece/entregar`, {
+      method: "POST",
+      headers: HEADERS,
+      body: JSON.stringify({
+        linea_id: LINEA_DESP,
+        cantidad: 2,
+        almacen_id: ALM_PROD,
+        ajustar_faltante: true,
+        motivo_ajuste: "Ajuste autorizado",
+      }),
+    });
+    assertEquals(r.status, 200);
+    assertEquals(rpcCalls.length, 1);
+    assertEquals(rpcCalls[0].body.p_ajustar_faltante, true);
+  });
+});
+
+Deno.test("K2 R2 B2+B3+B4: /despiece/entregar-fase pasa params, mapea faltantes y exige permiso al ajustar", async () => {
+  // Usuario sin área + ajustar_faltante=true -> 403 sin llamar RPC
+  await conMockK2({ rol: "usuario", areaOperativa: null }, async ({ rpcCalls }) => {
+    const r = await app.request(`/ordenes-trabajo/${ORD_1}/despiece/entregar-fase`, {
+      method: "POST",
+      headers: HEADERS,
+      body: JSON.stringify({
+        fase_clave: "paso_1",
+        almacen_id: ALM_PROD,
+        ajustar_faltante: true,
+        motivo_ajuste: "Intento sin permiso",
+      }),
+    });
+    assertEquals(r.status, 403);
+    assertEquals((await r.json()).codigo, "sin_permiso_vales");
+    assertEquals(rpcCalls.length, 0);
+  });
+
+  // Usuario con área Producción + ajustar_faltante=true -> 200 y parámetros llegan a la RPC
+  await conMockK2({ rol: "usuario", areaOperativa: "Producción" }, async ({ rpcCalls }) => {
+    const r = await app.request(`/ordenes-trabajo/${ORD_1}/despiece/entregar-fase`, {
+      method: "POST",
+      headers: HEADERS,
+      body: JSON.stringify({
+        fase_clave: "paso_1",
+        almacen_id: ALM_PROD,
+        ajustar_faltante: true,
+        motivo_ajuste: "Conteo físico",
+      }),
+    });
+    assertEquals(r.status, 200);
+    assertEquals(rpcCalls.length, 1);
+    assertEquals(rpcCalls[0].rpc, "entregar_fase_despiece");
+    assertEquals(rpcCalls[0].body.p_almacen_id, ALM_PROD);
+    assertEquals(rpcCalls[0].body.p_ajustar_faltante, true);
+    assertEquals(rpcCalls[0].body.p_motivo_ajuste, "Conteo físico");
+  });
+
+  // Faltante en fase completa -> 409 con 2 faltantes y en_otros_almacenes
+  await conMockK2({ rol: "admin", faltanteRpc: true }, async () => {
+    const r = await app.request(`/ordenes-trabajo/${ORD_1}/despiece/entregar-fase`, {
+      method: "POST",
+      headers: HEADERS,
+      body: JSON.stringify({
+        fase_clave: "paso_1",
+        almacen_id: ALM_PROD,
+      }),
+    });
+    assertEquals(r.status, 409);
+    const body = await r.json();
+    assertEquals(body.codigo, "existencia_insuficiente");
+    assertEquals(body.faltantes.length, 2);
+    assertEquals(body.faltantes[0].en_otros_almacenes[0].almacen_nombre, "Principal");
+    assertEquals(body.faltantes[0].en_otros_almacenes[0].disponible_libre, 50);
   });
 });

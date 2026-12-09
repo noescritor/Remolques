@@ -68,6 +68,7 @@ import {
   cancelarValeAlmacenMotor,
   mapearErrorVales,
   extraerFaltantesDeDetalle,
+  exigirPermisoValesAlmacen,
 } from "./motor/vales.ts";
 import {
   obtenerMatrizProduccion,
@@ -4554,8 +4555,8 @@ function manejarErrorDespiece(c: any, error: any) {
       ...(faltantes ? { faltantes } : {}),
     }, 409);
   }
-  if (msg.includes("sin_permiso_vales")) {
-    const limpio = msg.split(":").slice(1).join(":").trim() || msg;
+  if (error?.codigo === "sin_permiso_vales" || msg.includes("sin_permiso_vales")) {
+    const limpio = msg.includes(":") ? (msg.split(":").slice(1).join(":").trim() || msg) : msg;
     return c.json({ error: limpio, codigo: "sin_permiso_vales" }, 403);
   }
   if (
@@ -4564,7 +4565,8 @@ function manejarErrorDespiece(c: any, error: any) {
     msg.includes("linea_con_historial") ||
     msg.includes("orden_cancelada") ||
     msg.includes("almacen_inactivo") ||
-    msg.includes("vale_ya_cancelado")
+    msg.includes("vale_ya_cancelado") ||
+    msg.includes("vale_de_despiece")
   ) {
     const limpio = msg.split(":").slice(1).join(":").trim() || msg;
     return c.json({ error: limpio, codigo: msg.split(":")[0].trim() }, 409);
@@ -4669,6 +4671,11 @@ app.post("/ordenes-trabajo/:id/despiece/entregar", async (c) => {
     if (!body.linea_id) return c.json({ error: "linea_id es requerido", codigo: "parametro_faltante" }, 400);
     if (!body.cantidad || body.cantidad <= 0) return c.json({ error: "cantidad inválida", codigo: "cantidad_invalida" }, 400);
 
+    // B4: ajustar existencia por faltante desde despiece exige permiso de vales (admin/propietario o Almacén/Producción)
+    if (body.ajustar_faltante === true) {
+      await exigirPermisoValesAlmacen(supabase, orgId, user?.id || null);
+    }
+
     const data = await registrarEntrega(supabase, {
       orgId,
       otId,
@@ -4700,6 +4707,11 @@ app.post("/ordenes-trabajo/:id/despiece/entregar-fase", async (c) => {
 
     if (!body.fase_clave) return c.json({ error: "fase_clave es requerida", codigo: "parametro_faltante" }, 400);
 
+    // B4: ajustar existencia por faltante desde entrega de fase exige permiso de vales
+    if (body.ajustar_faltante === true) {
+      await exigirPermisoValesAlmacen(supabase, orgId, user?.id || null);
+    }
+
     const data = await entregarFaseCompleta(supabase, {
       orgId,
       otId,
@@ -4708,6 +4720,9 @@ app.post("/ordenes-trabajo/:id/despiece/entregar-fase", async (c) => {
       operarioId: body.operario_id || null,
       operarioNombre: body.operario_nombre || null,
       usuarioId: user?.id || null,
+      almacenId: body.almacen_id || null,
+      ajustarFaltante: Boolean(body.ajustar_faltante),
+      motivoAjuste: body.motivo_ajuste || null,
     });
     return c.json(data);
   } catch (error: any) {

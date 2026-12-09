@@ -9,6 +9,12 @@
  * - Errores mapeados a { error, codigo, faltantes? } con status 400/403/404/409/500 sin texto interno.
  */
 
+export interface OtroAlmacenStock {
+  almacen_id: string;
+  almacen_nombre: string;
+  disponible_libre: number;
+}
+
 export interface FaltanteLinea {
   producto_id: string;
   producto_nombre: string;
@@ -19,6 +25,7 @@ export interface FaltanteLinea {
   disponible_apartado?: number;
   pedido: number;
   faltante: number;
+  en_otros_almacenes?: OtroAlmacenStock[];
 }
 
 export class ValesAlmacenError extends Error {
@@ -107,6 +114,7 @@ const MAPA_CODIGOS_VALES: Record<string, number> = {
   sin_permiso_vales: 403,
   existencia_insuficiente: 409,
   vale_ya_cancelado: 409,
+  vale_de_despiece: 409,
   almacen_inactivo: 409,
   orden_cancelada: 409,
   stock_actual_protegido: 409,
@@ -149,6 +157,13 @@ export function extraerFaltantesDeDetalle(details: unknown): FaltanteLinea[] | u
         disponible_apartado: f.disponible_apartado != null ? Number(f.disponible_apartado) : undefined,
         pedido: Number(f.pedido ?? 0),
         faltante: Number(f.faltante ?? 0),
+        en_otros_almacenes: Array.isArray(f.en_otros_almacenes)
+          ? f.en_otros_almacenes.map((o: any) => ({
+            almacen_id: String(o.almacen_id || ""),
+            almacen_nombre: String(o.almacen_nombre || ""),
+            disponible_libre: Number(o.disponible_libre ?? 0),
+          }))
+          : [],
       }));
     }
   } catch {

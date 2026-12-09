@@ -202,6 +202,8 @@ DECLARE
   v_first_falt JSONB;
   v_req_por_prod JSONB := '{}'::jsonb;
   v_acum_req NUMERIC(14,4);
+  v_otros_alm JSONB;
+  v_hubo_ajuste BOOLEAN := false;
 BEGIN
   IF p_org IS NULL THEN
     RAISE EXCEPTION 'org_requerida: Organización requerida';
@@ -343,11 +345,14 @@ BEGIN
       EXCEPTION WHEN invalid_text_representation THEN
         RAISE EXCEPTION 'despiece_linea_invalida: Identificador de línea de despiece inválido';
       END;
-      IF NOT EXISTS (
+      -- m3: validar que la línea de despiece sea de la misma organización Y del mismo equipo del vale
+      IF v_orden_id IS NULL OR NOT EXISTS (
         SELECT 1 FROM public.orden_despiece_lineas
-        WHERE id = v_desp_linea_id AND organizacion_id = p_org
+        WHERE id = v_desp_linea_id
+          AND organizacion_id = p_org
+          AND orden_trabajo_id = v_orden_id
       ) THEN
-        RAISE EXCEPTION 'linea_no_encontrada: La línea de despiece no existe o pertenece a otra organización';
+        RAISE EXCEPTION 'linea_no_encontrada: La línea de despiece no existe o no pertenece a este equipo';
       END IF;
     END IF;
 
@@ -419,6 +424,26 @@ BEGIN
       END IF;
 
       IF v_disp_total < v_cant THEN
+        -- B3: indicar en qué otros almacenes activos hay existencia libre de este producto
+        SELECT COALESCE(jsonb_agg(
+          jsonb_build_object(
+            'almacen_id', a.id,
+            'almacen_nombre', a.nombre,
+            'disponible_libre', e.cantidad
+          ) ORDER BY a.es_principal DESC, a.nombre ASC
+        ), '[]'::jsonb)
+        INTO v_otros_alm
+        FROM public.existencias e
+        JOIN public.almacenes a
+          ON a.id = e.almacen_id
+         AND a.organizacion_id = p_org
+         AND a.activo = true
+        WHERE e.organizacion_id = p_org
+          AND e.producto_id = v_prod_id
+          AND e.almacen_id <> v_origen_id
+          AND COALESCE(e.orden_trabajo_id, v_null_uuid) = v_null_uuid
+          AND e.cantidad > 0;
+
         v_faltantes := v_faltantes || jsonb_build_array(
           jsonb_build_object(
             'producto_id', v_prod_id,
@@ -429,7 +454,8 @@ BEGIN
             'disponible_libre', v_disp_libre,
             'disponible_apartado', v_disp_apart,
             'pedido', v_cant,
-            'faltante', ROUND(v_cant - v_disp_total, 4)
+            'faltante', ROUND(v_cant - v_disp_total, 4),
+            'en_otros_almacenes', v_otros_alm
           )
         );
       END IF;
@@ -475,7 +501,7 @@ BEGIN
     v_solicitado,
     p_usuario,
     now(),
-    CASE WHEN v_ajustar THEN v_motivo_ajuste ELSE NULL END,
+    NULL,
     v_notas
   )
   RETURNING id INTO v_vale_id;
@@ -677,6 +703,10 @@ BEGIN
 
     PERFORM public.mover_inventario(p_org, p_usuario, v_movs);
 
+    IF v_faltante > 0 THEN
+      v_hubo_ajuste := true;
+    END IF;
+
     INSERT INTO public.vales_almacen_lineas (
       organizacion_id,
       vale_id,
@@ -711,6 +741,13 @@ BEGIN
       )
     );
   END LOOP;
+
+  -- m2: guardar motivo_ajuste solo si alguna línea realmente tuvo ajuste_faltante > 0
+  IF v_hubo_ajuste AND v_motivo_ajuste IS NOT NULL THEN
+    UPDATE public.vales_almacen
+    SET motivo_ajuste = v_motivo_ajuste
+    WHERE id = v_vale_id;
+  END IF;
 
   RETURN jsonb_build_object(
     'ok', true,
@@ -772,6 +809,17 @@ BEGIN
 
   IF v_vale.estado = 'cancelado' THEN
     RAISE EXCEPTION 'vale_ya_cancelado: El vale % ya fue cancelado', v_vale.folio;
+  END IF;
+
+  -- B1: si el vale corresponde a una entrega de despiece todavía activa, rechazar cancelación directa
+  IF EXISTS (
+    SELECT 1
+    FROM public.orden_despiece_entregas
+    WHERE organizacion_id = p_org
+      AND vale_id = v_vale.id
+      AND anulada = false
+  ) THEN
+    RAISE EXCEPTION 'vale_de_despiece: Este vale viene de una entrega de despiece; anúlala desde el checklist del equipo';
   END IF;
 
   v_ref := 'Cancelación vale ' || v_vale.folio || ': ' || v_motivo;
@@ -1196,7 +1244,14 @@ BEGIN
     RAISE EXCEPTION 'ya_anulada: Esta entrega ya se encuentra anulada';
   END IF;
 
-  -- Si la entrega generó un vale de salida, cancelarlo en la misma transacción
+  -- B1: marcar anulada ANTES de cancelar el vale (en la misma transacción) para que la guarda vale_de_despiece lo permita
+  UPDATE public.orden_despiece_entregas
+  SET anulada = true,
+      motivo_anulacion = trim(p_motivo),
+      anulada_por = p_usuario_id,
+      anulada_en = now()
+  WHERE id = p_entrega_id;
+
   IF v_entrega.vale_id IS NOT NULL THEN
     PERFORM public.cancelar_vale_almacen(
       p_org_id,
@@ -1205,13 +1260,6 @@ BEGIN
       'Anulación de entrega de despiece: ' || trim(p_motivo)
     );
   END IF;
-
-  UPDATE public.orden_despiece_entregas
-  SET anulada = true,
-      motivo_anulacion = trim(p_motivo),
-      anulada_por = p_usuario_id,
-      anulada_en = now()
-  WHERE id = p_entrega_id;
 
   SELECT COALESCE(SUM(cantidad), 0) INTO v_entregado
   FROM public.orden_despiece_entregas
@@ -1232,5 +1280,338 @@ $$;
 
 REVOKE ALL ON FUNCTION public.anular_entrega_despiece(UUID, UUID, TEXT, UUID) FROM PUBLIC, anon, authenticated;
 GRANT EXECUTE ON FUNCTION public.anular_entrega_despiece(UUID, UUID, TEXT, UUID) TO service_role;
+
+-- -----------------------------------------------------------------------------
+-- 6. B2: entregar_fase_despiece con descuento de inventario vía vale de salida
+--    (pre-chequeo todo-o-nada + un vale por línea con material_id + B3 otros almacenes)
+-- -----------------------------------------------------------------------------
+DROP FUNCTION IF EXISTS public.entregar_fase_despiece(UUID, UUID, INTEGER, UUID, UUID, TEXT, UUID);
+
+CREATE OR REPLACE FUNCTION public.entregar_fase_despiece(
+  p_org_id UUID,
+  p_orden_trabajo_id UUID,
+  p_equipo_indice INTEGER,
+  p_fase_id UUID,
+  p_operario_id UUID DEFAULT NULL,
+  p_operario_nombre TEXT DEFAULT NULL,
+  p_entregado_por UUID DEFAULT NULL,
+  p_almacen_id UUID DEFAULT NULL,
+  p_ajustar_faltante BOOLEAN DEFAULT false,
+  p_motivo_ajuste TEXT DEFAULT NULL
+)
+RETURNS JSONB
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public, pg_temp
+AS $$
+DECLARE
+  v_orden_cancelada TIMESTAMPTZ;
+  v_linea RECORD;
+  v_entregado NUMERIC(14, 4);
+  v_pendiente NUMERIC(14, 4);
+  v_entregadas_count INTEGER := 0;
+  v_detalles JSONB := '[]'::jsonb;
+  v_pendientes_arr JSONB := '[]'::jsonb;
+  v_elem JSONB;
+  v_entrega_id UUID;
+  v_fecha_mx DATE;
+  v_hora_mx TIME;
+  v_op_nombre TEXT;
+  v_almacen_id UUID := NULL;
+  v_almacen_nombre TEXT := '';
+  v_alm_activo BOOLEAN;
+  v_tiene_con_material BOOLEAN := false;
+  v_req_por_prod JSONB := '{}'::jsonb;
+  v_prod_id TEXT;
+  v_prod_nombre TEXT;
+  v_req_cant NUMERIC(14, 4);
+  v_disp_libre NUMERIC(14, 4);
+  v_disp_apart NUMERIC(14, 4);
+  v_disp_total NUMERIC(14, 4);
+  v_otros_alm JSONB;
+  v_faltantes JSONB := '[]'::jsonb;
+  v_first_falt JSONB;
+  v_vale_res JSONB;
+  v_vale_id UUID;
+  v_vale_folio TEXT;
+  v_null_uuid CONSTANT UUID := '00000000-0000-4000-8000-000000000000'::uuid;
+BEGIN
+  SELECT cancelada_el INTO v_orden_cancelada
+  FROM public.ordenes_trabajo
+  WHERE id = p_orden_trabajo_id AND organizacion_id = p_org_id
+  FOR UPDATE;
+
+  IF NOT FOUND THEN
+    RAISE EXCEPTION 'ot_no_encontrada: La orden de trabajo no existe o pertenece a otra organización';
+  END IF;
+
+  IF v_orden_cancelada IS NOT NULL THEN
+    RAISE EXCEPTION 'orden_cancelada: No se puede entregar material a un equipo cancelado';
+  END IF;
+
+  IF p_operario_id IS NOT NULL THEN
+    SELECT nombre INTO v_op_nombre FROM public.operarios WHERE id = p_operario_id AND organizacion_id = p_org_id;
+    IF NOT FOUND THEN
+      RAISE EXCEPTION 'operario_no_encontrado: El operario especificado no existe o pertenece a otra organización';
+    END IF;
+  ELSE
+    v_op_nombre := trim(p_operario_nombre);
+  END IF;
+
+  IF v_op_nombre IS NULL OR v_op_nombre = '' THEN
+    RAISE EXCEPTION 'operario_requerido: Debe especificar el operario que recibe los materiales de la fase';
+  END IF;
+
+  -- 1) Recolectar y bloquear todas las líneas pendientes de la fase
+  FOR v_linea IN
+    SELECT *
+    FROM public.orden_despiece_lineas
+    WHERE organizacion_id = p_org_id
+      AND orden_trabajo_id = p_orden_trabajo_id
+      AND equipo_indice = p_equipo_indice
+      AND fase_id = p_fase_id
+    ORDER BY created_at ASC, id ASC
+    FOR UPDATE
+  LOOP
+    SELECT COALESCE(SUM(cantidad), 0) INTO v_entregado
+    FROM public.orden_despiece_entregas
+    WHERE linea_id = v_linea.id AND anulada = false AND tipo = 'entrega';
+
+    v_pendiente := GREATEST(0, v_linea.cantidad_requerida - v_entregado);
+
+    IF v_pendiente > 0 THEN
+      IF v_linea.material_id IS NOT NULL THEN
+        v_tiene_con_material := true;
+        v_req_por_prod := jsonb_set(
+          v_req_por_prod,
+          ARRAY[v_linea.material_id],
+          to_jsonb(COALESCE((v_req_por_prod->>v_linea.material_id)::NUMERIC(14,4), 0) + v_pendiente)
+        );
+      END IF;
+
+      v_pendientes_arr := v_pendientes_arr || jsonb_build_array(
+        jsonb_build_object(
+          'linea_id', v_linea.id,
+          'descripcion', v_linea.descripcion,
+          'material_id', v_linea.material_id,
+          'pendiente', v_pendiente
+        )
+      );
+    END IF;
+  END LOOP;
+
+  -- 2) Si hay líneas con material_id: resolver almacén y hacer pre-chequeo todo-o-nada
+  IF v_tiene_con_material THEN
+    IF p_almacen_id IS NOT NULL THEN
+      SELECT id, nombre, activo INTO v_almacen_id, v_almacen_nombre, v_alm_activo
+      FROM public.almacenes
+      WHERE id = p_almacen_id AND organizacion_id = p_org_id;
+
+      IF NOT FOUND THEN
+        RAISE EXCEPTION 'almacen_no_encontrado: El almacén seleccionado no existe o pertenece a otra organización';
+      END IF;
+      IF NOT v_alm_activo THEN
+        RAISE EXCEPTION 'almacen_inactivo: El almacén "%" está inactivo', v_almacen_nombre;
+      END IF;
+    ELSE
+      SELECT id, nombre INTO v_almacen_id, v_almacen_nombre
+      FROM public.almacenes
+      WHERE organizacion_id = p_org_id AND tipo = 'produccion' AND activo = true
+      ORDER BY created_at ASC
+      LIMIT 1;
+
+      IF v_almacen_id IS NULL THEN
+        SELECT id, nombre INTO v_almacen_id, v_almacen_nombre
+        FROM public.almacenes
+        WHERE organizacion_id = p_org_id AND es_principal = true AND activo = true
+        LIMIT 1;
+      END IF;
+
+      IF v_almacen_id IS NULL THEN
+        RAISE EXCEPTION 'almacen_no_encontrado: No hay almacén activo configurado para descontar la fase';
+      END IF;
+    END IF;
+
+    IF COALESCE(p_ajustar_faltante, false) THEN
+      IF NULLIF(TRIM(COALESCE(p_motivo_ajuste, '')), '') IS NULL THEN
+        RAISE EXCEPTION 'motivo_ajuste_requerido: Debes indicar el motivo del ajuste por faltante';
+      END IF;
+    ELSE
+      -- Bloquear existencias del almacén origen en orden determinista
+      PERFORM 1
+      FROM public.existencias
+      WHERE organizacion_id = p_org_id
+        AND almacen_id = v_almacen_id
+        AND producto_id IN (SELECT key FROM jsonb_each_text(v_req_por_prod))
+      ORDER BY producto_id, COALESCE(orden_trabajo_id, v_null_uuid)
+      FOR UPDATE;
+
+      FOR v_prod_id, v_req_cant IN
+        SELECT key, value::NUMERIC(14,4)
+        FROM jsonb_each_text(v_req_por_prod)
+        ORDER BY key
+      LOOP
+        SELECT nombre INTO v_prod_nombre
+        FROM public.productos
+        WHERE id = v_prod_id AND organizacion_id = p_org_id;
+
+        IF NOT FOUND THEN
+          RAISE EXCEPTION 'producto_no_encontrado: El producto "%" no existe o pertenece a otra organización', v_prod_id;
+        END IF;
+
+        SELECT COALESCE(cantidad, 0) INTO v_disp_libre
+        FROM public.existencias
+        WHERE organizacion_id = p_org_id
+          AND almacen_id = v_almacen_id
+          AND producto_id = v_prod_id
+          AND COALESCE(orden_trabajo_id, v_null_uuid) = v_null_uuid;
+        v_disp_libre := COALESCE(v_disp_libre, 0);
+
+        SELECT COALESCE(cantidad, 0) INTO v_disp_apart
+        FROM public.existencias
+        WHERE organizacion_id = p_org_id
+          AND almacen_id = v_almacen_id
+          AND producto_id = v_prod_id
+          AND orden_trabajo_id = p_orden_trabajo_id;
+        v_disp_apart := COALESCE(v_disp_apart, 0);
+
+        v_disp_total := v_disp_apart + v_disp_libre;
+
+        IF v_disp_total < v_req_cant THEN
+          SELECT COALESCE(jsonb_agg(
+            jsonb_build_object(
+              'almacen_id', a.id,
+              'almacen_nombre', a.nombre,
+              'disponible_libre', e.cantidad
+            ) ORDER BY a.es_principal DESC, a.nombre ASC
+          ), '[]'::jsonb)
+          INTO v_otros_alm
+          FROM public.existencias e
+          JOIN public.almacenes a
+            ON a.id = e.almacen_id
+           AND a.organizacion_id = p_org_id
+           AND a.activo = true
+          WHERE e.organizacion_id = p_org_id
+            AND e.producto_id = v_prod_id
+            AND e.almacen_id <> v_almacen_id
+            AND COALESCE(e.orden_trabajo_id, v_null_uuid) = v_null_uuid
+            AND e.cantidad > 0;
+
+          v_faltantes := v_faltantes || jsonb_build_array(
+            jsonb_build_object(
+              'producto_id', v_prod_id,
+              'producto_nombre', v_prod_nombre,
+              'almacen_id', v_almacen_id,
+              'almacen_nombre', v_almacen_nombre,
+              'disponible', v_disp_total,
+              'disponible_libre', v_disp_libre,
+              'disponible_apartado', v_disp_apart,
+              'pedido', v_req_cant,
+              'faltante', ROUND(v_req_cant - v_disp_total, 4),
+              'en_otros_almacenes', v_otros_alm
+            )
+          );
+        END IF;
+      END LOOP;
+
+      IF jsonb_array_length(v_faltantes) > 0 THEN
+        v_first_falt := v_faltantes->0;
+        RAISE EXCEPTION 'existencia_insuficiente: Existencia insuficiente de "%" en almacén "%" (disponible: %, pedido: %)',
+          v_first_falt->>'producto_nombre',
+          v_first_falt->>'almacen_nombre',
+          v_first_falt->>'disponible',
+          v_first_falt->>'pedido'
+          USING DETAIL = v_faltantes::TEXT;
+      END IF;
+    END IF;
+  END IF;
+
+  -- 3) Ejecutar entregas: un vale de salida por cada línea con material_id
+  v_fecha_mx := (now() AT TIME ZONE 'America/Mexico_City')::date;
+  v_hora_mx := (now() AT TIME ZONE 'America/Mexico_City')::time;
+
+  FOR v_elem IN SELECT value FROM jsonb_array_elements(v_pendientes_arr) LOOP
+    v_vale_id := NULL;
+    v_vale_folio := NULL;
+    v_pendiente := (v_elem->>'pendiente')::NUMERIC(14,4);
+
+    IF NULLIF(COALESCE(v_elem->>'material_id', ''), '') IS NOT NULL THEN
+      v_vale_res := public.registrar_vale_almacen(
+        p_org_id,
+        p_entregado_por,
+        jsonb_build_object(
+          'tipo', 'salida',
+          'almacen_origen_id', v_almacen_id,
+          'orden_trabajo_id', p_orden_trabajo_id,
+          'ajustar_faltante', COALESCE(p_ajustar_faltante, false),
+          'motivo_ajuste', p_motivo_ajuste,
+          'solicitado_por_texto', v_op_nombre,
+          'notas', 'Entrega de fase completa',
+          'lineas', jsonb_build_array(
+            jsonb_build_object(
+              'producto_id', v_elem->>'material_id',
+              'cantidad', v_pendiente,
+              'despiece_linea_id', v_elem->>'linea_id'
+            )
+          )
+        )
+      );
+      v_vale_id := (v_vale_res->>'vale_id')::UUID;
+      v_vale_folio := v_vale_res->>'folio';
+    END IF;
+
+    INSERT INTO public.orden_despiece_entregas (
+      organizacion_id,
+      orden_trabajo_id,
+      linea_id,
+      tipo,
+      cantidad,
+      operario_id,
+      operario_nombre,
+      entregado_por,
+      fecha,
+      hora,
+      motivo,
+      vale_id
+    ) VALUES (
+      p_org_id,
+      p_orden_trabajo_id,
+      (v_elem->>'linea_id')::UUID,
+      'entrega',
+      v_pendiente,
+      p_operario_id,
+      v_op_nombre,
+      p_entregado_por,
+      v_fecha_mx,
+      v_hora_mx,
+      'Entrega de fase completa',
+      v_vale_id
+    )
+    RETURNING id INTO v_entrega_id;
+
+    v_entregadas_count := v_entregadas_count + 1;
+    v_detalles := v_detalles || jsonb_build_object(
+      'linea_id', (v_elem->>'linea_id')::UUID,
+      'descripcion', v_elem->>'descripcion',
+      'cantidad_entregada', v_pendiente,
+      'entrega_id', v_entrega_id,
+      'vale_id', v_vale_id,
+      'vale_folio', v_vale_folio
+    );
+  END LOOP;
+
+  RETURN jsonb_build_object(
+    'success', true,
+    'orden_trabajo_id', p_orden_trabajo_id,
+    'equipo_indice', p_equipo_indice,
+    'fase_id', p_fase_id,
+    'lineas_entregadas', v_entregadas_count,
+    'detalles', v_detalles
+  );
+END;
+$$;
+
+REVOKE ALL ON FUNCTION public.entregar_fase_despiece(UUID, UUID, INTEGER, UUID, UUID, TEXT, UUID, UUID, BOOLEAN, TEXT) FROM PUBLIC, anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.entregar_fase_despiece(UUID, UUID, INTEGER, UUID, UUID, TEXT, UUID, UUID, BOOLEAN, TEXT) TO service_role;
 
 COMMIT;

@@ -64,6 +64,12 @@ WITH checks AS (
       WHERE n.nspname = 'public' AND p.proname = 'registrar_entrega_despiece'
     ) AS firma_unica_entrega_despiece,
     (
+      SELECT COUNT(*) = 1
+      FROM pg_proc p
+      JOIN pg_namespace n ON n.oid = p.pronamespace
+      WHERE n.nspname = 'public' AND p.proname = 'entregar_fase_despiece'
+    ) AS firma_unica_entregar_fase,
+    (
       SELECT COUNT(*)
       FROM public.productos p
       LEFT JOIN (
@@ -87,6 +93,7 @@ SELECT
      AND rpc_cancelar_vale
      AND rpcs_solo_service_role
      AND firma_unica_entrega_despiece
+     AND firma_unica_entregar_fase
      AND productos_descuadrados = 0
     THEN 'OK'
     ELSE 'ERROR'
@@ -102,5 +109,6 @@ SELECT
   rpc_cancelar_vale,
   rpcs_solo_service_role,
   firma_unica_entrega_despiece,
+  firma_unica_entregar_fase,
   productos_descuadrados
 FROM checks;

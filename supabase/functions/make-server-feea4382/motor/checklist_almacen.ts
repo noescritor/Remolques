@@ -103,6 +103,9 @@ export interface ParametrosEntregaFase {
   operarioId?: string | null;
   operarioNombre?: string | null;
   usuarioId?: string | null;
+  almacenId?: string | null;
+  ajustarFaltante?: boolean;
+  motivoAjuste?: string | null;
 }
 
 export interface ParametrosAnularEntrega {
@@ -738,10 +741,15 @@ export async function entregarFaseCompleta(serviceClient: any, p: ParametrosEntr
     p_operario_id: p.operarioId || null,
     p_operario_nombre: p.operarioNombre || null,
     p_entregado_por: p.usuarioId || null,
+    p_almacen_id: p.almacenId || null,
+    p_ajustar_faltante: Boolean(p.ajustarFaltante),
+    p_motivo_ajuste: p.motivoAjuste ? p.motivoAjuste.trim() : null,
   });
 
   if (error) {
-    throw new Error(error.message || "Error al entregar fase completa");
+    const err: any = new Error(error.message || "Error al entregar fase completa");
+    if ((error as any).details) err.details = (error as any).details;
+    throw err;
   }
 
   return {

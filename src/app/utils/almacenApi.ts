@@ -319,6 +319,12 @@ export async function anularRecepcionAlmacenApi(
 
 export type TipoValeAlmacen = 'traspaso' | 'salida' | 'apartar' | 'liberar';
 
+export interface OtroAlmacenStock {
+  almacen_id: string;
+  almacen_nombre: string;
+  disponible_libre: number;
+}
+
 export interface FaltanteValeItem {
   producto_id: string;
   producto_nombre: string;
@@ -329,6 +335,7 @@ export interface FaltanteValeItem {
   disponible_apartado?: number;
   pedido: number;
   faltante: number;
+  en_otros_almacenes?: OtroAlmacenStock[];
 }
 
 export interface ValeAlmacenLineaItem {

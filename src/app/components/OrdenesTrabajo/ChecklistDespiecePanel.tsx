@@ -40,8 +40,10 @@ import {
 import {
   formatearCantidadStock,
   fetchAlmacenesApi,
+  fetchExistenciasApi,
   AlmacenItem,
   FaltanteValeItem,
+  ResumenExistenciasProducto,
 } from '../../utils/almacenApi';
 
 export interface ChecklistDespiecePanelProps {
@@ -102,6 +104,7 @@ export function ChecklistDespiecePanel({
 
   // K2: Almacén origen y ajuste por faltante al entregar despiece
   const [almacenesDespiece, setAlmacenesDespiece] = useState<AlmacenItem[]>([]);
+  const [existenciasPorProd, setExistenciasPorProd] = useState<Record<string, ResumenExistenciasProducto>>({});
   const [almacenEntregaId, setAlmacenEntregaId] = useState<string>('');
   const [faltantesEntrega, setFaltantesEntrega] = useState<FaltanteValeItem[] | null>(null);
   const [motivoAjusteEntrega, setMotivoAjusteEntrega] = useState<string>('');
@@ -130,6 +133,10 @@ export function ChecklistDespiecePanel({
   const [faseAEntregar, setFaseAEntregar] = useState<{ clave: string; nombre: string; pendientes: number } | null>(null);
   const [faseOperarioId, setFaseOperarioId] = useState<string>('');
   const [faseOperarioNombreManual, setFaseOperarioNombreManual] = useState<string>('');
+  const [almacenFaseId, setAlmacenFaseId] = useState<string>('');
+  const [faltantesFase, setFaltantesFase] = useState<FaltanteValeItem[] | null>(null);
+  const [motivoAjusteFase, setMotivoAjusteFase] = useState<string>('');
+  const [errorFaseModal, setErrorFaseModal] = useState<string | null>(null);
 
   // Modal historial de entregas por partida
   const [modalHistorialOpen, setModalHistorialOpen] = useState(false);
@@ -299,6 +306,33 @@ export function ChecklistDespiecePanel({
     }
   };
 
+  const cargarAlmacenesYExistencias = () => {
+    import('../../utils/supabase/client').then(async ({ supabase: supa }) => {
+      const [resAlm, resEx] = await Promise.allSettled([
+        almacenesDespiece.length > 0 ? Promise.resolve(almacenesDespiece) : fetchAlmacenesApi(supa),
+        fetchExistenciasApi(supa),
+      ]);
+      if (resAlm.status === 'fulfilled') {
+        const lista = resAlm.value.filter((a) => a.activo);
+        if (almacenesDespiece.length === 0) {
+          setAlmacenesDespiece(lista);
+        }
+        const defAlm = lista.find((a) => a.tipo === 'produccion') || lista.find((a) => a.es_principal) || lista[0];
+        if (defAlm) {
+          setAlmacenEntregaId((prev) => prev || defAlm.id);
+          setAlmacenFaseId((prev) => prev || defAlm.id);
+        }
+      } else {
+        console.warn('[ChecklistDespiecePanel] No se pudieron cargar almacenes:', resAlm.reason);
+      }
+      if (resEx.status === 'fulfilled' && resEx.value?.por_producto) {
+        setExistenciasPorProd(resEx.value.por_producto);
+      } else if (resEx.status === 'rejected') {
+        console.warn('[ChecklistDespiecePanel] No se pudieron cargar existencias por almacén:', resEx.reason);
+      }
+    });
+  };
+
   const handleAbrirEntrega = (linea: any, tipo: 'entrega' | 'reposicion') => {
     setLineaSeleccionada(linea);
     setTipoEntrega(tipo);
@@ -308,18 +342,7 @@ export function ChecklistDespiecePanel({
     setMotivoAjusteEntrega('');
     setErrorEntregaModal(null);
     setModalEntregaOpen(true);
-    if (almacenesDespiece.length === 0) {
-      import('../../utils/supabase/client').then(async ({ supabase: supa }) => {
-        try {
-          const lista = (await fetchAlmacenesApi(supa)).filter((a) => a.activo);
-          setAlmacenesDespiece(lista);
-          const defAlm = lista.find((a) => a.tipo === 'produccion') || lista.find((a) => a.es_principal) || lista[0];
-          if (defAlm) setAlmacenEntregaId((prev) => prev || defAlm.id);
-        } catch (err) {
-          console.warn('[ChecklistDespiecePanel] No se pudieron cargar almacenes:', err);
-        }
-      });
-    }
+    cargarAlmacenesYExistencias();
   };
 
   const handleConfirmarEntrega = async (ajustarFaltante = false) => {
@@ -390,20 +413,29 @@ export function ChecklistDespiecePanel({
     setFaseAEntregar({ clave: faseClave, nombre: faseNombre, pendientes });
     setFaseOperarioId('');
     setFaseOperarioNombreManual('');
+    setFaltantesFase(null);
+    setMotivoAjusteFase('');
+    setErrorFaseModal(null);
     setModalEntregarFaseOpen(true);
+    cargarAlmacenesYExistencias();
   };
 
-  const handleConfirmarEntregarFase = async () => {
+  const handleConfirmarEntregarFase = async (ajustarFaltante = false) => {
     if (!faseAEntregar || !orden) return;
     const opNombre = faseOperarioId
       ? operarios.find((o) => o.id === faseOperarioId)?.nombre || faseOperarioNombreManual
       : faseOperarioNombreManual;
 
     if (!opNombre || !opNombre.trim()) {
-      alert('Debe especificar el operario que recibe los materiales de la fase');
+      setErrorFaseModal('Debe especificar el operario que recibe los materiales de la fase');
+      return;
+    }
+    if (ajustarFaltante && !motivoAjusteFase.trim()) {
+      setErrorFaseModal('El motivo del ajuste por faltante es obligatorio');
       return;
     }
 
+    setErrorFaseModal(null);
     setProcesandoAccion(true);
     try {
       const { supabase: supa } = await import('../../utils/supabase/client');
@@ -423,22 +455,32 @@ export function ChecklistDespiecePanel({
           operario_id: faseOperarioId || null,
           operario_nombre: opNombre.trim(),
           equipo_indice: equipoFiltro === 'todos' ? (orden.caracteristicas?.unidad || undefined) : parseInt(equipoFiltro, 10),
+          almacen_id: almacenFaseId || null,
+          ajustar_faltante: ajustarFaltante,
+          motivo_ajuste: ajustarFaltante ? motivoAjusteFase.trim() : null,
         }),
       });
 
       const resData = await res.json().catch(() => ({}));
       if (!res.ok) {
+        if (res.status === 409 && resData.codigo === 'existencia_insuficiente') {
+          setFaltantesFase(Array.isArray(resData.faltantes) ? resData.faltantes : []);
+          setErrorFaseModal(resData.error || 'Existencia insuficiente en el almacén seleccionado.');
+          return;
+        }
         throw new Error(resData.error || 'Error al entregar fase');
       }
 
       setModalEntregarFaseOpen(false);
+      setFaltantesFase(null);
+      setMotivoAjusteFase('');
       if (resData.mensaje) {
         alert(resData.mensaje);
       }
       await cargarDatosDespiece(equipoFiltro);
       onActualizado?.();
     } catch (err: any) {
-      alert(err.message || 'Error al entregar fase');
+      setErrorFaseModal(err.message || 'Error al entregar fase');
     } finally {
       setProcesandoAccion(false);
     }
@@ -1415,6 +1457,23 @@ export function ChecklistDespiecePanel({
                     ))
                   )}
                 </select>
+                {lineaSeleccionada?.material_id && (() => {
+                  const almObj = almacenesDespiece.find((a) => a.id === almacenEntregaId);
+                  const resProd = existenciasPorProd[String(lineaSeleccionada.material_id)];
+                  const almEx = resProd?.por_almacen?.find((x) => x.almacen_id === almacenEntregaId);
+                  const libreAlm = Number(almEx?.libre ?? 0);
+                  const nomAlm = almObj?.nombre || 'almacén seleccionado';
+                  return (
+                    <p
+                      data-testid="existencia-libre-almacen-entrega"
+                      className="text-[11px] text-muted-foreground"
+                    >
+                      Existencia libre en <strong className="text-foreground">{nomAlm}</strong>:{' '}
+                      <strong className="font-mono text-foreground">{formatearCantidadStock(libreAlm)}</strong>{' '}
+                      {lineaSeleccionada?.unidad || ''}
+                    </p>
+                  );
+                })()}
               </div>
 
               <div className="space-y-1.5">
@@ -1446,6 +1505,40 @@ export function ChecklistDespiecePanel({
                       </span>
                     </div>
                   ))}
+                  {faltantesEntrega.some((f) => Array.isArray(f.en_otros_almacenes) && f.en_otros_almacenes.length > 0) && (
+                    <div
+                      data-testid="entrega-faltante-otros-almacenes"
+                      className="space-y-1.5 rounded-md border border-primary/35 bg-primary/10 p-2 text-xs"
+                    >
+                      {faltantesEntrega.flatMap((f) =>
+                        (f.en_otros_almacenes || []).map((otro) => (
+                          <div
+                            key={`${f.producto_id}-${otro.almacen_id}`}
+                            className="flex flex-wrap items-center justify-between gap-2"
+                          >
+                            <span className="text-foreground">
+                              Hay <strong className="font-mono">{formatearCantidadStock(otro.disponible_libre)}</strong> en{' '}
+                              <strong>{otro.almacen_nombre}</strong>. Haz un traspaso o cambia el almacén de salida
+                            </span>
+                            <Button
+                              type="button"
+                              size="sm"
+                              variant="outline"
+                              className="h-7 text-xs border-primary/40 text-primary hover:bg-primary/15 shrink-0"
+                              onClick={() => {
+                                setAlmacenEntregaId(otro.almacen_id);
+                                setFaltantesEntrega(null);
+                                setErrorEntregaModal(null);
+                                setMotivoAjusteEntrega('');
+                              }}
+                            >
+                              Sacar de {otro.almacen_nombre}
+                            </Button>
+                          </div>
+                        )),
+                      )}
+                    </div>
+                  )}
                   <div className="space-y-1 pt-1">
                     <Label className="text-xs">Motivo del ajuste por faltante (Obligatorio)</Label>
                     <Input
@@ -1465,28 +1558,35 @@ export function ChecklistDespiecePanel({
               )}
             </div>
 
-            <DialogFooter>
-              <Button variant="outline" onClick={() => setModalEntregaOpen(false)}>
-                Cancelar
-              </Button>
-              {faltantesEntrega !== null ? (
-                <Button
-                  onClick={() => handleConfirmarEntrega(true)}
-                  disabled={procesandoAccion || !motivoAjusteEntrega.trim()}
-                  className="bg-amber-500 text-black hover:bg-amber-400"
-                >
-                  {procesandoAccion ? 'Ajustando...' : 'Ajustar y entregar'}
+            <div className="space-y-1.5">
+              <DialogFooter>
+                <Button variant="outline" onClick={() => setModalEntregaOpen(false)}>
+                  Cancelar
                 </Button>
-              ) : (
-                <Button
-                  onClick={() => handleConfirmarEntrega(false)}
-                  disabled={procesandoAccion}
-                  className={tipoEntrega === 'entrega' ? 'bg-primary text-primary-foreground' : 'bg-destructive text-destructive-foreground'}
-                >
-                  {procesandoAccion ? 'Registrando...' : 'Confirmar Entrega'}
-                </Button>
+                {faltantesEntrega !== null ? (
+                  <Button
+                    onClick={() => handleConfirmarEntrega(true)}
+                    disabled={procesandoAccion || !motivoAjusteEntrega.trim()}
+                    className="bg-amber-500 text-black hover:bg-amber-400"
+                  >
+                    {procesandoAccion ? 'Ajustando...' : 'Ajustar y entregar'}
+                  </Button>
+                ) : (
+                  <Button
+                    onClick={() => handleConfirmarEntrega(false)}
+                    disabled={procesandoAccion}
+                    className={tipoEntrega === 'entrega' ? 'bg-primary text-primary-foreground' : 'bg-destructive text-destructive-foreground'}
+                  >
+                    {procesandoAccion ? 'Registrando...' : 'Confirmar Entrega'}
+                  </Button>
+                )}
+              </DialogFooter>
+              {faltantesEntrega !== null && (
+                <p className="text-[11px] text-muted-foreground text-right">
+                  Úsalo solo si el material está físicamente aquí y el sistema no lo tiene
+                </p>
               )}
-            </DialogFooter>
+            </div>
           </DialogContent>
         </Dialog>
 
@@ -1681,7 +1781,7 @@ export function ChecklistDespiecePanel({
 
         {/* Modal Entregar Fase Completa con selección de operario */}
         <Dialog open={modalEntregarFaseOpen} onOpenChange={setModalEntregarFaseOpen}>
-          <DialogContent className="max-w-md bg-background border-border">
+          <DialogContent className="max-w-lg max-h-[90vh] overflow-y-auto bg-background border-border">
             <DialogHeader>
               <DialogTitle className="text-lg flex items-center gap-2">
                 <PackageCheck className="h-5 w-5 text-primary" />
@@ -1708,6 +1808,30 @@ export function ChecklistDespiecePanel({
                 <p className="text-muted-foreground text-[11px] mt-1">
                   Esta acción registrará atómicamente la entrega de todas las piezas pendientes de esta fase en almacén.
                 </p>
+              </div>
+
+              <div className="space-y-1.5">
+                <Label>Almacén de salida</Label>
+                <select
+                  aria-label="Almacén de salida para fase"
+                  className="w-full h-9 rounded-md border border-border bg-background px-3 text-sm text-foreground"
+                  value={almacenFaseId}
+                  onChange={(e) => {
+                    setAlmacenFaseId(e.target.value);
+                    setFaltantesFase(null);
+                    setErrorFaseModal(null);
+                  }}
+                >
+                  {almacenesDespiece.length === 0 ? (
+                    <option value="">Producción (por defecto)</option>
+                  ) : (
+                    almacenesDespiece.map((a) => (
+                      <option key={a.id} value={a.id}>
+                        {a.nombre}
+                      </option>
+                    ))
+                  )}
+                </select>
               </div>
 
               <div className="space-y-1.5">
@@ -1755,20 +1879,103 @@ export function ChecklistDespiecePanel({
                   />
                 )}
               </div>
+
+              {faltantesFase !== null && (
+                <div role="alert" className="p-3 rounded-md border border-amber-500/40 bg-amber-500/10 space-y-2 text-xs">
+                  <div className="font-semibold text-amber-400">
+                    Existencia insuficiente en el almacén seleccionado
+                  </div>
+                  {faltantesFase.map((f) => (
+                    <div key={f.producto_id} className="flex justify-between gap-2 text-foreground">
+                      <span className="truncate">{f.producto_nombre}</span>
+                      <span className="font-mono text-amber-400 shrink-0">
+                        Disp: {formatearCantidadStock(f.disponible)} · Falta: +{formatearCantidadStock(f.faltante)}
+                      </span>
+                    </div>
+                  ))}
+                  {faltantesFase.some((f) => Array.isArray(f.en_otros_almacenes) && f.en_otros_almacenes.length > 0) && (
+                    <div
+                      data-testid="fase-faltante-otros-almacenes"
+                      className="space-y-1.5 rounded-md border border-primary/35 bg-primary/10 p-2 text-xs"
+                    >
+                      {faltantesFase.flatMap((f) =>
+                        (f.en_otros_almacenes || []).map((otro) => (
+                          <div
+                            key={`${f.producto_id}-${otro.almacen_id}`}
+                            className="flex flex-wrap items-center justify-between gap-2"
+                          >
+                            <span className="text-foreground">
+                              {faltantesFase.length > 1 ? <strong>{f.producto_nombre}: </strong> : null}
+                              Hay <strong className="font-mono">{formatearCantidadStock(otro.disponible_libre)}</strong> en{' '}
+                              <strong>{otro.almacen_nombre}</strong>. Haz un traspaso o cambia el almacén de salida
+                            </span>
+                            <Button
+                              type="button"
+                              size="sm"
+                              variant="outline"
+                              className="h-7 text-xs border-primary/40 text-primary hover:bg-primary/15 shrink-0"
+                              onClick={() => {
+                                setAlmacenFaseId(otro.almacen_id);
+                                setFaltantesFase(null);
+                                setErrorFaseModal(null);
+                                setMotivoAjusteFase('');
+                              }}
+                            >
+                              Sacar de {otro.almacen_nombre}
+                            </Button>
+                          </div>
+                        )),
+                      )}
+                    </div>
+                  )}
+                  <div className="space-y-1 pt-1">
+                    <Label className="text-xs">Motivo del ajuste por faltante (Obligatorio)</Label>
+                    <Input
+                      placeholder="Ej. Material físico en piso pendiente de captura..."
+                      value={motivoAjusteFase}
+                      onChange={(e) => setMotivoAjusteFase(e.target.value)}
+                      className="bg-background"
+                    />
+                  </div>
+                </div>
+              )}
+
+              {errorFaseModal && faltantesFase === null && (
+                <div role="alert" className="p-2.5 rounded-md border border-destructive/40 bg-destructive/10 text-xs text-destructive">
+                  {errorFaseModal}
+                </div>
+              )}
             </div>
 
-            <DialogFooter>
-              <Button variant="outline" onClick={() => setModalEntregarFaseOpen(false)}>
-                Cancelar
-              </Button>
-              <Button
-                onClick={handleConfirmarEntregarFase}
-                disabled={procesandoAccion || (!faseOperarioId && !faseOperarioNombreManual.trim())}
-                className="bg-primary text-primary-foreground"
-              >
-                {procesandoAccion ? 'Entregando fase...' : 'Confirmar Entrega de Fase'}
-              </Button>
-            </DialogFooter>
+            <div className="space-y-1.5">
+              <DialogFooter>
+                <Button variant="outline" onClick={() => setModalEntregarFaseOpen(false)}>
+                  Cancelar
+                </Button>
+                {faltantesFase !== null ? (
+                  <Button
+                    onClick={() => handleConfirmarEntregarFase(true)}
+                    disabled={procesandoAccion || !motivoAjusteFase.trim() || (!faseOperarioId && !faseOperarioNombreManual.trim())}
+                    className="bg-amber-500 text-black hover:bg-amber-400"
+                  >
+                    {procesandoAccion ? 'Ajustando...' : 'Ajustar y entregar'}
+                  </Button>
+                ) : (
+                  <Button
+                    onClick={() => handleConfirmarEntregarFase(false)}
+                    disabled={procesandoAccion || (!faseOperarioId && !faseOperarioNombreManual.trim())}
+                    className="bg-primary text-primary-foreground"
+                  >
+                    {procesandoAccion ? 'Entregando fase...' : 'Confirmar Entrega de Fase'}
+                  </Button>
+                )}
+              </DialogFooter>
+              {faltantesFase !== null && (
+                <p className="text-[11px] text-muted-foreground text-right">
+                  Úsalo solo si el material está físicamente aquí y el sistema no lo tiene
+                </p>
+              )}
+            </div>
           </DialogContent>
         </Dialog>
 
