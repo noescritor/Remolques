@@ -131,6 +131,9 @@ export interface ListaProyectosResponse {
   pagina: number;
   limite: number;
   total_paginas: number;
+  permisos?: {
+    puede_ver_costos: boolean;
+  };
 }
 
 export interface DetalleProyectoResponse {

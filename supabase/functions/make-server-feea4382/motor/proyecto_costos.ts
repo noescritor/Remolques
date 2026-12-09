@@ -681,73 +681,170 @@ export async function leerJornadaHoras(serviceClient: any, orgId: string): Promi
   return j > 0 && j <= 24 ? j : JORNADA_HORAS_DEFECTO;
 }
 
-export async function cargarEntradaCostos(serviceClient: any, orgId: string, proyectoId: string): Promise<EntradaCostos> {
-  const proyecto = await obtenerProyecto(serviceClient, orgId, proyectoId);
+export interface MargenProyectoResumen {
+  precio_venta: number;
+  utilidad_real: number;
+  margen_real_pct: number | null;
+  parcial: boolean;
+  avisos: number;
+}
 
-  const [equiposRes, cotRes, gastosRes] = await Promise.all([
-    serviceClient
-      .from("ordenes_trabajo")
-      .select("id, etiqueta, nomenclatura_id, modelo, estado, cotizacion_id, cancelada_el")
+export const MAX_IDS_MARGENES = 50;
+
+export async function cargarEntradasCostosLote(
+  serviceClient: any,
+  orgId: string,
+  proyectoIds: string[],
+): Promise<Map<string, EntradaCostos>> {
+  const idsValidos = Array.from(
+    new Set(
+      (proyectoIds || [])
+        .map((id) => String(id || "").trim())
+        .filter((id) => UUID_RE.test(id)),
+    ),
+  );
+  const resultado = new Map<string, EntradaCostos>();
+  if (idsValidos.length === 0) return resultado;
+
+  const proyectos: Array<{ id: string; folio: string; nombre: string; estado: string }> = [];
+  for (const lote of lotes(idsValidos)) {
+    const { data, error } = await serviceClient
+      .from("proyectos_pedido")
+      .select("id, folio, nombre, estado")
       .eq("organizacion_id", orgId)
-      .eq("proyecto_id", proyectoId)
-      .order("created_at", { ascending: true }),
-    serviceClient
-      .from("cotizaciones")
-      .select("id, folio, version, cotizacion_padre_id, estado, subtotal, created_at")
-      .eq("organizacion_id", orgId)
-      .eq("proyecto_id", proyectoId),
-    serviceClient
-      .from("proyecto_gastos")
-      .select("id, orden_trabajo_id, categoria, monto, anulado")
-      .eq("organizacion_id", orgId)
-      .eq("proyecto_id", proyectoId),
+      .in("id", lote);
+    if (error) throw error;
+    proyectos.push(...(data || []));
+  }
+  if (proyectos.length === 0) return resultado;
+
+  const validIds = proyectos.map((p) => p.id);
+
+  // Leer equipos, cotizaciones, gastos y jornada en paralelo usando lotes() y traerTodo().
+  const [equiposTodos, cotizacionesTodas, gastosTodos, jornada] = await Promise.all([
+    (async () => {
+      const acc: (EquipoRow & { proyecto_id: string; cotizacion_id?: string | null })[] = [];
+      for (const lote of lotes(validIds)) {
+        acc.push(...await traerTodo<EquipoRow & { proyecto_id: string; cotizacion_id?: string | null }>((d, h) =>
+          serviceClient
+            .from("ordenes_trabajo")
+            .select("id, proyecto_id, etiqueta, nomenclatura_id, modelo, estado, cotizacion_id, cancelada_el")
+            .eq("organizacion_id", orgId)
+            .in("proyecto_id", lote)
+            .order("created_at", { ascending: true })
+            .order("id", { ascending: true })
+            .range(d, h)
+        ));
+      }
+      return acc;
+    })(),
+    (async () => {
+      const acc: (CotizacionRow & { proyecto_id: string })[] = [];
+      for (const lote of lotes(validIds)) {
+        acc.push(...await traerTodo<CotizacionRow & { proyecto_id: string }>((d, h) =>
+          serviceClient
+            .from("cotizaciones")
+            .select("id, proyecto_id, folio, version, cotizacion_padre_id, estado, subtotal, created_at")
+            .eq("organizacion_id", orgId)
+            .in("proyecto_id", lote)
+            .order("id", { ascending: true })
+            .range(d, h)
+        ));
+      }
+      return acc;
+    })(),
+    (async () => {
+      const acc: (GastoRow & { proyecto_id: string })[] = [];
+      for (const lote of lotes(validIds)) {
+        acc.push(...await traerTodo<GastoRow & { proyecto_id: string }>((d, h) =>
+          serviceClient
+            .from("proyecto_gastos")
+            .select("id, proyecto_id, orden_trabajo_id, categoria, monto, anulado")
+            .eq("organizacion_id", orgId)
+            .in("proyecto_id", lote)
+            .order("id", { ascending: true })
+            .range(d, h)
+        ));
+      }
+      return acc;
+    })(),
+    leerJornadaHoras(serviceClient, orgId),
   ]);
-  if (equiposRes.error) throw equiposRes.error;
-  if (cotRes.error) throw cotRes.error;
-  if (gastosRes.error) throw gastosRes.error;
-  const equipos: (EquipoRow & { cotizacion_id?: string | null })[] = equiposRes.data || [];
-  const cotizaciones: CotizacionRow[] = cotRes.data || [];
-  const gastos: GastoRow[] = gastosRes.data || [];
-  const ordenIds = equipos.map((e) => e.id);
 
-  // Presupuestos: por folio PRE-<folio> de las cotizaciones contadas y por nomenclatura de los equipos.
-  const { contadas } = cotizacionesContadas(cotizaciones);
-  const contadasIds = new Set(contadas.map((c) => c.id));
-  const cotContadas = cotizaciones.filter((c) => contadasIds.has(c.id));
-  const folios = cotContadas.map((c) => `PRE-${c.folio}`).filter((f) => f !== "PRE-null");
-  const nomenclaturas = equipos.map((e) => e.nomenclatura_id).filter((n): n is string => Boolean(n));
+  const equiposPorProy = new Map<string, (EquipoRow & { cotizacion_id?: string | null })[]>();
+  const ordenAProyecto = new Map<string, string>();
+  for (const e of equiposTodos) {
+    const pid = String(e.proyecto_id);
+    if (!equiposPorProy.has(pid)) equiposPorProy.set(pid, []);
+    equiposPorProy.get(pid)!.push(e);
+    ordenAProyecto.set(e.id, pid);
+  }
+
+  const cotsPorProy = new Map<string, CotizacionRow[]>();
+  for (const c of cotizacionesTodas) {
+    const pid = String(c.proyecto_id);
+    if (!cotsPorProy.has(pid)) cotsPorProy.set(pid, []);
+    cotsPorProy.get(pid)!.push(c);
+  }
+
+  const gastosPorProy = new Map<string, GastoRow[]>();
+  for (const g of gastosTodos) {
+    const pid = String(g.proyecto_id);
+    if (!gastosPorProy.has(pid)) gastosPorProy.set(pid, []);
+    gastosPorProy.get(pid)!.push(g);
+  }
+
+  // Presupuestos: recolectar folios PRE-<folio> de cotizaciones contadas y nomenclaturas de equipos.
+  const cotContadasPorProy = new Map<string, CotizacionRow[]>();
+  const foliosSet = new Set<string>();
+  const nomenclaturasSet = new Set<string>();
+  for (const p of proyectos) {
+    const cotsP = cotsPorProy.get(p.id) || [];
+    const { contadas } = cotizacionesContadas(cotsP);
+    const contadasIds = new Set(contadas.map((c) => c.id));
+    const cotContadas = cotsP.filter((c) => contadasIds.has(c.id));
+    cotContadasPorProy.set(p.id, cotContadas);
+    for (const c of cotContadas) {
+      if (c.folio !== null && c.folio !== undefined) {
+        const f = `PRE-${c.folio}`;
+        if (f !== "PRE-null") foliosSet.add(f);
+      }
+    }
+    for (const e of equiposPorProy.get(p.id) || []) {
+      if (e.nomenclatura_id) nomenclaturasSet.add(e.nomenclatura_id);
+    }
+  }
+
   const presMap = new Map<string, any>();
   const consultasPre: Array<{ col: string; valores: string[] }> = [
-    { col: "folio", valores: folios },
-    { col: "nomenclatura_id", valores: nomenclaturas },
+    { col: "folio", valores: Array.from(foliosSet) },
+    { col: "nomenclatura_id", valores: Array.from(nomenclaturasSet) },
   ];
   for (const { col, valores } of consultasPre) {
-    for (const lote of lotes(Array.from(new Set(valores)))) {
+    for (const lote of lotes(valores)) {
       const { data, error } = await serviceClient
         .from("presupuestos")
         .select("id, folio, nomenclatura_id, datos")
         .eq("organizacion_id", orgId)
         .in(col, lote);
       if (error) throw error;
-      for (const p of data || []) presMap.set(String(p.id), p);
+      for (const pr of data || []) presMap.set(String(pr.id), pr);
     }
   }
-  const presupuestos = resolverPresupuestosDeProyecto(
-    cotContadas.map((c) => ({ id: c.id, folio: c.folio })),
-    equipos.map((e) => ({ cotizacion_id: e.cotizacion_id ?? null, nomenclatura_id: e.nomenclatura_id ?? null })),
-    Array.from(presMap.values()),
-  ) as PresupuestoRow[];
+  const todosPresupuestos = Array.from(presMap.values());
 
-  let lineas: LineaRow[] = [];
-  let entregas: EntregaRow[] = [];
-  let productos: ProductoRow[] = [];
-  let tareas: TareaRow[] = [];
-  let asignaciones: AsignacionRow[] = [];
-  let operarios: OperarioRow[] = [];
+  const ordenIds = equiposTodos.map((e) => e.id);
+  const lineasTodas: LineaRow[] = [];
+  const entregasTodas: EntregaRow[] = [];
+  const productosTodos: ProductoRow[] = [];
+  const tareasTodas: TareaRow[] = [];
+  const asignacionesTodas: AsignacionRow[] = [];
+  const operariosTodos: OperarioRow[] = [];
+  const costosHoraTodos: CostoHoraRow[] = [];
 
   if (ordenIds.length > 0) {
     for (const lote of lotes(ordenIds)) {
-      lineas.push(...await traerTodo<LineaRow>((d, h) =>
+      lineasTodas.push(...await traerTodo<LineaRow>((d, h) =>
         serviceClient
           .from("orden_despiece_lineas")
           .select("id, orden_trabajo_id, material_id, unidad, sin_costo, descripcion")
@@ -756,7 +853,7 @@ export async function cargarEntradaCostos(serviceClient: any, orgId: string, pro
           .order("id", { ascending: true })
           .range(d, h)
       ));
-      entregas.push(...await traerTodo<EntregaRow>((d, h) =>
+      entregasTodas.push(...await traerTodo<EntregaRow>((d, h) =>
         serviceClient
           .from("orden_despiece_entregas")
           .select("id, orden_trabajo_id, linea_id, tipo, cantidad, anulada, costo_unitario")
@@ -765,7 +862,7 @@ export async function cargarEntradaCostos(serviceClient: any, orgId: string, pro
           .order("id", { ascending: true })
           .range(d, h)
       ));
-      tareas.push(...await traerTodo<TareaRow>((d, h) =>
+      tareasTodas.push(...await traerTodo<TareaRow>((d, h) =>
         serviceClient
           .from("plan_tareas")
           .select("id, fecha, estado, inicio_real, fin_real, orden_trabajo_id, descripcion")
@@ -776,9 +873,9 @@ export async function cargarEntradaCostos(serviceClient: any, orgId: string, pro
       ));
     }
 
-    const lineaIdsConEntrega = new Set(entregas.map((e) => e.linea_id));
+    const lineaIdsConEntrega = new Set(entregasTodas.map((e) => e.linea_id));
     const materialIds = Array.from(new Set(
-      lineas.filter((l) => lineaIdsConEntrega.has(l.id) && l.material_id).map((l) => String(l.material_id)),
+      lineasTodas.filter((l) => lineaIdsConEntrega.has(l.id) && l.material_id).map((l) => String(l.material_id)),
     ));
     for (const lote of lotes(materialIds)) {
       const { data, error } = await serviceClient
@@ -787,11 +884,11 @@ export async function cargarEntradaCostos(serviceClient: any, orgId: string, pro
         .eq("organizacion_id", orgId)
         .in("id", lote);
       if (error) throw error;
-      productos.push(...(data || []));
+      productosTodos.push(...(data || []));
     }
 
-    for (const lote of lotes(tareas.map((t) => t.id))) {
-      asignaciones.push(...await traerTodo<AsignacionRow>((d, h) =>
+    for (const lote of lotes(tareasTodas.map((t) => t.id))) {
+      asignacionesTodas.push(...await traerTodo<AsignacionRow>((d, h) =>
         serviceClient
           .from("plan_tarea_operarios")
           .select("tarea_id, operario_id, horas")
@@ -804,8 +901,7 @@ export async function cargarEntradaCostos(serviceClient: any, orgId: string, pro
     }
   }
 
-  const operarioIds = Array.from(new Set(asignaciones.map((a) => a.operario_id)));
-  let costosHora: CostoHoraRow[] = [];
+  const operarioIds = Array.from(new Set(asignacionesTodas.map((a) => a.operario_id)));
   for (const lote of lotes(operarioIds)) {
     const { data: ops, error: errOps } = await serviceClient
       .from("operarios")
@@ -813,33 +909,164 @@ export async function cargarEntradaCostos(serviceClient: any, orgId: string, pro
       .eq("organizacion_id", orgId)
       .in("id", lote);
     if (errOps) throw errOps;
-    operarios.push(...(ops || []));
+    operariosTodos.push(...(ops || []));
     const { data: cs, error: errCs } = await serviceClient
       .from("operario_costos_hora")
       .select("operario_id, costo_hora, vigente_desde")
       .eq("organizacion_id", orgId)
       .in("operario_id", lote);
     if (errCs) throw errCs;
-    costosHora.push(...(cs || []));
+    costosHoraTodos.push(...(cs || []));
   }
 
-  const jornada = await leerJornadaHoras(serviceClient, orgId);
+  // Repartir renglones a cada proyecto
+  const lineasPorProy = new Map<string, LineaRow[]>();
+  for (const l of lineasTodas) {
+    const pid = ordenAProyecto.get(l.orden_trabajo_id);
+    if (!pid) continue;
+    if (!lineasPorProy.has(pid)) lineasPorProy.set(pid, []);
+    lineasPorProy.get(pid)!.push(l);
+  }
 
-  return {
-    proyecto,
-    equipos,
-    cotizaciones,
-    presupuestos,
-    lineas,
-    entregas,
-    productos,
-    tareas,
-    asignaciones,
-    operarios,
-    costos_hora: costosHora,
-    gastos,
-    jornada_horas: jornada,
-  };
+  const entregasPorProy = new Map<string, EntregaRow[]>();
+  for (const e of entregasTodas) {
+    const pid = ordenAProyecto.get(e.orden_trabajo_id);
+    if (!pid) continue;
+    if (!entregasPorProy.has(pid)) entregasPorProy.set(pid, []);
+    entregasPorProy.get(pid)!.push(e);
+  }
+
+  const tareasPorProy = new Map<string, TareaRow[]>();
+  const tareaAProyecto = new Map<string, string>();
+  for (const t of tareasTodas) {
+    const pid = ordenAProyecto.get(t.orden_trabajo_id);
+    if (!pid) continue;
+    if (!tareasPorProy.has(pid)) tareasPorProy.set(pid, []);
+    tareasPorProy.get(pid)!.push(t);
+    tareaAProyecto.set(t.id, pid);
+  }
+
+  const asignPorProy = new Map<string, AsignacionRow[]>();
+  for (const a of asignacionesTodas) {
+    const pid = tareaAProyecto.get(a.tarea_id);
+    if (!pid) continue;
+    if (!asignPorProy.has(pid)) asignPorProy.set(pid, []);
+    asignPorProy.get(pid)!.push(a);
+  }
+
+  const productosPorId = new Map<string, ProductoRow>();
+  for (const pr of productosTodos) productosPorId.set(String(pr.id), pr);
+  const operariosPorId = new Map<string, OperarioRow>();
+  for (const op of operariosTodos) operariosPorId.set(String(op.id), op);
+  const costosPorOperario = new Map<string, CostoHoraRow[]>();
+  for (const ch of costosHoraTodos) {
+    const oid = String(ch.operario_id);
+    if (!costosPorOperario.has(oid)) costosPorOperario.set(oid, []);
+    costosPorOperario.get(oid)!.push(ch);
+  }
+
+  for (const p of proyectos) {
+    const equiposP = equiposPorProy.get(p.id) || [];
+    const cotContadasP = cotContadasPorProy.get(p.id) || [];
+    const presupuestosP = resolverPresupuestosDeProyecto(
+      cotContadasP.map((c) => ({ id: c.id, folio: c.folio })),
+      equiposP.map((e) => ({ cotizacion_id: e.cotizacion_id ?? null, nomenclatura_id: e.nomenclatura_id ?? null })),
+      todosPresupuestos,
+    ) as PresupuestoRow[];
+
+    const lineasP = lineasPorProy.get(p.id) || [];
+    const entregasP = entregasPorProy.get(p.id) || [];
+    const lineaIdsConEntregaP = new Set(entregasP.map((e) => e.linea_id));
+    const matIdsP = new Set(
+      lineasP.filter((l) => lineaIdsConEntregaP.has(l.id) && l.material_id).map((l) => String(l.material_id)),
+    );
+    const productosP: ProductoRow[] = [];
+    for (const mid of matIdsP) {
+      const prod = productosPorId.get(mid);
+      if (prod) productosP.push(prod);
+    }
+
+    const asignP = asignPorProy.get(p.id) || [];
+    const opIdsP = new Set(asignP.map((a) => String(a.operario_id)));
+    const operariosP: OperarioRow[] = [];
+    const costosHoraP: CostoHoraRow[] = [];
+    for (const oid of opIdsP) {
+      const op = operariosPorId.get(oid);
+      if (op) operariosP.push(op);
+      const chs = costosPorOperario.get(oid);
+      if (chs) costosHoraP.push(...chs);
+    }
+
+    resultado.set(p.id, {
+      proyecto: p,
+      equipos: equiposP,
+      cotizaciones: cotsPorProy.get(p.id) || [],
+      presupuestos: presupuestosP,
+      lineas: lineasP,
+      entregas: entregasP,
+      productos: productosP,
+      tareas: tareasPorProy.get(p.id) || [],
+      asignaciones: asignP,
+      operarios: operariosP,
+      costos_hora: costosHoraP,
+      gastos: gastosPorProy.get(p.id) || [],
+      jornada_horas: jornada,
+    });
+  }
+
+  return resultado;
+}
+
+export async function cargarEntradaCostos(serviceClient: any, orgId: string, proyectoId: string): Promise<EntradaCostos> {
+  const id = String(proyectoId || "").trim();
+  const mapa = await cargarEntradasCostosLote(serviceClient, orgId, [id]);
+  const entrada = mapa.get(id);
+  if (!entrada) {
+    throw new ProyectoCostosError(404, "proyecto_no_encontrado", "Proyecto no encontrado.");
+  }
+  return entrada;
+}
+
+/** GET /proyectos/margenes?ids=a,b,c — solo admin y propietario. */
+export async function obtenerMargenesProyectosMotor(
+  serviceClient: any,
+  params: { orgId: string; usuarioId?: string | null; idsRaw?: string | null },
+): Promise<{ margenes: Record<string, MargenProyectoResumen> }> {
+  await exigirAdminOPropietario(serviceClient, params.orgId, params.usuarioId);
+
+  const idsUnicos = Array.from(
+    new Set(
+      String(params.idsRaw ?? "")
+        .split(",")
+        .map((s) => s.trim())
+        .filter(Boolean),
+    ),
+  );
+
+  if (idsUnicos.length === 0) {
+    return { margenes: {} };
+  }
+  if (idsUnicos.length > MAX_IDS_MARGENES) {
+    throw new ProyectoCostosError(
+      400,
+      "demasiados_ids",
+      `Se permiten máximo ${MAX_IDS_MARGENES} proyectos por consulta.`,
+    );
+  }
+
+  const entradas = await cargarEntradasCostosLote(serviceClient, params.orgId, idsUnicos);
+  const margenes: Record<string, MargenProyectoResumen> = {};
+  for (const [pid, entrada] of entradas) {
+    const res = calcularCostosProyecto(entrada);
+    margenes[pid] = {
+      precio_venta: res.precio_venta,
+      utilidad_real: res.utilidad.real,
+      margen_real_pct: res.margen_pct.real,
+      parcial: res.avance.parcial,
+      avisos: res.banderas.length,
+    };
+  }
+  return { margenes };
 }
 
 /** GET /proyectos/:id/costos — solo admin y propietario. */

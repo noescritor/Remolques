@@ -3,6 +3,18 @@
 Bitácora obligatoria para cualquier cambio hecho con Antigravity o Claude Code.
 Formato: entradas nuevas **arriba**.
 
+## 2026-12-09 - Columna "Margen real" en la lista de proyectos
+**Herramienta:** Antigravity  
+**Tipo:** feat (cargador por lote `cargarEntradasCostosLote` en `motor/proyecto_costos.ts` usando `lotes()` + `traerTodo()` sin N+1, `leerJornadaHoras` leída una sola vez, `cargarEntradaCostos` delegando al lote y manteniendo 404 `proyecto_no_encontrado`; nueva ruta `GET /proyectos/margenes?ids=...` registrada antes de `GET /proyectos/:id`, restringida a `admin`/`propietario` con `exigirAdminOPropietario`, máximo 50 ids únicos → 400 `demasiados_ids`, errores sanitizados con `mapearErrorCostos`; `GET /proyectos` agrega `permisos: { puede_ver_costos }` sin añadir ninguna llave de costo; nueva función `obtenerMargenesProyectos(ids)` en `proyectoCostosApi.ts` y columna **"Margen real"** después de "Saldo" en `ProyectosPage.tsx` solo cuando `puede_ver_costos` es `true`, con formato DM Mono, `#FF919F` en negativo, `#FFD391` con tooltip explicativo si `parcial` o `avisos > 0`, `—` sin precio o cargando y `Error` sin romper la lista si falla; 7 pruebas nuevas en `proyecto_margenes_rutas.test.ts` incluyendo paridad con `GET /proyectos/:id/costos` y conteo de consultas 1 vs 20 proyectos, 6/6 mutantes matados, `revisar_columnas.py` sin hallazgos y capturas escritorio + 375px admin vs usuario)  
+**Rama:** `margen-real-2026-12-09`  
+**Referencia auditoría:** `COORDINACION/REPORTES/MARGEN_REAL_REPORTE_ANTY.md`  
+**Archivos tocados:**  
+- `supabase/functions/make-server-feea4382/motor/proyecto_costos.ts`, `motor/proyectos.ts`, `index.ts`, `proyecto_margenes_rutas.test.ts`
+- `src/app/components/Proyectos/{proyectoCostosApi.ts,proyectosApi.ts,ProyectosPage.tsx}`
+- `COORDINACION/REPORTES/MARGEN_REAL_REPORTE_ANTY.md`, `COORDINACION/EVIDENCIA/margen_real_*.png`, `CHANGELOG_ANTIGRAVITY.md`  
+**Acciones manuales pendientes:**  
+- Sin migración SQL. Al aprobar merge a `main`: 1) Rebuild de `remolques-api` en EasyPanel; 2) Rebuild de `remolques-web` en EasyPanel.
+
 ## 2026-12-09 - Proyectos B1: seguimiento, cobros y tareas de oficina
 **Herramienta:** Antigravity  
 **Tipo:** feat (Parte 1: nuevo motor puro `motor/proyectos_seguimiento.ts` integrado en `GET /proyectos` y `GET /proyectos/:id` agregando `seguimiento` —equipos por estado, por entrar, avance de fases principales, fecha compromiso, días, atrasado en `America/Mexico_City` y situación— y `cobranza` por moneda sin mezclar MXN/USD y deduplicando versiones aprobadas por raíz con alerta `versiones_aprobadas_duplicadas`, sin ningún campo de costo; filtros `situacion`, `atrasado=1`, `con_saldo=1` aplicados antes de paginar; columnas Avance, Compromiso, Situación y Saldo en `ProyectosPage.tsx`, tarjetas + línea de tiempo por equipo en Resumen y nueva pestaña **Cobros** en `ProyectoDetallePage.tsx`; Parte 2: migración transaccional e idempotente `20261211_01_proyecto_tareas.sql` creando `proyecto_tareas` con RLS sin políticas para `authenticated`, RPC atómica `mover_proyecto_tarea` y actualización de `fusionar_proyectos_pedido` para mover tareas al destino, verificador de solo lectura `docs/proyectos/verificacion_b1.sql`, motor `motor/proyecto_tareas.ts`, 6 rutas `/proyectos/:id/tareas`, `/proyecto-tareas/:id`, `/mover`, `/plantilla`, plantilla editable en `AjustesForm.tsx`, columna **Tareas** en lista y Kanban de 4 columnas `ProyectoTareasTab.tsx` con drag-and-drop + menú "Mover a…" y filtro "Solo mías"; validado en PG17 x2 con `OK`, `revisar_columnas.py` sin hallazgos, 9/9 mutantes matados y capturas 375px + escritorio)  

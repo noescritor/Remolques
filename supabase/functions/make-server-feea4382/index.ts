@@ -92,6 +92,7 @@ import {
 import {
   mapearErrorCostos,
   obtenerCostosProyectoMotor,
+  obtenerMargenesProyectosMotor,
   listarCostosHoraMotor,
   crearCostoHoraMotor,
   eliminarCostoHoraMotor,
@@ -6451,6 +6452,7 @@ app.get("/proyectos", async (c) => {
     const supabase = (c as any).get("supabase") as any;
     const serviceClient = getServiceClient();
     const orgId = (c as any).get("organizacionId") as string;
+    const userId = (c as any).get("user")?.id || null;
     void supabase;
 
     const resultado = await listarProyectosMotor(serviceClient, orgId, {
@@ -6464,7 +6466,7 @@ app.get("/proyectos", async (c) => {
       pagina: c.req.query("pagina") ? Number(c.req.query("pagina")) : 1,
       limite: c.req.query("limite") ? Number(c.req.query("limite")) : 50,
       incluir_fusionados: c.req.query("incluir_fusionados") === "true",
-    });
+    }, userId);
     return c.json(resultado);
   } catch (err: any) {
     return responderErrorProyecto(c, err, "GET /proyectos");
@@ -6484,6 +6486,22 @@ app.post("/proyectos", async (c) => {
     return c.json(proyecto, 201);
   } catch (err: any) {
     return responderErrorProyecto(c, err, "POST /proyectos");
+  }
+});
+
+// Registrada antes de GET /proyectos/:id para que "margenes" no se tome como id.
+app.get("/proyectos/margenes", async (c) => {
+  try {
+    const supabase = (c as any).get("supabase") as any;
+    void supabase;
+    const data = await obtenerMargenesProyectosMotor(getServiceClient(), {
+      orgId: c.get("organizacionId") as string,
+      usuarioId: (c.get("user") as any)?.id,
+      idsRaw: c.req.query("ids"),
+    });
+    return c.json(data);
+  } catch (err) {
+    return responderErrorCostos(c, err);
   }
 });
 
