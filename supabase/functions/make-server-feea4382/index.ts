@@ -57,6 +57,12 @@ import {
   AlmacenRecepcionError
 } from "./motor/almacen_recepcion.ts";
 import {
+  mapearErrorAlmacen,
+  listarAlmacenesMotor,
+  listarExistenciasMotor,
+  registrarMovimientoManualMotor,
+} from "./motor/almacenes.ts";
+import {
   obtenerMatrizProduccion,
   obtenerPorEntrarMotor,
   cambiarEtapaOrdenMotor,
@@ -1160,7 +1166,8 @@ app.post("/almacen/facturas/:facturaId/recibir", async (c) => {
     const lineas = Array.isArray(payload?.lineas) ? payload.lineas : [];
     const confirmoDoble = Boolean(payload?.confirmo_doble);
     const notas = payload?.notas ?? null;
-    const data = await recibirFacturaAlmacen(adminClient, orgId, user?.id || null, facturaId, lineas, confirmoDoble, notas);
+    const almacenId = payload?.almacen_id ?? null;
+    const data = await recibirFacturaAlmacen(adminClient, orgId, user?.id || null, facturaId, lineas, confirmoDoble, notas, almacenId);
 
     // Aviso automático (fuera de transacción): material recibido ligado a cotización/equipo -> Producción
     let equiposVinculados: Array<{ id: string; nomenclatura_id: string | null; etiqueta: string | null; proyecto_id: string | null }> = [];
@@ -2285,6 +2292,9 @@ app.post("/productos", async (c) => {
     const supabase = c.get("supabase") as SupabaseClient;
     const producto: any = await c.req.json();
     producto.organizacion_id = c.get("organizacionId");
+    // K1: ninguna ruta escribe existencia directo; todo cambio de stock pasa por mover_inventario()
+    delete producto.stock_actual;
+    delete producto.stock_reservado;
 
     const { data, error } = await supabase.from('productos').insert(producto).select().single();
     if (error) throw error;
@@ -2300,6 +2310,9 @@ app.put("/productos/:id", async (c) => {
     const supabase = c.get("supabase") as SupabaseClient;
     const id = c.req.param('id');
     const updates: Partial<Producto> = await c.req.json();
+    // K1: ignorar stock_actual y stock_reservado al editar producto; las existencias se mueven por mover_inventario()
+    delete (updates as any).stock_actual;
+    delete (updates as any).stock_reservado;
 
     const { data, error } = await supabase.from('productos').update(updates).eq('id', id).select().single();
     if (error) throw error;
@@ -4106,85 +4119,75 @@ app.post("/pagos-proveedor", async (c) => {
   }
 });
 
-// --- INVENTARIO ---
+// --- INVENTARIO Y ALMACENES (K1) ---
+
+app.get("/almacenes", async (c) => {
+  try {
+    const supabase = (c as any).get("supabase") as any;
+    void supabase;
+    const adminClient = getServiceClient();
+    const orgId = c.get("organizacionId") as string;
+    const data = await listarAlmacenesMotor(adminClient, orgId);
+    return c.json(data);
+  } catch (error: any) {
+    const mapped = mapearErrorAlmacen(error);
+    return c.json({ error: mapped.message, codigo: mapped.codigo }, mapped.status as any);
+  }
+});
+
+app.get("/inventario/existencias", async (c) => {
+  try {
+    const supabase = (c as any).get("supabase") as any;
+    void supabase;
+    const adminClient = getServiceClient();
+    const orgId = c.get("organizacionId") as string;
+    const data = await listarExistenciasMotor(adminClient, orgId, {
+      productoId: c.req.query("producto_id") || undefined,
+      almacenId: c.req.query("almacen_id") || undefined,
+    });
+    return c.json(data);
+  } catch (error: any) {
+    const mapped = mapearErrorAlmacen(error);
+    return c.json({ error: mapped.message, codigo: mapped.codigo }, mapped.status as any);
+  }
+});
 
 app.get("/inventario/movimientos", async (c) => {
   try {
+    const supabase = (c as any).get("supabase") as any;
+    void supabase;
     const adminClient = getServiceClient();
     const orgId = c.get("organizacionId");
     const { data, error } = await adminClient
       .from('movimientos_inventario')
-      .select('*, producto:productos(nombre)')
+      .select('*, producto:productos(nombre), almacen:almacenes(id, nombre, tipo)')
       .eq('organizacion_id', orgId)
       .order('created_at', { ascending: false });
     if (error) throw error;
     return c.json(data);
   } catch (error: any) {
-    console.error("[make-server] Error fetching inventario movimientos:", error);
-    return c.json({ error: "Error fetching movimientos", details: error?.message }, 500);
+    const mapped = mapearErrorAlmacen(error);
+    return c.json({ error: mapped.message, codigo: mapped.codigo }, mapped.status as any);
   }
 });
 
 app.post("/inventario/movimientos", async (c) => {
   try {
-    // Usamos service client para bypass RLS y garantizar escritura
+    const supabase = (c as any).get("supabase") as any;
+    void supabase;
     const adminClient = getServiceClient();
+    const orgId = c.get("organizacionId") as string;
+    const user = c.get("user") as any;
     const payload = await c.req.json();
-    payload.organizacion_id = c.get("organizacionId");
-    
-    // Solo permitimos Entradas, Salidas y Ajustes manuales por este endpoint
-    if (!['Entrada', 'Salida', 'Ajuste'].includes(payload.tipo_movimiento)) {
-      return c.json({ error: "Tipo de movimiento no permitido por API manual" }, 400);
-    }
-
-    // Validaciones básicas
-    if (!payload.producto_id) {
-      return c.json({ error: "producto_id es requerido" }, 400);
-    }
-    if (!payload.cantidad || payload.cantidad <= 0) {
-      return c.json({ error: "cantidad debe ser mayor a 0" }, 400);
-    }
-    
-    // Insertamos movimiento usando admin client (bypass RLS)
-    const { data: mov, error: movError } = await adminClient
-      .from('movimientos_inventario')
-      .insert(payload)
-      .select()
-      .single();
-    if (movError) {
-      console.error("[make-server] movError:", JSON.stringify(movError));
-      throw movError;
-    }
-    
-    // Actualizamos el stock del producto
-    const diff = payload.tipo_movimiento === 'Salida' ? -payload.cantidad : payload.cantidad;
-
-    // Obtenemos stock actual (usando admin para evitar problemas de RLS en productos)
-    const { data: prod, error: prodError } = await adminClient
-      .from('productos')
-      .select('stock_actual')
-      .eq('id', payload.producto_id)
-      .single();
-
-    if (prodError) {
-      console.error("[make-server] prodError:", JSON.stringify(prodError));
-      // No tiramos error fatal, el movimiento ya quedó registrado
-    } else if (prod) {
-      const stockActual = prod.stock_actual ?? 0;
-      const nuevoStock = stockActual + diff;
-      const { error: updateError } = await adminClient
-        .from('productos')
-        .update({ stock_actual: nuevoStock })
-        .eq('id', payload.producto_id);
-      if (updateError) {
-        console.error("[make-server] updateError al actualizar stock:", JSON.stringify(updateError));
-      }
-    }
-    
+    const mov = await registrarMovimientoManualMotor(adminClient, {
+      orgId,
+      usuarioId: user?.id || null,
+      payload,
+    });
     return c.json(mov);
   } catch (error: any) {
-    console.error("[make-server] Error creating inventario movimiento:", error);
-    return c.json({ error: "Error creating movimiento", details: error?.message }, 500);
+    const mapped = mapearErrorAlmacen(error);
+    return c.json({ error: mapped.message, codigo: mapped.codigo }, mapped.status as any);
   }
 });
 

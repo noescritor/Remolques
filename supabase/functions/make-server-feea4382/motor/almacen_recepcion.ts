@@ -72,6 +72,12 @@ export function mapearErrorRpcAlmacen(err: unknown): AlmacenRecepcionError {
         : msg;
     return new AlmacenRecepcionError(409, codigo, mensaje);
   }
+  if (msg.includes("almacen_no_encontrado")) {
+    return new AlmacenRecepcionError(404, "almacen_no_encontrado", "El almacén seleccionado no existe o pertenece a otra organización.");
+  }
+  if (msg.includes("almacen_inactivo")) {
+    return new AlmacenRecepcionError(409, "almacen_inactivo", "El almacén seleccionado está inactivo.");
+  }
   if (
     msg.includes("org_requerida") ||
     msg.includes("lineas_requeridas") ||
@@ -603,16 +609,21 @@ export async function recibirFacturaAlmacen(
   lineas: LineaRecepcionInput[],
   confirmoDoble: boolean = false,
   notas?: string | null,
+  almacenId?: string | null,
 ) {
   const sanitizadas = validarLoteRecepcion(facturaId, lineas);
-  const { data, error } = await serviceClient.rpc("recibir_factura_almacen", {
+  const rpcParams: Record<string, unknown> = {
     p_org: orgId,
     p_usuario: userId ?? null,
     p_factura_id: facturaId,
     p_lineas: sanitizadas,
     p_confirmo_doble: Boolean(confirmoDoble),
     p_notas: notas ? String(notas).trim().slice(0, 500) : null,
-  });
+  };
+  if (almacenId && String(almacenId).trim()) {
+    rpcParams.p_almacen_id = String(almacenId).trim();
+  }
+  const { data, error } = await serviceClient.rpc("recibir_factura_almacen", rpcParams);
   if (error) throw mapearErrorRpcAlmacen(error);
   return data;
 }
