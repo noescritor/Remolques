@@ -2,7 +2,7 @@ import React from 'react';
 import { createPortal } from 'react-dom';
 import { Printer, X } from 'lucide-react';
 import { Button } from '../ui/button';
-import { decidirLogoEncabezado } from '../../utils/logo';
+import { EstilosImpresion, LogoLeolcaImpresion } from '../pdf/impresionTema';
 import {
   PlantillaCalidad,
   ResultadoInspeccionCalidad,
@@ -48,7 +48,6 @@ export function CalidadImpresion({
   const etq = config.etiquetas_resultado;
   const mapaResultados = enBlanco ? new Map() : agruparResultadosPorClave(resultados);
   const grupos = [...(plantilla.grupos || [])].sort((a, b) => a.orden - b.orden);
-  const decisionLogo = decidirLogoEncabezado(ajustes, 'claro');
 
   const esControlTotal = plantilla.formato === 'control_total';
   const titulo = esControlTotal
@@ -66,10 +65,13 @@ export function CalidadImpresion({
   const nivTexto = enBlanco ? '' : (orden?.niv || '');
 
   return createPortal(
-    <div className="fixed inset-0 z-[100] bg-black/80 overflow-y-auto p-4 sm:p-6">
+    <div id="calidad-print-overlay" className="fixed inset-0 z-[100] bg-black/80 overflow-y-auto p-4 sm:p-6">
+      <EstilosImpresion />
       <style>{`
+        #calidad-print-sheet { max-width: 900px; margin: 0 auto; padding: 24px; }
         @media print {
-          @page { size: letter; margin: 10mm; }
+          /* El contenedor fijo recortaba el formato a una sola hoja: al imprimir fluye normal */
+          #calidad-print-overlay { position: static !important; overflow: visible !important; background: transparent !important; padding: 0 !important; }
           body * { visibility: hidden !important; }
           #calidad-print-sheet, #calidad-print-sheet * { visibility: visible !important; }
           #calidad-print-sheet {
@@ -77,13 +79,10 @@ export function CalidadImpresion({
             left: 0 !important;
             top: 0 !important;
             width: 100% !important;
+            max-width: none !important;
             margin: 0 !important;
             padding: 0 !important;
-            box-shadow: none !important;
           }
-          #calidad-print-sheet thead { display: table-header-group; }
-          #calidad-print-sheet tr { break-inside: avoid; page-break-inside: avoid; }
-          #calidad-print-sheet .calidad-grupo-row { break-after: avoid; page-break-after: avoid; }
         }
       `}</style>
 
@@ -105,92 +104,81 @@ export function CalidadImpresion({
       </div>
 
       {/* Hoja Carta */}
-      <div
-        id="calidad-print-sheet"
-        className="max-w-[900px] mx-auto bg-white text-black p-6 shadow-lg font-sans text-[11px] leading-tight"
-      >
+      <div id="calidad-print-sheet" className="imp-hoja">
         {/* Encabezado corporativo */}
-        <div className="flex items-start justify-between border-b-2 border-black pb-2 mb-3 gap-4">
-          <div className="space-y-0.5">
-            <div className="font-extrabold text-sm uppercase tracking-wide">{nombreEmpresa}</div>
-            <div className="text-[10px] text-slate-700">{direccionEmpresa}</div>
+        <div className="imp-encabezado">
+          <div className="imp-encabezado-izq">
+            <LogoLeolcaImpresion />
+            <div className="imp-fuerte" style={{ fontSize: 11 }}>{nombreEmpresa}</div>
+            <div className="imp-sec" style={{ fontSize: 9.5 }}>{direccionEmpresa}</div>
             {(telefonoEmpresa || emailEmpresa) && (
-              <div className="text-[10px] text-slate-700">
+              <div className="imp-sec" style={{ fontSize: 9.5 }}>
                 {[telefonoEmpresa, emailEmpresa].filter(Boolean).join(' · ')}
               </div>
             )}
           </div>
-          <div className="text-right flex flex-col items-end">
-            {decisionLogo.url ? (
-              decisionLogo.usarContenedorNegro ? (
-                <div className="bg-black text-white px-2.5 py-1 rounded inline-flex items-center justify-center mb-1">
-                  <img src={decisionLogo.url} alt="Logo" className="max-h-10 max-w-[140px] object-contain" />
-                </div>
-              ) : (
-                <img src={decisionLogo.url} alt="Logo" className="max-h-10 max-w-[140px] object-contain mb-1" />
-              )
-            ) : null}
-            <div className="font-bold text-[10px] uppercase">{titulo}</div>
+          <div className="imp-encabezado-der" style={{ maxWidth: '55%' }}>
+            <div className="imp-titulo" style={{ fontSize: 12.5, textTransform: 'uppercase' }}>{titulo}</div>
           </div>
         </div>
 
         {/* Metadatos del formato */}
         {esControlTotal ? (
-          <table className="w-full border-collapse border border-black mb-3 text-[10px]">
+          <table className="imp-tabla imp-rejilla" style={{ marginBottom: 12 }}>
             <tbody>
-              <tr className="border-b border-black">
-                <td className="w-[15%] bg-slate-200 font-bold p-1 border-r border-black">FOLIO</td>
-                <td className="w-[35%] p-1 border-r border-black font-mono">{folioTexto || '\u00A0'}</td>
-                <td className="w-[18%] bg-slate-200 font-bold p-1 border-r border-black">REVISIÓN</td>
-                <td className="w-[32%] p-1">{plantilla.revision_formato || '\u00A0'}</td>
-              </tr>
-              <tr className="border-b border-black">
-                <td className="bg-slate-200 font-bold p-1 border-r border-black">CLIENTE</td>
-                <td className="p-1 border-r border-black">{clienteTexto || '\u00A0'}</td>
-                <td className="bg-slate-200 font-bold p-1 border-r border-black">FECHA DE REVISIÓN</td>
-                <td className="p-1">{formatearFechaImpresion(plantilla.fecha_revision_formato) || '\u00A0'}</td>
-              </tr>
-              <tr className="border-b border-black">
-                <td className="bg-slate-200 font-bold p-1 border-r border-black">EQUIPO EVALUADO</td>
-                <td className="p-1 border-r border-black">{equipoTexto || '\u00A0'}</td>
-                <td className="bg-slate-200 font-bold p-1 border-r border-black">EVALUADO POR</td>
-                <td className="p-1">{enBlanco ? '\u00A0' : (inspeccion?.evaluado_por || '\u00A0')}</td>
+              <tr>
+                <td className="imp-et" style={{ width: '15%' }}>FOLIO</td>
+                <td className="imp-mono" style={{ width: '35%' }}>{folioTexto || '\u00A0'}</td>
+                <td className="imp-et" style={{ width: '18%' }}>REVISIÓN</td>
+                <td style={{ width: '32%' }}>{plantilla.revision_formato || '\u00A0'}</td>
               </tr>
               <tr>
-                <td className="bg-slate-200 font-bold p-1 border-r border-black">FECHA DE INICIO</td>
-                <td className="p-1 border-r border-black">{enBlanco ? '\u00A0' : (formatearFechaImpresion(inspeccion?.fecha_inicio) || '\u00A0')}</td>
-                <td className="bg-slate-200 font-bold p-1 border-r border-black">FECHA DE LIBERACIÓN</td>
-                <td className="p-1">{enBlanco ? '\u00A0' : (formatearFechaImpresion(inspeccion?.fecha_liberacion) || '\u00A0')}</td>
+                <td className="imp-et">CLIENTE</td>
+                <td>{clienteTexto || '\u00A0'}</td>
+                <td className="imp-et">FECHA DE REVISIÓN</td>
+                <td className="imp-mono">{formatearFechaImpresion(plantilla.fecha_revision_formato) || '\u00A0'}</td>
+              </tr>
+              <tr>
+                <td className="imp-et">EQUIPO EVALUADO</td>
+                <td>{equipoTexto || '\u00A0'}</td>
+                <td className="imp-et">EVALUADO POR</td>
+                <td>{enBlanco ? '\u00A0' : (inspeccion?.evaluado_por || '\u00A0')}</td>
+              </tr>
+              <tr>
+                <td className="imp-et">FECHA DE INICIO</td>
+                <td className="imp-mono">{enBlanco ? '\u00A0' : (formatearFechaImpresion(inspeccion?.fecha_inicio) || '\u00A0')}</td>
+                <td className="imp-et">FECHA DE LIBERACIÓN</td>
+                <td className="imp-mono">{enBlanco ? '\u00A0' : (formatearFechaImpresion(inspeccion?.fecha_liberacion) || '\u00A0')}</td>
               </tr>
             </tbody>
           </table>
         ) : (
           <>
-            <table className="w-full border-collapse border border-black mb-2 text-[10px]">
+            <table className="imp-tabla imp-rejilla" style={{ marginBottom: 8 }}>
               <tbody>
-                <tr className="border-b border-black">
-                  <td className="w-[15%] bg-slate-200 font-bold p-1 border-r border-black">FOLIO</td>
-                  <td className="w-[35%] p-1 border-r border-black font-mono">{folioTexto || '\u00A0'}</td>
-                  <td className="w-[15%] bg-slate-200 font-bold p-1 border-r border-black">FECHA</td>
-                  <td className="w-[35%] p-1">{enBlanco ? '\u00A0' : (formatearFechaImpresion(inspeccion?.fecha_inicio) || '\u00A0')}</td>
-                </tr>
-                <tr className="border-b border-black">
-                  <td className="bg-slate-200 font-bold p-1 border-r border-black">CLIENTE</td>
-                  <td className="p-1 border-r border-black">{clienteTexto || '\u00A0'}</td>
-                  <td className="bg-slate-200 font-bold p-1 border-r border-black">NIP / NIV</td>
-                  <td className="p-1 font-mono">{nivTexto || '\u00A0'}</td>
+                <tr>
+                  <td className="imp-et" style={{ width: '15%' }}>FOLIO</td>
+                  <td className="imp-mono" style={{ width: '35%' }}>{folioTexto || '\u00A0'}</td>
+                  <td className="imp-et" style={{ width: '15%' }}>FECHA</td>
+                  <td className="imp-mono" style={{ width: '35%' }}>{enBlanco ? '\u00A0' : (formatearFechaImpresion(inspeccion?.fecha_inicio) || '\u00A0')}</td>
                 </tr>
                 <tr>
-                  <td className="bg-slate-200 font-bold p-1 border-r border-black">EQUIPO</td>
-                  <td className="p-1 border-r border-black">{equipoTexto || '\u00A0'}</td>
-                  <td className="bg-slate-200 font-bold p-1 border-r border-black">REVISIÓN</td>
-                  <td className="p-1">
+                  <td className="imp-et">CLIENTE</td>
+                  <td>{clienteTexto || '\u00A0'}</td>
+                  <td className="imp-et">NIP / NIV</td>
+                  <td className="imp-mono">{nivTexto || '\u00A0'}</td>
+                </tr>
+                <tr>
+                  <td className="imp-et">EQUIPO</td>
+                  <td>{equipoTexto || '\u00A0'}</td>
+                  <td className="imp-et">REVISIÓN</td>
+                  <td>
                     {[plantilla.revision_formato, formatearFechaImpresion(plantilla.fecha_revision_formato)].filter(Boolean).join(' · ') || '\u00A0'}
                   </td>
                 </tr>
               </tbody>
             </table>
-            <div className="text-[10px] font-bold border border-black bg-slate-100 px-2 py-1 mb-2 flex items-center gap-6">
+            <div className="imp-leyenda">
               <span>PRODUCTO CONFORME ({etq.conforme})</span>
               <span>NO CONFORME ({etq.no_conforme})</span>
               <span>NO APLICA (N/A)</span>
@@ -200,23 +188,23 @@ export function CalidadImpresion({
 
         {/* Tabla principal */}
         {esControlTotal ? (
-          <table className="w-full border-collapse border border-black text-[9.5px]">
+          <table className="imp-tabla imp-rejilla" style={{ fontSize: 9.5 }}>
             <thead>
-              <tr className="bg-slate-200 border-b border-black text-center font-bold">
-                <th className="p-1 border-r border-black w-[7%]">NÚMERO DE ACTIVIDAD</th>
-                <th className="p-1 border-r border-black text-left w-[35%]">ACTIVIDAD</th>
-                <th className="p-1 border-r border-black w-[15%]">COLABORADOR RESPONSABLE</th>
-                <th className="p-1 border-r border-black w-[11%]">FECHA DE INSPECCIÓN</th>
-                <th className="p-1 border-r border-black w-[7%]">CONFORMIDAD ({etq.conforme})</th>
-                <th className="p-1 border-r border-black w-[7%]">NO CONFORMIDAD ({etq.no_conforme})</th>
-                <th className="p-1 text-left w-[18%]">OBSERVACIONES</th>
+              <tr>
+                <th className="imp-centro" style={{ width: '7%' }}>NÚMERO DE ACTIVIDAD</th>
+                <th style={{ width: '35%' }}>ACTIVIDAD</th>
+                <th className="imp-centro" style={{ width: '15%' }}>COLABORADOR RESPONSABLE</th>
+                <th className="imp-centro" style={{ width: '11%' }}>FECHA DE INSPECCIÓN</th>
+                <th className="imp-centro" style={{ width: '7%' }}>CONFORMIDAD ({etq.conforme})</th>
+                <th className="imp-centro" style={{ width: '7%' }}>NO CONFORMIDAD ({etq.no_conforme})</th>
+                <th style={{ width: '18%' }}>OBSERVACIONES</th>
               </tr>
             </thead>
             <tbody>
               {grupos.map((g, gi) => (
                 <React.Fragment key={g.id || gi}>
-                  <tr className="calidad-grupo-row bg-slate-100 border-b border-black font-bold">
-                    <td colSpan={7} className="p-1 uppercase">
+                  <tr className="imp-grupo calidad-grupo-row">
+                    <td colSpan={7}>
                       PROCESO {g.numero_original || g.orden} ({g.nombre})
                     </td>
                   </tr>
@@ -228,25 +216,25 @@ export function CalidadImpresion({
                       const esNoConf = !enBlanco && res?.resultado === 'no_conforme';
                       const esNa = !enBlanco && res?.resultado === 'no_aplica';
                       return (
-                        <tr key={it.id || ii} className="border-b border-black">
-                          <td className="p-1 border-r border-black text-center font-mono">{it.numero}</td>
-                          <td className="p-1 border-r border-black">
+                        <tr key={it.id || ii}>
+                          <td className="imp-centro imp-mono">{it.numero}</td>
+                          <td>
                             {it.texto}
-                            {it.aplica_si ? <span className="text-slate-600"> ({it.aplica_si})</span> : null}
+                            {it.aplica_si ? <span className="imp-sec"> ({it.aplica_si})</span> : null}
                           </td>
-                          <td className="p-1 border-r border-black text-center">
+                          <td className="imp-centro">
                             {enBlanco ? '\u00A0' : (res?.colaborador || '\u00A0')}
                           </td>
-                          <td className="p-1 border-r border-black text-center">
+                          <td className="imp-centro imp-mono">
                             {enBlanco ? '\u00A0' : (formatearFechaImpresion(res?.fecha_inspeccion) || '\u00A0')}
                           </td>
-                          <td className="p-1 border-r border-black text-center font-bold">
+                          <td className="imp-centro imp-mono imp-fuerte">
                             {esConf ? etq.conforme : esNa ? 'N/A' : '\u00A0'}
                           </td>
-                          <td className="p-1 border-r border-black text-center font-bold">
+                          <td className="imp-centro imp-mono imp-fuerte">
                             {esNoConf ? etq.no_conforme : '\u00A0'}
                           </td>
-                          <td className="p-1">
+                          <td>
                             {enBlanco ? '\u00A0' : (res?.observaciones || '\u00A0')}
                           </td>
                         </tr>
@@ -257,26 +245,26 @@ export function CalidadImpresion({
             </tbody>
           </table>
         ) : (
-          <table className="w-full border-collapse border border-black text-[9.5px]">
+          <table className="imp-tabla imp-rejilla" style={{ fontSize: 9.5 }}>
             <thead>
-              <tr className="bg-slate-200 border-b border-black text-center font-bold">
-                <th className="p-1 border-r border-black w-[6%]">No.</th>
-                <th className="p-1 border-r border-black text-left w-[44%]">INSPECCIÓN</th>
+              <tr>
+                <th className="imp-centro" style={{ width: '6%' }}>No.</th>
+                <th style={{ width: '44%' }}>INSPECCIÓN</th>
                 {config.unidades.map((uNombre, ui) => (
-                  <th key={ui} className="p-1 border-r border-black w-[12%]">
+                  <th key={ui} className="imp-centro" style={{ width: '12%' }}>
                     {config.unidades.length === 1 && uNombre === 'Única'
                       ? `${etq.conforme} / ${etq.no_conforme}`
                       : uNombre.toUpperCase()}
                   </th>
                 ))}
-                <th className="p-1 text-left">OBSERVACIONES</th>
+                <th>OBSERVACIONES</th>
               </tr>
             </thead>
             <tbody>
               {grupos.map((g, gi) => (
                 <React.Fragment key={g.id || gi}>
-                  <tr className="calidad-grupo-row bg-slate-100 border-b border-black font-bold">
-                    <td colSpan={3 + config.unidades.length} className="p-1 uppercase">
+                  <tr className="imp-grupo calidad-grupo-row">
+                    <td colSpan={3 + config.unidades.length}>
                       {g.nombre}
                     </td>
                   </tr>
@@ -285,23 +273,23 @@ export function CalidadImpresion({
                     .map((it, ii) => {
                       const obsList: string[] = [];
                       return (
-                        <tr key={it.id || ii} className="border-b border-black">
-                          <td className="p-1 border-r border-black text-center font-mono">{it.numero}</td>
-                          <td className="p-1 border-r border-black">
+                        <tr key={it.id || ii}>
+                          <td className="imp-centro imp-mono">{it.numero}</td>
+                          <td>
                             {it.texto}
-                            {it.aplica_si ? <span className="text-slate-600"> ({it.aplica_si})</span> : null}
+                            {it.aplica_si ? <span className="imp-sec"> ({it.aplica_si})</span> : null}
                           </td>
                           {config.unidades.map((_, ui) => {
                             const res = it.id ? mapaResultados.get(claveResultado(it.id, ui + 1)) : null;
                             if (!enBlanco && res?.observaciones) obsList.push(res.observaciones);
                             const marca = enBlanco ? '\u00A0' : etiquetaResultado(res?.resultado, config);
                             return (
-                              <td key={ui} className="p-1 border-r border-black text-center font-bold">
+                              <td key={ui} className="imp-centro imp-mono imp-fuerte">
                                 {marca || '\u00A0'}
                               </td>
                             );
                           })}
-                          <td className="p-1">{enBlanco ? '\u00A0' : (obsList.join(' | ') || '\u00A0')}</td>
+                          <td>{enBlanco ? '\u00A0' : (obsList.join(' | ') || '\u00A0')}</td>
                         </tr>
                       );
                     })}
@@ -312,22 +300,18 @@ export function CalidadImpresion({
         )}
 
         {/* Pie con liberado por y línea de firma */}
-        <div className="mt-6 pt-4 grid grid-cols-2 gap-8 text-[10px]">
+        <div className="imp-firmas">
           <div>
-            <div className="font-bold uppercase mb-6">
-              LIBERADO POR: <span className="font-normal">{enBlanco ? '' : (inspeccion?.liberado_por || '')}</span>
+            <div className="imp-etiqueta" style={{ marginBottom: 24 }}>
+              LIBERADO POR: <span className="imp-mono" style={{ color: '#1F1F1F' }}>{enBlanco ? '' : (inspeccion?.liberado_por || '')}</span>
             </div>
-            <div className="border-t border-black pt-1 text-center font-semibold">
-              NOMBRE Y FIRMA DE QUIEN LIBERA
-            </div>
+            <div className="imp-firma">NOMBRE Y FIRMA DE QUIEN LIBERA</div>
           </div>
           <div>
-            <div className="font-bold uppercase mb-6">
-              FECHA DE LIBERACIÓN: <span className="font-normal">{enBlanco ? '' : (inspeccion?.fecha_liberacion || '')}</span>
+            <div className="imp-etiqueta" style={{ marginBottom: 24 }}>
+              FECHA DE LIBERACIÓN: <span className="imp-mono" style={{ color: '#1F1F1F' }}>{enBlanco ? '' : (inspeccion?.fecha_liberacion || '')}</span>
             </div>
-            <div className="border-t border-black pt-1 text-center font-semibold">
-              FIRMA DE INSPECCIÓN / CALIDAD
-            </div>
+            <div className="imp-firma">FIRMA DE INSPECCIÓN / CALIDAD</div>
           </div>
         </div>
       </div>

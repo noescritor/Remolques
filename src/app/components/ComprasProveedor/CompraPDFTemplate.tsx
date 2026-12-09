@@ -1,3 +1,4 @@
+import { EstilosImpresion, LogoLeolcaImpresion } from '../pdf/impresionTema';
 import { CompraProveedor, Proveedor, Producto } from '../../types';
 import { formatearMoneda, formatearFecha } from '../../utils/calculations';
 
@@ -9,78 +10,80 @@ interface CompraPDFTemplateProps {
 
 export function CompraPDFTemplate({ compra, proveedor, productosLookup }: CompraPDFTemplateProps) {
   return (
-    <div className="bg-white text-black p-8 max-w-4xl mx-auto min-h-[1056px] relative" style={{ width: '210mm', minHeight: '297mm' }}>
+    <div className="imp-hoja" style={{ width: '210mm', minHeight: '297mm', padding: 32, margin: '0 auto', position: 'relative', fontSize: 12 }}>
+      <EstilosImpresion />
       {/* Header */}
-      <div className="flex justify-between items-start mb-8 border-b-2 border-slate-200 pb-6">
-        <div>
-          <h1 className="text-4xl font-bold text-slate-800 tracking-tight">ORDEN DE COMPRA</h1>
-          <p className="text-slate-500 mt-2 font-medium">Folio: {compra.folio}</p>
-          <p className="text-slate-500 text-sm">Fecha: {formatearFecha(compra.fecha)}</p>
+      <div className="imp-encabezado" style={{ paddingBottom: 16, marginBottom: 20 }}>
+        <div className="imp-encabezado-izq">
+          <LogoLeolcaImpresion />
+          <h1 className="imp-titulo" style={{ fontSize: 20, textTransform: 'uppercase' }}>Orden de compra</h1>
+          <div className="imp-meta-fila">
+            <span className="imp-etiqueta">Folio</span>
+            <span className="imp-meta-valor" style={{ marginLeft: 6 }}>{compra.folio}</span>
+          </div>
+          <div className="imp-meta-fila">
+            <span className="imp-etiqueta">Fecha</span>
+            <span className="imp-meta-valor" style={{ marginLeft: 6 }}>{formatearFecha(compra.fecha)}</span>
+          </div>
         </div>
-        <div className="text-right">
-          <h2 className="text-xl font-bold text-slate-800">Tu Empresa de Remolques</h2>
-          <p className="text-slate-600 text-sm mt-1">Av. Industrial 123</p>
-          <p className="text-slate-600 text-sm">Monterrey, N.L., México</p>
+        <div className="imp-encabezado-der">
+          <h2 className="imp-fuerte" style={{ fontSize: 13 }}>Tu Empresa de Remolques</h2>
+          <p className="imp-sec" style={{ marginTop: 3 }}>Av. Industrial 123</p>
+          <p className="imp-sec">Monterrey, N.L., México</p>
         </div>
       </div>
 
       {/* Proveedor Info */}
-      <div className="mb-8 bg-slate-50 p-6 rounded-lg border border-slate-100">
-        <h3 className="text-sm font-bold text-slate-400 uppercase tracking-wider mb-2">Datos del Proveedor</h3>
-        <p className="text-lg font-bold text-slate-800">{proveedor ? proveedor.nombre : 'Proveedor no asignado'}</p>
+      <div style={{ marginBottom: 20, padding: 14, background: '#FAFAFA', border: '0.5pt solid rgba(0,0,0,0.08)', borderRadius: 4 }}>
+        <h3 className="imp-etiqueta" style={{ marginBottom: 4 }}>Datos del proveedor</h3>
+        <p className="imp-fuerte" style={{ fontSize: 14 }}>{proveedor ? proveedor.nombre : 'Proveedor no asignado'}</p>
         {proveedor && (
-          <div className="mt-2 grid grid-cols-2 gap-2 text-sm text-slate-600">
-            
-            {proveedor.telefono && <p><span className="font-semibold">Tel:</span> {proveedor.telefono}</p>}
-            
-            {proveedor.dias_credito > 0 && <p><span className="font-semibold">Términos:</span> {proveedor.dias_credito} días de crédito</p>}
+          <div style={{ marginTop: 6, display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8 }} className="imp-sec">
+            {proveedor.telefono && <p><span className="imp-etiqueta">Tel: </span>{proveedor.telefono}</p>}
+            {proveedor.dias_credito > 0 && <p><span className="imp-etiqueta">Términos: </span>{proveedor.dias_credito} días de crédito</p>}
           </div>
         )}
       </div>
 
       {/* Items */}
-      <div className="mb-8">
-        <table className="w-full text-left border-collapse">
-          <thead>
-            <tr className="border-b-2 border-slate-800 text-slate-800">
-              <th className="py-3 px-2 font-bold w-16 text-center">Cant.</th>
-              <th className="py-3 px-2 font-bold">Descripción / Material</th>
-              <th className="py-3 px-2 font-bold text-right w-32">Precio Unit.</th>
-              <th className="py-3 px-2 font-bold text-right w-32">Importe</th>
-            </tr>
-          </thead>
-          <tbody>
-            {compra.items?.map((item, i) => {
-              const material = productosLookup[item.material_id];
-              const importe = item.cantidad * item.costo_unitario;
-              return (
-                <tr key={i} className="border-b border-slate-200">
-                  <td className="py-4 px-2 text-center font-medium">{item.cantidad}</td>
-                  <td className="py-4 px-2">
-                    <p className="font-bold text-slate-800">{material?.nombre || 'Material Desconocido'}</p>
-                  </td>
-                  <td className="py-4 px-2 text-right">{formatearMoneda(item.costo_unitario)}</td>
-                  <td className="py-4 px-2 text-right font-medium">{formatearMoneda(importe)}</td>
-                </tr>
-              );
-            })}
-          </tbody>
-        </table>
-      </div>
+      <table className="imp-tabla" style={{ marginBottom: 20 }}>
+        <thead>
+          <tr>
+            <th className="imp-centro" style={{ width: 64 }}>Cant.</th>
+            <th>Descripción / Material</th>
+            <th className="imp-num" style={{ width: 120 }}>Precio unit.</th>
+            <th className="imp-num" style={{ width: 120 }}>Importe</th>
+          </tr>
+        </thead>
+        <tbody>
+          {compra.items?.map((item, i) => {
+            const material = productosLookup[item.material_id];
+            const importe = item.cantidad * item.costo_unitario;
+            return (
+              <tr key={i}>
+                <td className="imp-centro imp-mono" style={{ padding: '8px 5px' }}>{item.cantidad}</td>
+                <td style={{ padding: '8px 5px' }}>
+                  <p className="imp-fuerte">{material?.nombre || 'Material Desconocido'}</p>
+                </td>
+                <td className="imp-num" style={{ padding: '8px 5px' }}>{formatearMoneda(item.costo_unitario)}</td>
+                <td className="imp-num" style={{ padding: '8px 5px' }}>{formatearMoneda(importe)}</td>
+              </tr>
+            );
+          })}
+        </tbody>
+      </table>
 
       {/* Totals */}
-      <div className="flex justify-end mb-12">
-        <div className="w-64">
-          <div className="flex justify-between py-2 font-bold text-lg border-t-2 border-slate-800">
-            <span className="text-slate-800">Total:</span>
-            <span className="text-slate-800">{formatearMoneda(compra.total)}</span>
-          </div>
+      <div style={{ display: 'flex', justifyContent: 'flex-end', marginBottom: 32, breakInside: 'avoid' }}>
+        <div style={{ width: 256, display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '6px 8px', borderTop: '1pt solid #1F1F1F', background: '#F7F6FF' }}>
+          <span className="imp-etiqueta" style={{ color: '#59508C' }}>Total</span>
+          <span className="imp-num" style={{ fontSize: 14, fontWeight: 500 }}>{formatearMoneda(compra.total)}</span>
         </div>
       </div>
 
       {/* Footer / Condiciones */}
-      <div className="absolute bottom-12 left-8 right-8 text-sm text-slate-500 border-t border-slate-200 pt-4">
-        <p className="font-bold text-slate-700 mb-1">Condiciones e Instrucciones</p>
+      <div className="imp-pie" style={{ position: 'absolute', bottom: 40, left: 32, right: 32, marginTop: 0, fontSize: 10 }}>
+        <p className="imp-etiqueta" style={{ marginBottom: 3 }}>Condiciones e instrucciones</p>
         <p>1. Favor de incluir el número de folio de esta orden en su factura.</p>
         <p>2. El material debe entregarse en las instalaciones indicadas arriba en horario hábil.</p>
       </div>

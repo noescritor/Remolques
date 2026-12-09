@@ -1,3 +1,4 @@
+import { abrirVentanaImpresion, escaparHtml, logoLeolcaHtml } from '../pdf/impresionTema';
 import React, { useState, useEffect, useRef } from 'react';
 import { 
   ClipboardList, 
@@ -604,41 +605,23 @@ export const NotasManager: React.FC<NotasManagerProps> = ({
     if (!canvasNode || !selectedNota) return;
     const dataUrl = canvasNode.toDataURL('image/png');
     
-    const printWindow = window.open('', '_blank');
-    if (printWindow) {
-      printWindow.document.write(`
-        <html>
-          <head>
-            <title>Imprimir Ticket #${selectedNota.folio}</title>
-            <style>
-              body {
-                margin: 0;
-                display: flex;
-                justify-content: center;
-                align-items: flex-start;
-                background-color: white;
-              }
-              img {
-                max-width: 100%;
-                height: auto;
-              }
-              @media print {
-                body {
-                  margin: 0;
-                }
-                img {
-                  width: 80mm; /* standard thermal printer width */
-                }
-              }
-            </style>
-          </head>
-          <body onload="window.print(); window.close();">
-            <img src="${dataUrl}" />
-          </body>
-        </html>
-      `);
-      printWindow.document.close();
-    }
+    // Ticket: la imagen mide 80 mm (impresora térmica); el tema de impresión aporta fuentes,
+    // logo y colores. Sin tamaño de página fijo para respetar el de la impresora.
+    abrirVentanaImpresion({
+      titulo: `Imprimir Ticket #${selectedNota.folio}`,
+      cerrarAlTerminar: true,
+      cssExtra: `
+        @page { size: auto; margin: 0; }
+        .imp-ticket { width: 80mm; max-width: 100%; margin: 0 auto; padding: 4mm 0 0; }
+        .imp-ticket .imp-logo { margin: 0 auto 3mm; }
+        .imp-ticket img.imp-ticket-img { display: block; width: 80mm; max-width: 100%; height: auto; }
+      `,
+      cuerpoHtml: `
+        <div class="imp-hoja imp-ticket">
+          ${logoLeolcaHtml(14)}
+          <img class="imp-ticket-img" src="${dataUrl}" alt="Ticket ${escaparHtml(selectedNota.folio)}" />
+        </div>`,
+    });
   };
 
   // Filter notes
