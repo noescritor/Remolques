@@ -10,8 +10,13 @@ import {
 import { decidirLogoEncabezado } from '../../utils/logo';
 import { nombreItemCotizacion } from '../../utils/nombreItemCotizacion';
 
-// ─── Design tokens ────────────────────────────────────────────────────────────
-const PURPLE = '#6351D3';
+// ─── Design tokens — Moodboard Kit 3.0, variante Light (papel blanco) ─────────
+// Acento violeta del kit para barras/rellenos; su "ink" (accent × 0.55) para texto sobre blanco.
+const PURPLE = '#A191FF';
+const INK = '#59508C';
+const TEXTO = '#1F1F1F'; // rgba(0,0,0,0.88): nunca negro puro
+const BORDE = '1px solid rgba(0,0,0,0.08)';
+const BORDE_FUERTE = '1px solid rgba(0,0,0,0.14)';
 
 // ─── Font size tokens (Sub-bloque 2R-12) ───────────────────────────────────────
 const FS_ETIQUETA_MIN = 10;   // Pequeñas/mono: encabezados tabla, pie, meta (mínimo 10px)
@@ -43,8 +48,38 @@ function Divider({ opacity = 0.1, height = 1 }: { opacity?: number; height?: num
   return <div style={{ height, background: `rgba(0,0,0,${opacity})`, flexShrink: 0 }} />;
 }
 
-function AccentLine() {
-  return <div style={{ height: 4, background: PURPLE, flexShrink: 0 }} />;
+function LogoMarca({ empresa, ajustes, alto }: { empresa: string; ajustes: Ajustes; alto: number }) {
+  const logoInfo = decidirLogoEncabezado(ajustes, 'claro');
+  const nombre = (
+    <span style={{ ...s(alto > 30 ? 17 : 15, 700), color: TEXTO }}>{empresa}</span>
+  );
+  if (logoInfo.url) {
+    const img = (
+      <img src={logoInfo.url} alt={empresa} style={{ height: alto, maxWidth: 220, objectFit: 'contain' }} />
+    );
+    return (
+      <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
+        {logoInfo.usarContenedorNegro ? (
+          <div style={{ background: TEXTO, borderRadius: 4, padding: '6px 10px', display: 'flex' }}>{img}</div>
+        ) : (
+          img
+        )}
+        {logoInfo.mostrarNombre ? nombre : null}
+      </div>
+    );
+  }
+  return (
+    <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+      {ajustes?.logo_url ? (
+        <img
+          src={ajustes.logo_url}
+          alt="Logo"
+          style={{ width: alto > 30 ? 26 : 22, height: alto > 30 ? 26 : 22, borderRadius: 3, objectFit: 'contain' }}
+        />
+      ) : null}
+      {nombre}
+    </div>
+  );
 }
 
 function PageHeader({
@@ -60,100 +95,45 @@ function PageHeader({
   compact?: boolean;
   folio?: string;
 }) {
-  const logoInfo = decidirLogoEncabezado(ajustes, 'oscuro');
-
   if (compact) {
     return (
       <header
         style={{
-          background: '#000',
-          padding: '18px 40px',
+          background: '#fff',
+          padding: '18px 40px 14px',
           display: 'flex',
           justifyContent: 'space-between',
           alignItems: 'center',
+          borderBottom: BORDE_FUERTE,
           flexShrink: 0,
         }}
       >
-        <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-          {logoInfo.url ? (
-            <>
-              <img
-                src={logoInfo.url}
-                alt={empresa}
-                style={{ height: 26, maxWidth: 140, objectFit: 'contain' }}
-              />
-              {logoInfo.mostrarNombre && (
-                <span style={{ ...s(15, 700), color: '#fff' }}>{empresa}</span>
-              )}
-            </>
-          ) : (
-            <>
-              {ajustes?.logo_url ? (
-                <img src={ajustes.logo_url} alt="Logo" style={{ width: 22, height: 22, borderRadius: 3, objectFit: 'contain' }} />
-              ) : null}
-              <span style={{ ...s(15, 700), color: '#fff' }}>{empresa}</span>
-            </>
-          )}
-        </div>
-        <span style={{ ...m(FS_ETIQUETA_MIN, 1), color: 'rgba(255,255,255,0.4)' }}>
-          Cotización {folio}
-        </span>
+        <LogoMarca empresa={empresa} ajustes={ajustes} alto={26} />
+        <span style={{ ...m(FS_ETIQUETA_MIN, 0.4), textTransform: 'uppercase' }}>Cotización {folio}</span>
       </header>
     );
   }
 
+  const tieneLogo = !!decidirLogoEncabezado(ajustes, 'claro').url;
   return (
     <header
       style={{
-        background: '#000',
-        padding: '26px 40px',
+        background: '#fff',
+        padding: '28px 40px 20px',
         display: 'flex',
         justifyContent: 'space-between',
-        alignItems: 'center',
+        alignItems: 'flex-end',
+        borderBottom: BORDE_FUERTE,
         flexShrink: 0,
       }}
     >
       {/* Brand */}
-      <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
-        {logoInfo.url ? (
-          logoInfo.mostrarNombre ? (
-            <div style={{ display: 'flex', alignItems: 'center', gap: 14 }}>
-              <img
-                src={logoInfo.url}
-                alt={empresa}
-                style={{ height: 38, maxWidth: 220, objectFit: 'contain' }}
-              />
-              <div style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
-                <span style={{ ...s(17, 700), color: '#fff' }}>{empresa}</span>
-                {tagline ? (
-                  <span style={{ ...m(FS_ETIQUETA_MIN, 1), color: 'rgba(255,255,255,0.45)', textTransform: 'none' }}>
-                    {tagline}
-                  </span>
-                ) : null}
-              </div>
-            </div>
-          ) : (
-            <div style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
-              <img
-                src={logoInfo.url}
-                alt={empresa}
-                style={{ height: 38, maxWidth: 220, objectFit: 'contain' }}
-              />
-            </div>
-          )
-        ) : (
-          <>
-            <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-              {ajustes?.logo_url ? (
-                <img src={ajustes.logo_url} alt="Logo" style={{ width: 26, height: 26, borderRadius: 3, objectFit: 'contain' }} />
-              ) : null}
-              <span style={{ ...s(17, 700), color: '#fff' }}>{empresa}</span>
-            </div>
-            <span style={{ ...m(FS_ETIQUETA_MIN, 1), color: 'rgba(255,255,255,0.45)', textTransform: 'none' }}>
-              {tagline}
-            </span>
-          </>
-        )}
+      <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+        <div style={{ width: 14, height: 3, background: PURPLE, borderRadius: 1 }} />
+        <LogoMarca empresa={empresa} ajustes={ajustes} alto={38} />
+        {tagline && !tieneLogo ? (
+          <span style={{ ...s(FS_ETIQUETA_MIN, 400, 0.5) }}>{tagline}</span>
+        ) : null}
       </div>
 
       {/* Contact */}
@@ -161,7 +141,7 @@ function PageHeader({
         {[ajustes.direccion, ajustes.email, ajustes.telefono, ajustes.sitio_web]
           .filter(Boolean)
           .map((line, i) => (
-            <span key={i} style={{ ...m(FS_ETIQUETA_MIN, 1), color: 'rgba(255,255,255,0.5)' }}>
+            <span key={i} style={{ ...s(FS_ETIQUETA_MIN + 1, 400, 0.6) }}>
               {line}
             </span>
           ))}
@@ -198,8 +178,8 @@ function PageFooter({
     >
       <span style={{ ...s(FS_ETIQUETA_MIN, 700) }}>{sitio || empresa}</span>
       <div style={{ display: 'flex', gap: 16, alignItems: 'center' }}>
-        <span style={{ ...m(FS_ETIQUETA_MIN, 1), color: 'rgba(0,0,0,0.3)' }}>Generada el {hoy}</span>
-        <span style={{ ...m(FS_ETIQUETA_MIN, 1), color: 'rgba(0,0,0,0.25)' }}>{page}</span>
+        <span style={{ ...m(FS_ETIQUETA_MIN, 1), color: 'rgba(0,0,0,0.4)', textTransform: 'uppercase' }}>Generada el {hoy}</span>
+        <span style={{ ...m(FS_ETIQUETA_MIN, 1), color: 'rgba(0,0,0,0.4)', textTransform: 'uppercase' }}>{page}</span>
       </div>
       <span style={{ ...s(FS_ETIQUETA_MIN, 700, 0.4) }}>{empresa}</span>
     </footer>
@@ -208,11 +188,11 @@ function PageFooter({
 
 // ─── Badge de estado ──────────────────────────────────────────────────────────
 const estadoBadgeMap: Record<string, { bg: string; color: string }> = {
-  Borrador: { bg: 'rgba(0,0,0,0.06)', color: 'rgba(0,0,0,0.5)' },
-  Enviada:  { bg: '#dbeafe', color: '#1d4ed8' },
-  Aprobada: { bg: '#dcfce7', color: '#166534' },
-  Cancelada:{ bg: '#fee2e2', color: '#991b1b' },
-  Pagada:   { bg: '#dcfce7', color: '#166534' },
+  Borrador: { bg: '#F0F0F0', color: '#666666' },
+  Enviada:  { bg: '#DEEFFF', color: '#506F8C' },
+  Aprobada: { bg: '#DEFFE9', color: '#508C61' },
+  Cancelada:{ bg: '#FFDEE2', color: '#8C5057' },
+  Pagada:   { bg: '#DEFFE9', color: '#508C61' },
 };
 
 // ─── Props ────────────────────────────────────────────────────────────────────
@@ -301,12 +281,11 @@ export function PDFTemplateMoodboard({
   };
 
   return (
-    <div id="pdf-content" style={{ fontFamily: "'DM Sans', sans-serif", color: '#000', background: '#fff' }}>
+    <div id="pdf-content" style={{ fontFamily: "'DM Sans', sans-serif", color: TEXTO, background: '#fff' }}>
 
       {/* ══════════════════════ PAGE 1 ══════════════════════ */}
       <div style={page1}>
         <PageHeader empresa={empresa} tagline={tagline} ajustes={ajustes} />
-        <AccentLine />
 
         {/* Content */}
         <div style={{ flex: 1, padding: '36px 40px 28px', display: 'flex', flexDirection: 'column', gap: 24 }}>
@@ -327,7 +306,7 @@ export function PDFTemplateMoodboard({
                 </span>
               )}
               {cliente?.correo && (
-                <span style={{ ...s(FS_CUERPO_MIN, 500), color: PURPLE }}>{cliente.correo}</span>
+                <span style={{ ...s(FS_CUERPO_MIN, 500), color: INK }}>{cliente.correo}</span>
               )}
               {cliente?.telefono && (
                 <span style={{ ...s(FS_CUERPO_MIN, 400, 0.7) }}>{cliente.telefono}</span>
@@ -341,7 +320,7 @@ export function PDFTemplateMoodboard({
                 {/* Número */}
                 <div style={{ display: 'flex', flexDirection: 'column', gap: 4, alignItems: 'flex-start' }}>
                   <span style={{ ...s(FS_ETIQUETA_MIN, 400, 0.5) }}>Número</span>
-                  <span style={{ ...m(12, 1), color: PURPLE }}>{cotizacion.folio}</span>
+                  <span style={{ ...m(12, 1), color: INK }}>{cotizacion.folio}</span>
                 </div>
                 {/* Fecha */}
                 <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
@@ -378,7 +357,7 @@ export function PDFTemplateMoodboard({
             <div
               style={{
                 padding: '12px 16px',
-                background: 'rgba(99,81,211,0.05)',
+                background: '#F7F6FF',
                 borderLeft: `3px solid ${PURPLE}`,
                 borderRadius: '0 4px 4px 0',
               }}
@@ -390,58 +369,52 @@ export function PDFTemplateMoodboard({
 
           <Divider />
 
-          {/* ── SERVICES TABLE ── */}
-          <div style={{ display: 'flex', flexDirection: 'column' }}>
-
-            {/* Table header row */}
-            <div
-              style={{
-                display: 'flex',
-                justifyContent: 'space-between',
-                alignItems: 'flex-end',
-                paddingBottom: 12,
-              }}
-            >
-              <div style={{ display: 'flex', flexDirection: 'column', gap: 4, flex: 1 }}>
-                <span style={{ ...s(14, 700) }}>Servicios / Productos</span>
-                <span style={{ ...m(FS_ETIQUETA_MIN, 0.45), textTransform: 'uppercase' }}>Descripción</span>
-              </div>
-              <div style={{ display: 'flex', gap: 16 }}>
-                {['Cant.', 'Precio Unit.', 'Total'].map((col) => (
-                  <span
+          {/* ── SERVICES TABLE (encabezado repetido en cada hoja al imprimir) ── */}
+          <table style={{ width: '100%', borderCollapse: 'collapse' }}>
+            <thead style={{ display: 'table-header-group' }}>
+              <tr>
+                <th style={{ textAlign: 'left', padding: '0 0 12px', fontWeight: 400, borderBottom: `2px solid ${TEXTO}` }}>
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+                    <span style={{ ...s(14, 700) }}>Servicios / Productos</span>
+                    <span style={{ ...m(FS_ETIQUETA_MIN, 0.45), textTransform: 'uppercase' }}>Descripción</span>
+                  </div>
+                </th>
+                {['Cant.', 'Precio Unit.', 'Total'].map((col, ci) => (
+                  <th
                     key={col}
-                    style={{ ...m(FS_ETIQUETA_MIN, 0.45), minWidth: 72, textAlign: 'right', textTransform: 'uppercase' }}
-                  >
-                    {col}
-                  </span>
-                ))}
-              </div>
-            </div>
-
-            {/* Strong header separator */}
-            <Divider opacity={0.88} height={2} />
-
-            {/* Rows */}
-            {items.map((item, i) => {
-              const { total, precioDisplay, esServicio, produto } = itemTotals[i];
-              const isLast = i === items.length - 1;
-
-              return (
-                <div key={item.id ?? i} style={{ breakInside: 'avoid', pageBreakInside: 'avoid' }}>
-                  <div
                     style={{
-                      display: 'flex',
-                      alignItems: 'center',
-                      padding: '13px 0',
-                      gap: 12,
+                      ...m(FS_ETIQUETA_MIN, 0.45),
+                      width: ci === 0 ? 88 : 100,
+                      textAlign: 'right',
+                      textTransform: 'uppercase',
+                      verticalAlign: 'bottom',
+                      padding: '0 0 12px 12px',
+                      fontWeight: 500,
+                      borderBottom: `2px solid ${TEXTO}`,
                     }}
                   >
-                    {/* Purple dot */}
-                    <div
-                      style={{ width: 3, height: 3, background: PURPLE, flexShrink: 0, marginTop: 2 }}
-                    />
+                    {col}
+                  </th>
+                ))}
+              </tr>
+            </thead>
+            <tbody>
+              {items.map((item, i) => {
+                const { total, precioDisplay, esServicio, produto } = itemTotals[i];
+                const isLast = i === items.length - 1;
+                const celda: CSSProperties = {
+                  padding: '13px 0',
+                  borderBottom: isLast ? 'none' : '1px solid rgba(0,0,0,0.08)',
+                  verticalAlign: 'middle',
+                };
 
-                    {/* Description block */}
+                return (
+                  <tr key={item.id ?? i} style={{ breakInside: 'avoid', pageBreakInside: 'avoid' }}>
+                    <td style={celda}>
+                      <div style={{ display: 'flex', alignItems: 'flex-start', gap: 12 }}>
+                        {/* Purple dot */}
+                        <div style={{ width: 4, height: 4, background: PURPLE, flexShrink: 0, marginTop: 6 }} />
+
                     <div style={{ flex: 1, display: 'flex', flexDirection: 'column', gap: 3 }}>
                       <span style={{ ...s(FS_CUERPO_MIN, 700) }}>
                         {nombreItemCotizacion(produto, item)}
@@ -472,32 +445,30 @@ export function PDFTemplateMoodboard({
                       })()}
                     </div>
 
+                      </div>
+                    </td>
                     {/* Pricing columns */}
-                    <div style={{ display: 'flex', gap: 16, alignItems: 'center' }}>
-                      <span style={{ ...s(FS_ESPEC_MIN, 400, 0.75), minWidth: 72, textAlign: 'right' }}>
-                        {item.cantidad} {item.unidad}
-                      </span>
-                      <span style={{ ...m(FS_ESPEC_MIN, 0.75), minWidth: 84, textAlign: 'right' }}>
-                        {precioDisplay}
-                      </span>
-                      <span style={{ ...m(13, 1), minWidth: 84, textAlign: 'right' }}>
-                        {formatearMoneda(total)}
-                      </span>
-                    </div>
-                  </div>
-
-                  {!isLast && <Divider opacity={0.08} />}
-                </div>
-              );
-            })}
-          </div>
+                    <td style={{ ...celda, ...s(FS_ESPEC_MIN, 400, 0.75), width: 88, textAlign: 'right', paddingLeft: 12 }}>
+                      {item.cantidad} {item.unidad}
+                    </td>
+                    <td style={{ ...celda, ...m(FS_ESPEC_MIN, 0.75), width: 100, textAlign: 'right', paddingLeft: 12 }}>
+                      {precioDisplay}
+                    </td>
+                    <td style={{ ...celda, ...m(13, 1), width: 100, textAlign: 'right', paddingLeft: 12 }}>
+                      {formatearMoneda(total)}
+                    </td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
 
           {/* ── RESUMEN DE SERVICIOS ── */}
           {srvItems.length > 0 && (
             <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
               {/* Purple separator + label */}
               <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-                <div style={{ height: 2, background: `${PURPLE}cc` }} />
+                <div style={{ height: 2, background: PURPLE }} />
                 <span style={{ ...s(13, 700) }}>Resumen de Servicios</span>
               </div>
 
@@ -572,35 +543,36 @@ export function PDFTemplateMoodboard({
           compact
           folio={cotizacion.folio}
         />
-        <AccentLine />
 
         {/* HERO — Total display */}
         <div
           style={{
-            background: '#000',
-            padding: '32px 40px',
+            background: '#F7F6FF',
+            borderTop: '1px solid #E3DEFF',
+            borderBottom: '1px solid #E3DEFF',
+            padding: '28px 40px',
             display: 'flex',
             flexDirection: 'column',
             gap: 8,
             flexShrink: 0,
           }}
         >
-          <span style={{ ...m(11, 1), color: 'rgba(255,255,255,0.4)', textTransform: 'uppercase' }}>
+          <span style={{ ...m(11, 1), color: INK, textTransform: 'uppercase' }}>
             Total de la Cotización
           </span>
           <span
             style={{
-              fontFamily: "'DM Sans', 'Helvetica Neue', Arial, sans-serif",
-              fontSize: 72,
-              fontWeight: 700,
-              color: '#fff',
-              letterSpacing: '-0.04em',
+              fontFamily: "'DM Mono', 'Courier New', monospace",
+              fontSize: 44,
+              fontWeight: 500,
+              color: TEXTO,
+              letterSpacing: '-0.02em',
               lineHeight: 1,
             }}
           >
             {formatearMoneda(totales.total)}
           </span>
-          <span style={{ ...m(FS_ETIQUETA_MIN, 1), color: 'rgba(255,255,255,0.35)', textTransform: 'none' }}>
+          <span style={{ ...m(FS_ETIQUETA_MIN, 1), color: 'rgba(0,0,0,0.5)', textTransform: 'uppercase' }}>
             MXN · {cotizacion.con_factura !== false ? 'IVA incluido' : 'IVA no incluido'}
           </span>
         </div>
@@ -650,7 +622,7 @@ export function PDFTemplateMoodboard({
             <Divider />
             <div style={{ display: 'flex', justifyContent: 'space-between', padding: '11px 0' }}>
               <span style={{ ...m(FS_ETIQUETA_MIN, 1), fontWeight: 700, textTransform: 'uppercase' }}>Total a Pagar</span>
-              <span style={{ ...m(14, 1), color: PURPLE, fontWeight: 700 }}>
+              <span style={{ ...m(14, 1), color: INK, fontWeight: 700 }}>
                 {formatearMoneda(totales.total)}
               </span>
             </div>
@@ -710,7 +682,8 @@ export function PDFTemplateMoodboard({
                   key={card.title}
                   style={{
                     flex: 1,
-                    background: 'rgba(0,0,0,0.04)',
+                    background: '#FAFAFA',
+                    border: BORDE,
                     borderRadius: 4,
                     padding: '14px 18px',
                     display: 'flex',
@@ -730,7 +703,8 @@ export function PDFTemplateMoodboard({
           {/* ── THANK YOU ── */}
           <div
             style={{
-              background: 'rgba(0,0,0,0.03)',
+              background: '#FAFAFA',
+              border: BORDE,
               borderRadius: 8,
               padding: '18px 28px',
               display: 'flex',
@@ -742,7 +716,7 @@ export function PDFTemplateMoodboard({
             <span style={{ ...s(14, 700) }}>¡Gracias por la confianza!</span>
             <span style={{ ...s(FS_ESPEC_MIN, 400, 0.7) }}>
               Estamos listos para arrancar. Para confirmar, escríbenos a{' '}
-              <span style={{ color: PURPLE }}>{ajustes.email || 'ventas@ideally.com.mx'}</span>
+              <span style={{ color: INK }}>{ajustes.email || 'ventas@ideally.com.mx'}</span>
             </span>
           </div>
         </div>

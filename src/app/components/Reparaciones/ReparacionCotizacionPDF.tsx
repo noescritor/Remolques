@@ -1,4 +1,5 @@
-import { Document, Page, StyleSheet, Text, View } from '@react-pdf/renderer';
+import type React from 'react';
+import { Document, Page, Text, View } from '@react-pdf/renderer';
 import { formatearMoneda } from '../../utils/calculations';
 import {
   calcularCotizacionReparacion,
@@ -7,142 +8,44 @@ import {
   redondear4,
 } from '../../utils/reparacionesCalc';
 import type { ReparacionCotizacionDto, ReparacionDetalleDto } from './reparacionesApi';
+import {
+  pdfBase as st,
+  ACENTO,
+  COLOR,
+  EncabezadoPdf,
+  PiePdf,
+  SeccionPdf,
+  TablaPdf,
+  PastillaPdf,
+  acentoEstado,
+} from '../pdf/pdfTema';
 
-const styles = StyleSheet.create({
-  page: {
-    padding: 28,
-    fontSize: 8.5,
-    fontFamily: 'Helvetica',
-    color: '#111827',
-    backgroundColor: '#ffffff',
-  },
-  header: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    borderBottomWidth: 2,
-    borderBottomColor: '#b91c1c',
-    paddingBottom: 10,
-    marginBottom: 12,
-  },
-  companyName: {
-    fontSize: 15,
-    fontFamily: 'Helvetica-Bold',
-    color: '#b91c1c',
-    marginBottom: 2,
-  },
-  companySub: {
-    fontSize: 8,
-    color: '#4b5563',
-    marginBottom: 1,
-  },
-  docTitle: {
-    fontSize: 12,
-    fontFamily: 'Helvetica-Bold',
-    color: '#111827',
-    textAlign: 'right',
-    marginBottom: 3,
-  },
-  metaRight: {
-    fontSize: 8,
-    color: '#374151',
-    textAlign: 'right',
-    marginBottom: 1,
-  },
-  box: {
-    borderWidth: 1,
-    borderColor: '#d1d5db',
-    borderRadius: 4,
-    padding: 8,
-    marginBottom: 10,
-    backgroundColor: '#f9fafb',
-  },
-  boxRow: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    marginBottom: 3,
-  },
-  label: {
-    fontFamily: 'Helvetica-Bold',
-    color: '#374151',
-  },
-  sectionTitle: {
-    fontSize: 9,
-    fontFamily: 'Helvetica-Bold',
-    backgroundColor: '#1f2937',
-    color: '#ffffff',
-    paddingVertical: 4,
-    paddingHorizontal: 6,
-    marginTop: 6,
-  },
-  tableHeader: {
-    flexDirection: 'row',
-    backgroundColor: '#e5e7eb',
-    borderBottomWidth: 1,
-    borderBottomColor: '#9ca3af',
-    paddingVertical: 4,
-    paddingHorizontal: 5,
-    fontFamily: 'Helvetica-Bold',
-    fontSize: 8,
-  },
-  tableRow: {
-    flexDirection: 'row',
-    borderBottomWidth: 0.5,
-    borderBottomColor: '#e5e7eb',
-    paddingVertical: 3.5,
-    paddingHorizontal: 5,
-  },
-  right: {
-    textAlign: 'right',
-  },
-  totalesWrap: {
-    marginTop: 12,
-    alignSelf: 'flex-end',
-    width: '48%',
-    borderWidth: 1,
-    borderColor: '#d1d5db',
-    borderRadius: 4,
-    padding: 8,
-  },
-  totalLine: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    marginBottom: 3,
-  },
-  grandTotal: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    borderTopWidth: 1.5,
-    borderTopColor: '#b91c1c',
-    paddingTop: 5,
-    marginTop: 4,
-    fontSize: 10.5,
-    fontFamily: 'Helvetica-Bold',
-  },
-  notasBox: {
-    marginTop: 10,
-    padding: 6,
-    borderWidth: 1,
-    borderColor: '#e5e7eb',
-    borderRadius: 3,
-  },
-  footer: {
-    position: 'absolute',
-    bottom: 18,
-    left: 28,
-    right: 28,
-    borderTopWidth: 0.5,
-    borderTopColor: '#d1d5db',
-    paddingTop: 4,
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    fontSize: 7.5,
-    color: '#6b7280',
-  },
-});
+// Estilos: tema PDF compartido (Moodboard Kit 3.0, variante Light) — components/pdf/pdfTema.tsx
 
 interface ReparacionCotizacionPDFProps {
   detalle: ReparacionDetalleDto;
   cotizacion: ReparacionCotizacionDto;
+}
+
+const WMO = { trab: '30%', desc: '30%', hrs: '10%', tar: '15%', imp: '15%' };
+const WMAT = { cant: '9%', tipo: '11%', desc: '47%', pu: '16.5%', imp: '16.5%' };
+
+function Dato({ etiqueta, children }: { etiqueta: string; children: React.ReactNode }) {
+  return (
+    <View style={{ flexDirection: 'row', marginBottom: 3 }}>
+      <Text style={[st.etiqueta, { width: 62, paddingTop: 1 }]}>{etiqueta.toUpperCase()}</Text>
+      <Text style={{ flexGrow: 1, flexShrink: 1 }}>{children}</Text>
+    </View>
+  );
+}
+
+function LineaTotal({ etiqueta, valor, fuerte = false }: { etiqueta: string; valor: string; fuerte?: boolean }) {
+  return (
+    <View style={{ flexDirection: 'row', justifyContent: 'space-between', paddingVertical: 2.5 }}>
+      <Text style={fuerte ? { fontWeight: 700 } : { color: COLOR.textoSec }}>{etiqueta}</Text>
+      <Text style={[st.mono, fuerte ? { fontWeight: 500 } : {}]}>{valor}</Text>
+    </View>
+  );
 }
 
 export function ReparacionCotizacionPDF({ detalle, cotizacion }: ReparacionCotizacionPDFProps) {
@@ -165,169 +68,173 @@ export function ReparacionCotizacionPDF({ detalle, cotizacion }: ReparacionCotiz
     ).values(),
   );
 
+  const estadoTexto = ETIQUETA_ESTADO_COTIZACION_REP[cotizacion.estado] || cotizacion.estado;
+  const meta = [
+    { etiqueta: 'Folio', valor: String(reparacion.folio) },
+    { etiqueta: 'Versión', valor: `#${cotizacion.numero}` },
+    { etiqueta: 'Entrada', valor: String(reparacion.fecha_entrada) },
+    ...(cotizacion.valida_hasta ? [{ etiqueta: 'Válida hasta', valor: String(cotizacion.valida_hasta) }] : []),
+  ];
+
+  const filasMO =
+    cotizacion.mano_obra.length === 0
+      ? []
+      : cotizacion.mano_obra.map((m, i) => {
+          const hrs = redondear2(Number(m.horas));
+          const tar = redondear2(Number(m.tarifa_hora));
+          const imp = redondear2(hrs * tar);
+          return (
+            <View key={i} style={st.tdFila} wrap={false}>
+              <Text style={[st.izq, { width: WMO.trab }]}>{m.trabajador || '—'}</Text>
+              <Text style={[st.izq, { width: WMO.desc }]}>{m.descripcion || '—'}</Text>
+              <Text style={[st.num, st.der, { width: WMO.hrs }]}>{hrs.toFixed(2)}</Text>
+              <Text style={[st.num, st.der, { width: WMO.tar }]}>{formatearMoneda(tar)}</Text>
+              <Text style={[st.num, st.der, { width: WMO.imp }]}>{formatearMoneda(imp)}</Text>
+            </View>
+          );
+        });
+
+  const filasMat =
+    cotizacion.conceptos.length === 0
+      ? []
+      : cotizacion.conceptos.map((c, i) => {
+          const cant = redondear4(Number(c.cantidad));
+          const pu = redondear2(Number(c.precio_unitario));
+          const imp = redondear2(cant * pu);
+          return (
+            <View key={i} style={st.tdFila} wrap={false}>
+              <Text style={[st.mono, st.izq, { width: WMAT.cant }]}>{cant}</Text>
+              <Text style={[st.etiqueta, st.izq, { width: WMAT.tipo, color: COLOR.textoSec }]}>
+                {String(c.tipo || 'pza').toUpperCase()}
+              </Text>
+              <Text style={[st.izq, { width: WMAT.desc }]}>{c.descripcion || '—'}</Text>
+              <Text style={[st.num, st.der, { width: WMAT.pu }]}>{formatearMoneda(pu)}</Text>
+              <Text style={[st.num, st.der, { width: WMAT.imp }]}>{formatearMoneda(imp)}</Text>
+            </View>
+          );
+        });
+
   return (
-    <Document>
-      <Page size="LETTER" style={styles.page}>
-        {/* Membrete Armadora Leolca */}
-        <View style={styles.header}>
-          <View>
-            <Text style={styles.companyName}>ARMADORA LEOLCA S.A. DE C.V.</Text>
-            <Text style={styles.companySub}>RFC: ALE1808225X5</Text>
-            <Text style={styles.companySub}>DOMICILIO CONOCIDO, S/N, SAN MIGUEL</Text>
-            <Text style={styles.companySub}>TELÉFONO: 5545838087</Text>
-          </View>
-          <View>
-            <Text style={styles.docTitle}>COTIZACIÓN POR REPARACIÓN</Text>
-            <Text style={styles.metaRight}>Folio: {reparacion.folio} · Versión #{cotizacion.numero}</Text>
-            <Text style={styles.metaRight}>Entrada: {reparacion.fecha_entrada}</Text>
-            {cotizacion.valida_hasta && (
-              <Text style={styles.metaRight}>Válida hasta: {cotizacion.valida_hasta}</Text>
-            )}
-            <Text style={styles.metaRight}>
-              Estado: {ETIQUETA_ESTADO_COTIZACION_REP[cotizacion.estado] || cotizacion.estado}
-            </Text>
-          </View>
-        </View>
+    <Document title={`Cotización de reparación ${reparacion.folio}`}>
+      <Page size="LETTER" style={st.paginaVertical}>
+        <EncabezadoPdf
+          titulo="Cotización por reparación"
+          subtitulo="Armadora Leolca S.A. de C.V."
+          lineas={['RFC: ALE1808225X5', 'Domicilio conocido, S/N, San Miguel', 'Teléfono: 5545838087']}
+          meta={meta}
+        />
 
         {/* Datos del cliente y unidades */}
-        <View style={styles.box}>
-          <View style={styles.boxRow}>
-            <Text>
-              <Text style={styles.label}>Cliente: </Text>
-              {cliente?.nombre_razon_social || 'Cliente sin nombre'}
-            </Text>
-            {reparacion.telefono && (
-              <Text>
-                <Text style={styles.label}>Tel: </Text>
-                {reparacion.telefono}
-              </Text>
-            )}
-          </View>
-          {reparacion.contacto && (
-            <View style={styles.boxRow}>
-              <Text>
-                <Text style={styles.label}>Contacto: </Text>
-                {reparacion.contacto}
-              </Text>
+        <View
+          style={{
+            padding: 9,
+            marginBottom: 4,
+            borderWidth: 0.75,
+            borderColor: COLOR.borde,
+            borderRadius: 4,
+            backgroundColor: COLOR.superficie,
+          }}
+          wrap={false}
+        >
+          <View style={{ flexDirection: 'row', justifyContent: 'space-between' }}>
+            <View style={{ flexGrow: 1, flexShrink: 1 }}>
+              <Dato etiqueta="Cliente">{cliente?.nombre_razon_social || 'Cliente sin nombre'}</Dato>
             </View>
-          )}
-          <View style={styles.boxRow}>
-            <Text>
-              <Text style={styles.label}>Unidades: </Text>
-              {unidadesTexto.length > 0 ? unidadesTexto.join(' | ') : 'Sin unidad especificada'}
-            </Text>
+            {reparacion.telefono ? (
+              <View style={{ width: '32%' }}>
+                <Dato etiqueta="Tel">{reparacion.telefono}</Dato>
+              </View>
+            ) : null}
           </View>
-          <View style={styles.boxRow}>
-            <Text>
-              <Text style={styles.label}>Trabajos: </Text>
-              {equipos.map((e) => e.trabajo).join(' · ') || '—'}
-            </Text>
+          {reparacion.contacto ? <Dato etiqueta="Contacto">{reparacion.contacto}</Dato> : null}
+          <Dato etiqueta="Unidades">
+            {unidadesTexto.length > 0 ? unidadesTexto.join(' | ') : 'Sin unidad especificada'}
+          </Dato>
+          <Dato etiqueta="Trabajos">{equipos.map((e) => e.trabajo).join(' · ') || '—'}</Dato>
+          <View style={{ flexDirection: 'row', alignItems: 'center' }}>
+            <Text style={[st.etiqueta, { width: 62 }]}>ESTADO</Text>
+            <PastillaPdf texto={estadoTexto} acento={acentoEstado(estadoTexto)} />
           </View>
         </View>
 
         {/* Mano de obra por trabajador */}
-        <Text style={styles.sectionTitle}>MANO DE OBRA</Text>
-        <View style={styles.tableHeader}>
-          <Text style={{ width: '32%' }}>Trabajador</Text>
-          <Text style={{ width: '28%' }}>Descripción</Text>
-          <Text style={[{ width: '12%' }, styles.right]}>Horas</Text>
-          <Text style={[{ width: '14%' }, styles.right]}>Tarifa/hr</Text>
-          <Text style={[{ width: '14%' }, styles.right]}>Importe</Text>
-        </View>
-        {cotizacion.mano_obra.length === 0 ? (
-          <View style={styles.tableRow}>
-            <Text style={{ color: '#6b7280' }}>Sin mano de obra capturada</Text>
-          </View>
-        ) : (
-          cotizacion.mano_obra.map((m, i) => {
-            const hrs = redondear2(Number(m.horas));
-            const tar = redondear2(Number(m.tarifa_hora));
-            const imp = redondear2(hrs * tar);
-            return (
-              <View key={i} style={styles.tableRow}>
-                <Text style={{ width: '32%' }}>{m.trabajador || '—'}</Text>
-                <Text style={{ width: '28%' }}>{m.descripcion || '—'}</Text>
-                <Text style={[{ width: '12%' }, styles.right]}>{hrs.toFixed(2)}</Text>
-                <Text style={[{ width: '14%' }, styles.right]}>{formatearMoneda(tar)}</Text>
-                <Text style={[{ width: '14%' }, styles.right]}>{formatearMoneda(imp)}</Text>
-              </View>
-            );
-          })
-        )}
+        <TablaPdf
+          titulo={<SeccionPdf titulo="Mano de obra" />}
+          encabezado={
+            <View style={st.thFila}>
+              <Text style={[st.th, st.izq, { width: WMO.trab }]}>Trabajador</Text>
+              <Text style={[st.th, st.izq, { width: WMO.desc }]}>Descripción</Text>
+              <Text style={[st.th, st.der, { width: WMO.hrs }]}>Horas</Text>
+              <Text style={[st.th, st.der, { width: WMO.tar }]}>Tarifa/hr</Text>
+              <Text style={[st.th, st.der, { width: WMO.imp }]}>Importe</Text>
+            </View>
+          }
+          filas={filasMO}
+          vacio={<Text style={st.vacio}>Sin mano de obra capturada</Text>}
+        />
 
         {/* Materiales y servicios */}
-        <Text style={styles.sectionTitle}>MATERIALES Y SERVICIOS</Text>
-        <View style={styles.tableHeader}>
-          <Text style={{ width: '10%' }}>Cant.</Text>
-          <Text style={{ width: '12%' }}>Tipo</Text>
-          <Text style={{ width: '48%' }}>Descripción</Text>
-          <Text style={[{ width: '15%' }, styles.right]}>P. Unitario</Text>
-          <Text style={[{ width: '15%' }, styles.right]}>Importe</Text>
-        </View>
-        {cotizacion.conceptos.length === 0 ? (
-          <View style={styles.tableRow}>
-            <Text style={{ color: '#6b7280' }}>Sin materiales ni servicios capturados</Text>
-          </View>
-        ) : (
-          cotizacion.conceptos.map((c, i) => {
-            const cant = redondear4(Number(c.cantidad));
-            const pu = redondear2(Number(c.precio_unitario));
-            const imp = redondear2(cant * pu);
-            return (
-              <View key={i} style={styles.tableRow}>
-                <Text style={{ width: '10%' }}>{cant}</Text>
-                <Text style={{ width: '12%' }}>{String(c.tipo || 'pza').toUpperCase()}</Text>
-                <Text style={{ width: '48%' }}>{c.descripcion || '—'}</Text>
-                <Text style={[{ width: '15%' }, styles.right]}>{formatearMoneda(pu)}</Text>
-                <Text style={[{ width: '15%' }, styles.right]}>{formatearMoneda(imp)}</Text>
-              </View>
-            );
-          })
-        )}
+        <TablaPdf
+          titulo={<SeccionPdf titulo="Materiales y servicios" />}
+          encabezado={
+            <View style={st.thFila}>
+              <Text style={[st.th, st.izq, { width: WMAT.cant }]}>Cant.</Text>
+              <Text style={[st.th, st.izq, { width: WMAT.tipo }]}>Tipo</Text>
+              <Text style={[st.th, st.izq, { width: WMAT.desc }]}>Descripción</Text>
+              <Text style={[st.th, st.der, { width: WMAT.pu }]}>P. Unitario</Text>
+              <Text style={[st.th, st.der, { width: WMAT.imp }]}>Importe</Text>
+            </View>
+          }
+          filas={filasMat}
+          vacio={<Text style={st.vacio}>Sin materiales ni servicios capturados</Text>}
+        />
 
         {/* Totales */}
-        <View style={styles.totalesWrap}>
-          <View style={styles.totalLine}>
-            <Text>Mano de obra:</Text>
-            <Text>{formatearMoneda(totales.subtotal_mano_obra)}</Text>
-          </View>
-          <View style={styles.totalLine}>
-            <Text>Materiales:</Text>
-            <Text>{formatearMoneda(totales.subtotal_materiales)}</Text>
-          </View>
-          <View style={styles.totalLine}>
-            <Text>Servicios:</Text>
-            <Text>{formatearMoneda(totales.subtotal_servicios)}</Text>
-          </View>
-          <View style={styles.totalLine}>
-            <Text>Utilidad ({cotizacion.utilidad_pct}%):</Text>
-            <Text>{formatearMoneda(totales.utilidad)}</Text>
-          </View>
-          <View style={styles.totalLine}>
-            <Text style={styles.label}>Subtotal:</Text>
-            <Text style={styles.label}>{formatearMoneda(totales.subtotal)}</Text>
-          </View>
-          <View style={styles.totalLine}>
-            <Text>IVA ({cotizacion.iva_pct}%):</Text>
-            <Text>{formatearMoneda(totales.iva)}</Text>
-          </View>
-          <View style={styles.grandTotal}>
-            <Text>TOTAL:</Text>
-            <Text>{formatearMoneda(totales.total)}</Text>
+        <View
+          wrap={false}
+          style={{
+            marginTop: 14,
+            alignSelf: 'flex-end',
+            width: '48%',
+            padding: 9,
+            borderWidth: 0.75,
+            borderColor: COLOR.borde,
+            borderRadius: 4,
+          }}
+        >
+          <LineaTotal etiqueta="Mano de obra" valor={formatearMoneda(totales.subtotal_mano_obra)} />
+          <LineaTotal etiqueta="Materiales" valor={formatearMoneda(totales.subtotal_materiales)} />
+          <LineaTotal etiqueta="Servicios" valor={formatearMoneda(totales.subtotal_servicios)} />
+          <LineaTotal etiqueta={`Utilidad (${cotizacion.utilidad_pct}%)`} valor={formatearMoneda(totales.utilidad)} />
+          <View style={{ borderTopWidth: 0.5, borderTopColor: COLOR.borde, marginTop: 2 }} />
+          <LineaTotal etiqueta="Subtotal" valor={formatearMoneda(totales.subtotal)} fuerte />
+          <LineaTotal etiqueta={`IVA (${cotizacion.iva_pct}%)`} valor={formatearMoneda(totales.iva)} />
+          <View
+            style={{
+              flexDirection: 'row',
+              justifyContent: 'space-between',
+              alignItems: 'center',
+              marginTop: 5,
+              paddingVertical: 5,
+              paddingHorizontal: 6,
+              borderTopWidth: 1,
+              borderTopColor: COLOR.regla,
+              backgroundColor: ACENTO.violeta.tinte,
+            }}
+          >
+            <Text style={[st.etiqueta, { color: ACENTO.violeta.ink, fontWeight: 500 }]}>TOTAL</Text>
+            <Text style={[st.mono, { fontSize: 11, fontWeight: 500 }]}>{formatearMoneda(totales.total)}</Text>
           </View>
         </View>
 
-        {cotizacion.notas && (
-          <View style={styles.notasBox}>
-            <Text style={styles.label}>Notas:</Text>
-            <Text>{cotizacion.notas}</Text>
+        {cotizacion.notas ? (
+          <View wrap={false} style={{ marginTop: 12 }}>
+            <SeccionPdf titulo="Notas" />
+            <Text style={{ lineHeight: 1.4, color: COLOR.textoSec }}>{cotizacion.notas}</Text>
           </View>
-        )}
+        ) : null}
 
-        <View style={styles.footer} fixed>
-          <Text>Armadora Leolca S.A. de C.V. · Cotización de Reparación {reparacion.folio}</Text>
-          <Text>Precios en MXN</Text>
-        </View>
+        <PiePdf texto={`Armadora Leolca S.A. de C.V. · Cotización de reparación ${reparacion.folio} · Precios en MXN`} />
       </Page>
     </Document>
   );
