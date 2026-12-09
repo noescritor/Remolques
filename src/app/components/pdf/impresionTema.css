@@ -187,6 +187,15 @@
   border-top: 0.75pt solid #1f1f1f;
   font-weight: 500;
 }
+/* La alineación de celda pesa más que la de th/td genérica */
+.imp-tabla th.imp-num,
+.imp-tabla td.imp-num {
+  text-align: right;
+}
+.imp-tabla th.imp-centro,
+.imp-tabla td.imp-centro {
+  text-align: center;
+}
 /* Formatos que se llenan a mano: rejilla visible */
 .imp-tabla.imp-rejilla th,
 .imp-tabla.imp-rejilla td {

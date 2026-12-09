@@ -10,7 +10,7 @@ interface CompraPDFTemplateProps {
 
 export function CompraPDFTemplate({ compra, proveedor, productosLookup }: CompraPDFTemplateProps) {
   return (
-    <div className="imp-hoja" style={{ width: '210mm', minHeight: '297mm', padding: 32, margin: '0 auto', position: 'relative', fontSize: 12 }}>
+    <div className="imp-hoja" style={{ width: '210mm', padding: 32, margin: '0 auto', fontSize: 12 }}>
       <EstilosImpresion />
       {/* Header */}
       <div className="imp-encabezado" style={{ paddingBottom: 16, marginBottom: 20 }}>
@@ -82,7 +82,7 @@ export function CompraPDFTemplate({ compra, proveedor, productosLookup }: Compra
       </div>
 
       {/* Footer / Condiciones */}
-      <div className="imp-pie" style={{ position: 'absolute', bottom: 40, left: 32, right: 32, marginTop: 0, fontSize: 10 }}>
+      <div className="imp-pie" style={{ marginTop: 48, fontSize: 10, breakInside: 'avoid' }}>
         <p className="imp-etiqueta" style={{ marginBottom: 3 }}>Condiciones e instrucciones</p>
         <p>1. Favor de incluir el número de folio de esta orden en su factura.</p>
         <p>2. El material debe entregarse en las instalaciones indicadas arriba en horario hábil.</p>
