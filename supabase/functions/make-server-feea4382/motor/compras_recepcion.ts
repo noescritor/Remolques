@@ -62,6 +62,12 @@ export function mapearErrorRpcCompra(err: unknown): ComprasRecepcionError {
   if (msg.includes("cantidad_invalida")) {
     return new ComprasRecepcionError(400, "cantidad_invalida", "Todas las partidas deben tener una cantidad mayor a cero.");
   }
+  if (msg.includes("almacen_no_encontrado")) {
+    return new ComprasRecepcionError(404, "almacen_no_encontrado", "El almacén seleccionado no existe o pertenece a otra organización.");
+  }
+  if (msg.includes("almacen_inactivo")) {
+    return new ComprasRecepcionError(409, "almacen_inactivo", "El almacén seleccionado está inactivo.");
+  }
   if (msg.includes("org_requerida") || code === "22P02") {
     return new ComprasRecepcionError(400, "parametro_invalido", "Los datos enviados para la compra no son válidos.");
   }
@@ -470,7 +476,7 @@ export async function actualizarCompraProveedorMotor(
     return compraActual;
   }
 
-  // Recepción atómica vía RPC con service_role (revisando error obligatoriamente)
+  // Recepción atómica vía RPC con service_role (siempre entra al Almacén Principal; se ignora almacen_id)
   const confirmoDoble = payload?.confirmo_doble === true;
   const { data: rpcRes, error: rpcErr } = await serviceClient.rpc("recibir_compra_proveedor", {
     p_org: orgId,

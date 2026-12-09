@@ -359,6 +359,7 @@ export function RecibirFacturaAlmacenModal({
           <DialogDescription>
             Confirma el producto y las cantidades a ingresar al inventario. El costo del XML se guarda solo como último costo de compra (sin IVA) y nunca modifica precios de cotización.
           </DialogDescription>
+          <p className="pt-1 text-label text-white/40">Entra a: Almacén Principal</p>
         </DialogHeader>
 
         {estadoCarga === 'cargando' && (

@@ -72,6 +72,12 @@ export function mapearErrorRpcAlmacen(err: unknown): AlmacenRecepcionError {
         : msg;
     return new AlmacenRecepcionError(409, codigo, mensaje);
   }
+  if (msg.includes("almacen_no_encontrado")) {
+    return new AlmacenRecepcionError(404, "almacen_no_encontrado", "El almacén seleccionado no existe o pertenece a otra organización.");
+  }
+  if (msg.includes("almacen_inactivo")) {
+    return new AlmacenRecepcionError(409, "almacen_inactivo", "El almacén seleccionado está inactivo.");
+  }
   if (
     msg.includes("org_requerida") ||
     msg.includes("lineas_requeridas") ||

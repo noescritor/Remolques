@@ -378,6 +378,8 @@ export function ComprasProveedorList({
             </DialogDescription>
           </DialogHeader>
 
+          <p className="text-label text-white/40">Entra a: Almacén Principal</p>
+
           {compraAConfirmar?.items && compraAConfirmar.items.length > 0 && (
             <div className="rounded-md border border-border bg-muted/40 p-3 space-y-1 text-xs max-h-48 overflow-y-auto">
               <div className="uppercase tracking-wider text-[0.65rem] font-semibold text-muted-foreground mb-1">
