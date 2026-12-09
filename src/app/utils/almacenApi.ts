@@ -312,3 +312,163 @@ export async function anularRecepcionAlmacenApi(
   }
   return res.json();
 }
+
+// ============================================================================
+// Bloque K2 — Vales de almacén
+// ============================================================================
+
+export type TipoValeAlmacen = 'traspaso' | 'salida' | 'apartar' | 'liberar';
+
+export interface FaltanteValeItem {
+  producto_id: string;
+  producto_nombre: string;
+  almacen_id: string;
+  almacen_nombre: string;
+  disponible: number;
+  disponible_libre?: number;
+  disponible_apartado?: number;
+  pedido: number;
+  faltante: number;
+}
+
+export interface ValeAlmacenLineaItem {
+  id: string;
+  producto_id: string;
+  producto_nombre: string;
+  producto_unidad: string;
+  cantidad: number;
+  despiece_linea_id: string | null;
+  ajuste_faltante: number;
+  cantidad_de_apartado: number;
+  cantidad_de_libre: number;
+}
+
+export interface ValeAlmacenItem {
+  id: string;
+  folio: string;
+  tipo: TipoValeAlmacen;
+  estado: 'entregado' | 'cancelado';
+  almacen_origen_id: string;
+  almacen_origen_nombre: string;
+  almacen_destino_id: string | null;
+  almacen_destino_nombre: string | null;
+  orden_trabajo_id: string | null;
+  equipo_etiqueta: string | null;
+  equipo_nomenclatura: string | null;
+  solicitado_por_texto: string | null;
+  entregado_por: string | null;
+  entregado_por_nombre: string | null;
+  entregado_at: string;
+  cancelado_por: string | null;
+  cancelado_por_nombre: string | null;
+  cancelado_at: string | null;
+  motivo_cancelacion: string | null;
+  motivo_ajuste: string | null;
+  notas: string | null;
+  created_at: string;
+  lineas: ValeAlmacenLineaItem[];
+}
+
+export interface CrearValePayload {
+  tipo: TipoValeAlmacen;
+  almacen_origen_id: string;
+  almacen_destino_id?: string | null;
+  orden_trabajo_id?: string | null;
+  lineas: Array<{ producto_id: string; cantidad: number; despiece_linea_id?: string | null }>;
+  ajustar_faltante?: boolean;
+  motivo_ajuste?: string | null;
+  solicitado_por_texto?: string | null;
+  notas?: string | null;
+}
+
+export interface EquipoOpcionVale {
+  id: string;
+  nomenclatura_id: string;
+  etiqueta: string | null;
+  modelo: string | null;
+  estado: string | null;
+}
+
+export async function fetchValesAlmacenApi(
+  supabase: any,
+  filtros?: { tipo?: string; estado?: string; orden_trabajo_id?: string; almacen_id?: string }
+): Promise<{ vales: ValeAlmacenItem[] }> {
+  const headers = await getAuthHeaders(supabase);
+  const params = new URLSearchParams();
+  if (filtros?.tipo && filtros.tipo !== 'todos') params.set('tipo', filtros.tipo);
+  if (filtros?.estado && filtros.estado !== 'todos') params.set('estado', filtros.estado);
+  if (filtros?.orden_trabajo_id) params.set('orden_trabajo_id', filtros.orden_trabajo_id);
+  if (filtros?.almacen_id && filtros.almacen_id !== 'todos') params.set('almacen_id', filtros.almacen_id);
+  const qs = params.toString() ? `?${params.toString()}` : '';
+  const res = await fetch(`${BASE_URL}/vales-almacen${qs}`, { headers });
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({}));
+    const error: any = new Error(err.error || 'Error al cargar los vales de almacén');
+    error.status = res.status;
+    error.codigo = err.codigo;
+    throw error;
+  }
+  return res.json();
+}
+
+export async function crearValeAlmacenApi(
+  supabase: any,
+  payload: CrearValePayload
+): Promise<{ ok: boolean; vale_id: string; folio: string; tipo: TipoValeAlmacen; estado: string; lineas: any[] }> {
+  const headers = await getAuthHeaders(supabase);
+  const res = await fetch(`${BASE_URL}/vales-almacen`, {
+    method: 'POST',
+    headers,
+    body: JSON.stringify(payload),
+  });
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({}));
+    const error: any = new Error(err.error || 'No se pudo registrar el vale de almacén');
+    error.status = res.status;
+    error.codigo = err.codigo;
+    if (Array.isArray(err.faltantes)) error.faltantes = err.faltantes;
+    throw error;
+  }
+  return res.json();
+}
+
+export async function cancelarValeAlmacenApi(
+  supabase: any,
+  valeId: string,
+  motivo: string
+): Promise<{ ok: boolean; vale_id: string; folio: string; estado: string }> {
+  const headers = await getAuthHeaders(supabase);
+  const res = await fetch(`${BASE_URL}/vales-almacen/${encodeURIComponent(valeId)}/cancelar`, {
+    method: 'POST',
+    headers,
+    body: JSON.stringify({ motivo }),
+  });
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({}));
+    const error: any = new Error(err.error || 'No se pudo cancelar el vale de almacén');
+    error.status = res.status;
+    error.codigo = err.codigo;
+    throw error;
+  }
+  return res.json();
+}
+
+export async function fetchEquiposParaValeApi(supabase: any): Promise<EquipoOpcionVale[]> {
+  const headers = await getAuthHeaders(supabase);
+  const res = await fetch(`${BASE_URL}/ordenes-trabajo`, { headers });
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({}));
+    throw new Error(err.error || 'No se pudo cargar la lista de equipos');
+  }
+  const data = await res.json();
+  const arr = Array.isArray(data) ? data : Array.isArray(data?.ordenes) ? data.ordenes : [];
+  return arr
+    .filter((o: any) => !o.cancelada_el)
+    .map((o: any) => ({
+      id: String(o.id),
+      nomenclatura_id: String(o.nomenclatura_id || ''),
+      etiqueta: o.etiqueta ? String(o.etiqueta) : null,
+      modelo: o.modelo ? String(o.modelo) : null,
+      estado: o.estado ? String(o.estado) : null,
+    }));
+}

@@ -37,7 +37,12 @@ import {
   esPartidaCompletaLinea,
   puedeLiberarFase,
 } from '../Expediente/expedienteUtils';
-import { formatearCantidadStock } from '../../utils/almacenApi';
+import {
+  formatearCantidadStock,
+  fetchAlmacenesApi,
+  AlmacenItem,
+  FaltanteValeItem,
+} from '../../utils/almacenApi';
 
 export interface ChecklistDespiecePanelProps {
   orden: OrdenTrabajo | null;
@@ -94,6 +99,13 @@ export function ChecklistDespiecePanel({
   const [operarioNombreManual, setOperarioNombreManual] = useState<string>('');
   const [motivoEntrega, setMotivoEntrega] = useState<string>('');
   const [procesandoAccion, setProcesandoAccion] = useState(false);
+
+  // K2: Almacén origen y ajuste por faltante al entregar despiece
+  const [almacenesDespiece, setAlmacenesDespiece] = useState<AlmacenItem[]>([]);
+  const [almacenEntregaId, setAlmacenEntregaId] = useState<string>('');
+  const [faltantesEntrega, setFaltantesEntrega] = useState<FaltanteValeItem[] | null>(null);
+  const [motivoAjusteEntrega, setMotivoAjusteEntrega] = useState<string>('');
+  const [errorEntregaModal, setErrorEntregaModal] = useState<string | null>(null);
 
   // Modal anular
   const [modalAnularOpen, setModalAnularOpen] = useState(false);
@@ -292,16 +304,36 @@ export function ChecklistDespiecePanel({
     setTipoEntrega(tipo);
     setCantEntrega(tipo === 'entrega' ? Number(linea.cantidad_pendiente) : 1);
     setMotivoEntrega('');
+    setFaltantesEntrega(null);
+    setMotivoAjusteEntrega('');
+    setErrorEntregaModal(null);
     setModalEntregaOpen(true);
+    if (almacenesDespiece.length === 0) {
+      import('../../utils/supabase/client').then(async ({ supabase: supa }) => {
+        try {
+          const lista = (await fetchAlmacenesApi(supa)).filter((a) => a.activo);
+          setAlmacenesDespiece(lista);
+          const defAlm = lista.find((a) => a.tipo === 'produccion') || lista.find((a) => a.es_principal) || lista[0];
+          if (defAlm) setAlmacenEntregaId((prev) => prev || defAlm.id);
+        } catch (err) {
+          console.warn('[ChecklistDespiecePanel] No se pudieron cargar almacenes:', err);
+        }
+      });
+    }
   };
 
-  const handleConfirmarEntrega = async () => {
+  const handleConfirmarEntrega = async (ajustarFaltante = false) => {
     if (!lineaSeleccionada || !orden) return;
     if (tipoEntrega === 'reposicion' && !motivoEntrega.trim()) {
-      alert('El motivo de reposición es obligatorio');
+      setErrorEntregaModal('El motivo de reposición es obligatorio');
+      return;
+    }
+    if (ajustarFaltante && !motivoAjusteEntrega.trim()) {
+      setErrorEntregaModal('El motivo del ajuste por faltante es obligatorio');
       return;
     }
 
+    setErrorEntregaModal(null);
     setProcesandoAccion(true);
     try {
       const { supabase: supa } = await import('../../utils/supabase/client');
@@ -326,19 +358,29 @@ export function ChecklistDespiecePanel({
           operario_id: operarioId || null,
           operario_nombre: nombreOp,
           motivo: motivoEntrega.trim() || null,
+          almacen_id: almacenEntregaId || null,
+          ajustar_faltante: ajustarFaltante,
+          motivo_ajuste: ajustarFaltante ? motivoAjusteEntrega.trim() : null,
         }),
       });
 
       if (!res.ok) {
         const errJson = await res.json().catch(() => ({}));
+        if (res.status === 409 && errJson.codigo === 'existencia_insuficiente') {
+          setFaltantesEntrega(Array.isArray(errJson.faltantes) ? errJson.faltantes : []);
+          setErrorEntregaModal(errJson.error || 'Existencia insuficiente en el almacén seleccionado.');
+          return;
+        }
         throw new Error(errJson.error || 'Error al registrar entrega');
       }
 
       setModalEntregaOpen(false);
+      setFaltantesEntrega(null);
+      setMotivoAjusteEntrega('');
       await cargarDatosDespiece(equipoFiltro);
       onActualizado?.();
     } catch (err: any) {
-      alert(err.message || 'Error al entregar');
+      setErrorEntregaModal(err.message || 'Error al entregar');
     } finally {
       setProcesandoAccion(false);
     }
@@ -1147,10 +1189,10 @@ export function ChecklistDespiecePanel({
                                         <Badge
                                           variant="outline"
                                           className="text-[9px] px-1.5 py-0 border-border text-muted-foreground bg-muted/40"
-                                          title="Existencia registrada en Inventario (solo lectura; las entregas de despiece no descuentan inventario)"
+                                          title="Existencia registrada en Inventario (se descuenta al entregar mediante vale de salida)"
                                         >
                                           Existencia registrada: {formatearCantidadStock(stockInfo.stock_actual)}{' '}
-                                          {stockInfo.unidad || l.unidad || 'pz'} · no descuenta entregas
+                                          {stockInfo.unidad || l.unidad || 'pz'}
                                         </Badge>
                                       );
                                     })()}
@@ -1352,6 +1394,30 @@ export function ChecklistDespiecePanel({
               </div>
 
               <div className="space-y-1.5">
+                <Label>Almacén de salida</Label>
+                <select
+                  aria-label="Almacén de salida"
+                  className="w-full h-9 rounded-md border border-border bg-background px-3 text-sm text-foreground"
+                  value={almacenEntregaId}
+                  onChange={(e) => {
+                    setAlmacenEntregaId(e.target.value);
+                    setFaltantesEntrega(null);
+                    setErrorEntregaModal(null);
+                  }}
+                >
+                  {almacenesDespiece.length === 0 ? (
+                    <option value="">Producción (por defecto)</option>
+                  ) : (
+                    almacenesDespiece.map((a) => (
+                      <option key={a.id} value={a.id}>
+                        {a.nombre}
+                      </option>
+                    ))
+                  )}
+                </select>
+              </div>
+
+              <div className="space-y-1.5">
                 <Label>
                   Motivo {tipoEntrega === 'reposicion' ? '(Obligatorio)' : '(Opcional)'}
                 </Label>
@@ -1366,19 +1432,60 @@ export function ChecklistDespiecePanel({
                   className="border-border"
                 />
               </div>
+
+              {faltantesEntrega !== null && (
+                <div role="alert" className="p-3 rounded-md border border-amber-500/40 bg-amber-500/10 space-y-2 text-xs">
+                  <div className="font-semibold text-amber-400">
+                    Existencia insuficiente en el almacén seleccionado
+                  </div>
+                  {faltantesEntrega.map((f) => (
+                    <div key={f.producto_id} className="flex justify-between gap-2 text-foreground">
+                      <span className="truncate">{f.producto_nombre}</span>
+                      <span className="font-mono text-amber-400 shrink-0">
+                        Disp: {formatearCantidadStock(f.disponible)} · Falta: +{formatearCantidadStock(f.faltante)}
+                      </span>
+                    </div>
+                  ))}
+                  <div className="space-y-1 pt-1">
+                    <Label className="text-xs">Motivo del ajuste por faltante (Obligatorio)</Label>
+                    <Input
+                      placeholder="Ej. Material físico en piso pendiente de captura..."
+                      value={motivoAjusteEntrega}
+                      onChange={(e) => setMotivoAjusteEntrega(e.target.value)}
+                      className="bg-background"
+                    />
+                  </div>
+                </div>
+              )}
+
+              {errorEntregaModal && faltantesEntrega === null && (
+                <div role="alert" className="p-2.5 rounded-md border border-destructive/40 bg-destructive/10 text-xs text-destructive">
+                  {errorEntregaModal}
+                </div>
+              )}
             </div>
 
             <DialogFooter>
               <Button variant="outline" onClick={() => setModalEntregaOpen(false)}>
                 Cancelar
               </Button>
-              <Button
-                onClick={handleConfirmarEntrega}
-                disabled={procesandoAccion}
-                className={tipoEntrega === 'entrega' ? 'bg-primary text-primary-foreground' : 'bg-destructive text-destructive-foreground'}
-              >
-                {procesandoAccion ? 'Registrando...' : 'Confirmar Entrega'}
-              </Button>
+              {faltantesEntrega !== null ? (
+                <Button
+                  onClick={() => handleConfirmarEntrega(true)}
+                  disabled={procesandoAccion || !motivoAjusteEntrega.trim()}
+                  className="bg-amber-500 text-black hover:bg-amber-400"
+                >
+                  {procesandoAccion ? 'Ajustando...' : 'Ajustar y entregar'}
+                </Button>
+              ) : (
+                <Button
+                  onClick={() => handleConfirmarEntrega(false)}
+                  disabled={procesandoAccion}
+                  className={tipoEntrega === 'entrega' ? 'bg-primary text-primary-foreground' : 'bg-destructive text-destructive-foreground'}
+                >
+                  {procesandoAccion ? 'Registrando...' : 'Confirmar Entrega'}
+                </Button>
+              )}
             </DialogFooter>
           </DialogContent>
         </Dialog>
