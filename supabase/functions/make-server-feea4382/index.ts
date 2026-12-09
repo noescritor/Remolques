@@ -63,6 +63,13 @@ import {
   registrarMovimientoManualMotor,
 } from "./motor/almacenes.ts";
 import {
+  listarValesAlmacenMotor,
+  registrarValeAlmacenMotor,
+  cancelarValeAlmacenMotor,
+  mapearErrorVales,
+  extraerFaltantesDeDetalle,
+} from "./motor/vales.ts";
+import {
   obtenerMatrizProduccion,
   obtenerPorEntrarMotor,
   cambiarEtapaOrdenMotor,
@@ -4152,6 +4159,67 @@ app.get("/inventario/existencias", async (c) => {
   }
 });
 
+app.get("/vales-almacen", async (c) => {
+  try {
+    const supabase = (c as any).get("supabase") as any;
+    void supabase;
+    const adminClient = getServiceClient();
+    const orgId = c.get("organizacionId") as string;
+    const data = await listarValesAlmacenMotor(adminClient, orgId, {
+      tipo: c.req.query("tipo") || undefined,
+      estado: c.req.query("estado") || undefined,
+      orden_trabajo_id: c.req.query("orden_trabajo_id") || undefined,
+      almacen_id: c.req.query("almacen_id") || undefined,
+    });
+    return c.json(data);
+  } catch (error: any) {
+    const mapped = mapearErrorVales(error);
+    return c.json(
+      { error: mapped.message, codigo: mapped.codigo, ...(mapped.faltantes ? { faltantes: mapped.faltantes } : {}) },
+      mapped.status as any,
+    );
+  }
+});
+
+app.post("/vales-almacen", async (c) => {
+  try {
+    const supabase = (c as any).get("supabase") as any;
+    void supabase;
+    const adminClient = getServiceClient();
+    const orgId = c.get("organizacionId") as string;
+    const user = c.get("user") as any;
+    const body = await c.req.json().catch(() => ({}));
+    const data = await registrarValeAlmacenMotor(adminClient, orgId, user?.id || null, body);
+    return c.json(data, 200);
+  } catch (error: any) {
+    const mapped = mapearErrorVales(error);
+    return c.json(
+      { error: mapped.message, codigo: mapped.codigo, ...(mapped.faltantes ? { faltantes: mapped.faltantes } : {}) },
+      mapped.status as any,
+    );
+  }
+});
+
+app.post("/vales-almacen/:id/cancelar", async (c) => {
+  try {
+    const supabase = (c as any).get("supabase") as any;
+    void supabase;
+    const adminClient = getServiceClient();
+    const orgId = c.get("organizacionId") as string;
+    const user = c.get("user") as any;
+    const valeId = c.req.param("id");
+    const body = await c.req.json().catch(() => ({}));
+    const data = await cancelarValeAlmacenMotor(adminClient, orgId, user?.id || null, valeId, body?.motivo);
+    return c.json(data, 200);
+  } catch (error: any) {
+    const mapped = mapearErrorVales(error);
+    return c.json(
+      { error: mapped.message, codigo: mapped.codigo, ...(mapped.faltantes ? { faltantes: mapped.faltantes } : {}) },
+      mapped.status as any,
+    );
+  }
+});
+
 app.get("/inventario/movimientos", async (c) => {
   try {
     const supabase = (c as any).get("supabase") as any;
@@ -4477,17 +4545,34 @@ function manejarErrorDespiece(c: any, error: any) {
       conceptos: (error as any).conceptos || [],
     }, 409);
   }
+  if (msg.includes("existencia_insuficiente")) {
+    const limpio = msg.split(":").slice(1).join(":").trim() || msg;
+    const faltantes = extraerFaltantesDeDetalle((error as any)?.details);
+    return c.json({
+      error: limpio,
+      codigo: "existencia_insuficiente",
+      ...(faltantes ? { faltantes } : {}),
+    }, 409);
+  }
+  if (msg.includes("sin_permiso_vales")) {
+    const limpio = msg.split(":").slice(1).join(":").trim() || msg;
+    return c.json({ error: limpio, codigo: "sin_permiso_vales" }, 403);
+  }
   if (
     msg.includes("excede_requerido") ||
     msg.includes("excede_entregado") ||
     msg.includes("linea_con_historial") ||
-    msg.includes("orden_cancelada")
+    msg.includes("orden_cancelada") ||
+    msg.includes("almacen_inactivo") ||
+    msg.includes("vale_ya_cancelado")
   ) {
     const limpio = msg.split(":").slice(1).join(":").trim() || msg;
     return c.json({ error: limpio, codigo: msg.split(":")[0].trim() }, 409);
   }
   if (
     msg.includes("motivo_requerido") ||
+    msg.includes("motivo_ajuste_requerido") ||
+    msg.includes("almacen_invalido") ||
     msg.includes("cantidad_invalida") ||
     msg.includes("tipo_invalido") ||
     msg.includes("descripcion_requerida") ||
@@ -4504,7 +4589,8 @@ function manejarErrorDespiece(c: any, error: any) {
     msg.includes("linea_no_encontrada") ||
     msg.includes("ot_no_encontrada") ||
     msg.includes("fase_no_encontrada") ||
-    msg.includes("entrega_no_encontrada")
+    msg.includes("entrega_no_encontrada") ||
+    msg.includes("almacen_no_encontrado")
   ) {
     const limpio = msg.split(":").slice(1).join(":").trim() || msg;
     return c.json({ error: limpio, codigo: msg.split(":")[0].trim() }, 404);
@@ -4593,6 +4679,9 @@ app.post("/ordenes-trabajo/:id/despiece/entregar", async (c) => {
       operarioNombre: body.operario_nombre || null,
       motivo: body.motivo || null,
       usuarioId: user?.id || null,
+      almacenId: body.almacen_id || null,
+      ajustarFaltante: Boolean(body.ajustar_faltante),
+      motivoAjuste: body.motivo_ajuste || null,
     });
     return c.json(data);
   } catch (error: any) {
