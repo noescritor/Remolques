@@ -4687,7 +4687,7 @@ app.post("/ordenes-trabajo/:id/despiece/entregar", async (c) => {
       motivo: body.motivo || null,
       usuarioId: user?.id || null,
       almacenId: body.almacen_id || null,
-      ajustarFaltante: Boolean(body.ajustar_faltante),
+      ajustarFaltante: body.ajustar_faltante === true,
       motivoAjuste: body.motivo_ajuste || null,
     });
     return c.json(data);
@@ -4721,7 +4721,7 @@ app.post("/ordenes-trabajo/:id/despiece/entregar-fase", async (c) => {
       operarioNombre: body.operario_nombre || null,
       usuarioId: user?.id || null,
       almacenId: body.almacen_id || null,
-      ajustarFaltante: Boolean(body.ajustar_faltante),
+      ajustarFaltante: body.ajustar_faltante === true,
       motivoAjuste: body.motivo_ajuste || null,
     });
     return c.json(data);

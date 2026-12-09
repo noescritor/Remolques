@@ -515,6 +515,39 @@ Deno.test("K2 R2 B4: /despiece/entregar con ajustar_faltante=true exige permiso 
   });
 });
 
+Deno.test("K2 R2 B4 (Claude): ajustar_faltante no booleano no brinca el permiso ni ajusta", async () => {
+  // Usuario sin área manda "true" / 1: no debe llegar a la RPC con p_ajustar_faltante=true
+  for (const valor of ["true", 1, "1"]) {
+    await conMockK2({ rol: "usuario", areaOperativa: null }, async ({ rpcCalls }) => {
+      const r1 = await app.request(`/ordenes-trabajo/${ORD_1}/despiece/entregar`, {
+        method: "POST",
+        headers: HEADERS,
+        body: JSON.stringify({
+          linea_id: LINEA_DESP,
+          cantidad: 2,
+          almacen_id: ALM_PROD,
+          ajustar_faltante: valor,
+          motivo_ajuste: "Intento con texto",
+        }),
+      });
+      await r1.body?.cancel();
+      const r2 = await app.request(`/ordenes-trabajo/${ORD_1}/despiece/entregar-fase`, {
+        method: "POST",
+        headers: HEADERS,
+        body: JSON.stringify({
+          fase_clave: "paso_1",
+          almacen_id: ALM_PROD,
+          ajustar_faltante: valor,
+          motivo_ajuste: "Intento con texto",
+        }),
+      });
+      await r2.body?.cancel();
+      const conAjuste = rpcCalls.filter((c: any) => c.body?.p_ajustar_faltante === true);
+      assertEquals(conAjuste.length, 0, `ajustar_faltante=${JSON.stringify(valor)} llegó a la RPC como true`);
+    });
+  }
+});
+
 Deno.test("K2 R2 B2+B3+B4: /despiece/entregar-fase pasa params, mapea faltantes y exige permiso al ajustar", async () => {
   // Usuario sin área + ajustar_faltante=true -> 403 sin llamar RPC
   await conMockK2({ rol: "usuario", areaOperativa: null }, async ({ rpcCalls }) => {
