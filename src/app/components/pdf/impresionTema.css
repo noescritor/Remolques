@@ -1,0 +1,304 @@
+/*
+ * Tema de impresión HTML (window.print) — Moodboard Kit 3.0, variante Light (papel blanco).
+ * Mismos tokens que pdfTema.tsx (reportes @react-pdf): DM Sans para texto, DM Mono para cifras,
+ * fechas, folios y etiquetas (siempre en MAYÚSCULAS), texto #1F1F1F (nunca negro puro),
+ * bordes rgba(0,0,0,0.08), sin gradientes ni sombras, acentos pastel solo como tinte/barra
+ * (el texto de acento usa su "ink").
+ *
+ * Uso: envolver la hoja en <div class="imp-hoja"> y montar <EstilosImpresion /> (o, en una
+ * ventana nueva, abrirVentanaImpresion) para que el CSS viaje con la impresión.
+ */
+
+@page {
+  size: letter;
+  margin: 12mm;
+}
+
+.imp-hoja {
+  font-family: 'DM Sans', 'Helvetica Neue', Arial, sans-serif;
+  font-size: 10.5px;
+  line-height: 1.3;
+  color: #1f1f1f;
+  background: #ffffff;
+  -webkit-print-color-adjust: exact;
+  print-color-adjust: exact;
+}
+.imp-hoja *,
+.imp-hoja *::before,
+.imp-hoja *::after {
+  box-sizing: border-box;
+}
+.imp-hoja p,
+.imp-hoja h1,
+.imp-hoja h2,
+.imp-hoja h3 {
+  margin: 0;
+}
+
+/* ── Encabezado ── */
+.imp-encabezado {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-end;
+  gap: 16px;
+  padding-bottom: 10px;
+  margin-bottom: 12px;
+  border-bottom: 0.75pt solid rgba(0, 0, 0, 0.14);
+}
+.imp-encabezado-izq {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+.imp-encabezado-der {
+  flex: 0 0 auto;
+  text-align: right;
+}
+.imp-logo {
+  display: block;
+  height: 20px;
+  width: auto;
+  margin-bottom: 9px;
+}
+.imp-titulo {
+  font-size: 15px;
+  font-weight: 700;
+  letter-spacing: -0.01em;
+}
+.imp-subtitulo {
+  margin-top: 3px;
+  font-size: 10px;
+  color: #666666;
+}
+.imp-meta-fila {
+  margin-top: 2.5px;
+  white-space: nowrap;
+}
+.imp-meta-valor {
+  font-family: 'DM Mono', 'Courier New', monospace;
+  font-size: 9.5px;
+  margin-left: 6px;
+  text-transform: uppercase;
+}
+
+/* ── Etiquetas y cifras (DM Mono, MAYÚSCULAS) ── */
+.imp-etiqueta {
+  font-family: 'DM Mono', 'Courier New', monospace;
+  font-size: 8px;
+  font-weight: 400;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: rgba(0, 0, 0, 0.4);
+}
+.imp-mono {
+  font-family: 'DM Mono', 'Courier New', monospace;
+}
+.imp-num {
+  font-family: 'DM Mono', 'Courier New', monospace;
+  text-align: right;
+  white-space: nowrap;
+}
+.imp-sec {
+  color: #666666;
+}
+.imp-muted {
+  color: rgba(0, 0, 0, 0.4);
+}
+.imp-fuerte {
+  font-weight: 700;
+}
+.imp-centro {
+  text-align: center;
+}
+
+/* ── Secciones ── */
+.imp-seccion {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  margin: 14px 0 5px;
+  padding-bottom: 4px;
+  border-bottom: 0.75pt solid #1f1f1f;
+  font-size: 11px;
+  font-weight: 700;
+  break-after: avoid;
+  page-break-after: avoid;
+}
+.imp-banda {
+  padding: 4px 6px;
+  font-family: 'DM Mono', 'Courier New', monospace;
+  font-size: 8px;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: #59508c;
+  background: #f7f6ff;
+  border-left: 2.5pt solid #a191ff;
+  break-after: avoid;
+  page-break-after: avoid;
+}
+
+/* ── Tablas ── */
+.imp-tabla {
+  width: 100%;
+  border-collapse: collapse;
+}
+.imp-tabla thead {
+  display: table-header-group;
+}
+.imp-tabla tfoot {
+  display: table-footer-group;
+}
+.imp-tabla tr {
+  break-inside: avoid;
+  page-break-inside: avoid;
+}
+.imp-tabla th {
+  padding: 4px 5px;
+  font-family: 'DM Mono', 'Courier New', monospace;
+  font-size: 7.5px;
+  font-weight: 400;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  text-align: left;
+  vertical-align: bottom;
+  color: #666666;
+  background: #fafafa;
+  border-bottom: 0.75pt solid rgba(0, 0, 0, 0.14);
+}
+.imp-tabla td {
+  padding: 4px 5px;
+  vertical-align: middle;
+  border-bottom: 0.5pt solid rgba(0, 0, 0, 0.08);
+}
+.imp-tabla .imp-grupo td {
+  padding: 4px 5px;
+  font-family: 'DM Mono', 'Courier New', monospace;
+  font-size: 8px;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  color: #1f1f1f;
+  background: #fafafa;
+  border-bottom: 0.5pt solid rgba(0, 0, 0, 0.14);
+  break-after: avoid;
+  page-break-after: avoid;
+}
+.imp-tabla .imp-total td,
+.imp-tabla tfoot td {
+  background: #fafafa;
+  border-top: 0.75pt solid #1f1f1f;
+  font-weight: 500;
+}
+/* La alineación de celda pesa más que la de th/td genérica */
+.imp-tabla th.imp-num,
+.imp-tabla td.imp-num {
+  text-align: right;
+}
+.imp-tabla th.imp-centro,
+.imp-tabla td.imp-centro {
+  text-align: center;
+}
+/* Formatos que se llenan a mano: rejilla visible */
+.imp-tabla.imp-rejilla th,
+.imp-tabla.imp-rejilla td {
+  border: 0.5pt solid rgba(0, 0, 0, 0.22);
+}
+.imp-tabla.imp-rejilla th {
+  border-bottom: 0.75pt solid rgba(0, 0, 0, 0.4);
+}
+/* Tabla de datos clave/valor: la primera celda de cada par es la etiqueta */
+.imp-tabla td.imp-et {
+  font-family: 'DM Mono', 'Courier New', monospace;
+  font-size: 8px;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  color: #666666;
+  background: #fafafa;
+}
+
+/* ── Piezas ── */
+.imp-pastilla {
+  display: inline-block;
+  padding: 1px 6px;
+  border-radius: 8px;
+  font-family: 'DM Mono', 'Courier New', monospace;
+  font-size: 7.5px;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: #666666;
+  background: #f0f0f0;
+}
+.imp-pastilla--azul { color: #506f8c; background: #deefff; }
+.imp-pastilla--verde { color: #508c61; background: #deffe9; }
+.imp-pastilla--amarillo { color: #8c7450; background: #fff2de; }
+.imp-pastilla--rojo { color: #8c5057; background: #ffdee2; }
+.imp-pastilla--violeta { color: #59508c; background: #e3deff; }
+
+.imp-leyenda {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 24px;
+  padding: 5px 8px;
+  margin-bottom: 8px;
+  font-family: 'DM Mono', 'Courier New', monospace;
+  font-size: 8px;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  background: #f7f6ff;
+  border: 0.5pt solid #e3deff;
+  border-left: 2.5pt solid #a191ff;
+}
+.imp-aviso {
+  padding: 6px 8px;
+  border: 0.5pt solid rgba(0, 0, 0, 0.08);
+  border-left: 2.5pt solid #ffd391;
+  background: #fffbf6;
+  color: #8c7450;
+}
+.imp-nota {
+  padding: 6px 8px;
+  border: 0.5pt solid rgba(0, 0, 0, 0.08);
+  border-radius: 3px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+/* ── Firmas ── */
+.imp-firmas {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 32px;
+  margin-top: 36px;
+  break-inside: avoid;
+  page-break-inside: avoid;
+}
+.imp-firma {
+  padding-top: 4px;
+  text-align: center;
+  border-top: 0.75pt solid #1f1f1f;
+  font-family: 'DM Mono', 'Courier New', monospace;
+  font-size: 8px;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+}
+
+/* ── Pie ── */
+.imp-pie {
+  margin-top: 16px;
+  padding-top: 5px;
+  border-top: 0.5pt solid rgba(0, 0, 0, 0.08);
+  font-size: 8.5px;
+  color: rgba(0, 0, 0, 0.4);
+}
+
+@media print {
+  /* globals.css oculta todo el body al imprimir (body * { visibility: hidden }); la hoja del tema siempre se ve */
+  .imp-hoja,
+  .imp-hoja * {
+    visibility: visible !important;
+  }
+  .imp-no-imprimir {
+    display: none !important;
+  }
+  .imp-hoja {
+    box-shadow: none !important;
+  }
+}

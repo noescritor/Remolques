@@ -1,3 +1,5 @@
+import { abrirVentanaImpresion } from '../pdf/impresionTema';
+import { construirValeEntregaHtml } from './valeEntregaHtml';
 import React, { useState, useEffect, useMemo } from 'react';
 import { OrdenTrabajo } from '../../types';
 import { Button } from '../ui/button';
@@ -616,103 +618,16 @@ export function ChecklistDespiecePanel({
     URL.revokeObjectURL(url);
   };
 
-  const esc = (str: any): string => {
-    if (str === null || str === undefined) return '';
-    return String(str)
-      .replace(/&/g, '&amp;')
-      .replace(/</g, '&lt;')
-      .replace(/>/g, '&gt;')
-      .replace(/"/g, '&quot;')
-      .replace(/'/g, '&#039;');
-  };
-
   const handleImprimirVale = (faseClaveFiltro?: string) => {
     if (!orden || !datos) return;
-    const printWindow = window.open('', '_blank');
-    if (!printWindow) {
-      window.print();
-      return;
-    }
-    const clienteNombre = orden?.cliente?.nombre_razon_social || (orden?.cliente as any)?.nombre || orden?.etiqueta || (orden?.origen === 'manual' ? 'Inventario' : '-');
-    const lineasFiltradas = (datos.lineas || []).filter(
-      (l: any) => !faseClaveFiltro || l.fase_clave === faseClaveFiltro
-    );
-    const nombreFaseFiltro = faseClaveFiltro
-      ? lineasFiltradas[0]?.fase_nombre || faseClaveFiltro
-      : '';
-    const faseTitulo = faseClaveFiltro ? ` — Fase: ${nombreFaseFiltro}` : '';
-
-    const html = `
-      <!DOCTYPE html>
-      <html>
-      <head>
-        <title>Vale de Entrega - Despiece OT ${esc(orden.nomenclatura_id || orden.id)}${esc(faseTitulo)}</title>
-        <style>
-          body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; font-size: 11px; margin: 20px; color: #111; }
-          h1 { font-size: 16px; margin-bottom: 4px; text-transform: uppercase; }
-          .meta { margin-bottom: 12px; border-bottom: 1px solid #ccc; padding-bottom: 8px; font-size: 10px; }
-          .meta p { margin: 2px 0; }
-          table { width: 100%; border-collapse: collapse; margin-top: 8px; font-size: 10px; }
-          th, td { border: 1px solid #ddd; padding: 4px 6px; text-align: left; }
-          th { background: #f4f4f5; text-transform: uppercase; font-weight: 600; }
-          .text-right { text-align: right; }
-          .firmas { margin-top: 36px; display: flex; justify-content: space-between; }
-          .firma-box { width: 45%; border-top: 1px solid #000; text-align: center; padding-top: 4px; font-size: 10px; }
-        </style>
-      </head>
-      <body>
-        <h1>Vale de Entrega de Materiales y Checklist${esc(faseTitulo)}</h1>
-        <div class="meta">
-          <p><strong>Orden de Trabajo:</strong> ${esc(orden.nomenclatura_id || orden.id)} | <strong>NIV:</strong> ${esc(orden.niv || 'N/A')}</p>
-          <p><strong>Modelo:</strong> ${esc(resolverModeloChecklist(orden))} | <strong>Cliente:</strong> ${esc(clienteNombre)}</p>
-          <p><strong>Fecha Impresión:</strong> ${esc(new Date().toLocaleDateString('es-MX'))} ${esc(new Date().toLocaleTimeString('es-MX'))}</p>
-          <p><strong>Partidas:</strong> ${lineasFiltradas.length} | <strong>Avance Global:</strong> ${metricas.porcentaje_avance}% (${metricas.total_piezas_entregadas} de ${metricas.total_piezas_requeridas} pz)</p>
-        </div>
-        <table>
-          <thead>
-            <tr>
-              <th>Fase</th>
-              <th>Descripción</th>
-              <th class="text-right">Req.</th>
-              <th class="text-right">Entregado</th>
-              <th class="text-right">Pendiente</th>
-              <th>Estado</th>
-              <th>Recibió</th>
-              <th>Fase del equipo</th>
-            </tr>
-          </thead>
-          <tbody>
-            ${lineasFiltradas.map((l: any) => {
-              const idLin = l.linea_id || l.id;
-              const entLinea = (datos?.entregas || []).find((e: any) => e.linea_id === idLin && !e.anulada);
-              const faseEquipoPrint = entLinea?.fase_produccion_nombre || entLinea?.fase_produccion?.nombre || '—';
-              return `
-              <tr>
-                <td>${esc(l.fase_nombre || l.fase_clave)}</td>
-                <td>${esc(l.descripcion)}</td>
-                <td class="text-right">${esc(l.cantidad_requerida)} ${esc(l.unidad || 'pz')}</td>
-                <td class="text-right">${esc(l.cantidad_entregada)}</td>
-                <td class="text-right">${esc(l.cantidad_pendiente)}</td>
-                <td>${esc(l.estado_entrega)}</td>
-                <td>${l.ultima_entrega ? `${esc(l.ultima_entrega.operario_nombre)} (${esc(l.ultima_entrega.fecha)})` : '-'}</td>
-                <td>${esc(faseEquipoPrint)}</td>
-              </tr>
-            `;
-            }).join('')}
-          </tbody>
-        </table>
-        <div class="firmas">
-          <div class="firma-box">Entrega (Almacén de Planta)</div>
-          <div class="firma-box">Recibe (Línea de Ensamble)</div>
-        </div>
-        <script>
-          window.onload = function() { window.print(); };
-        </script>
-      </body>
-      </html>
-    `;
-    printWindow.document.write(html);
-    printWindow.document.close();
+    const { titulo, cuerpoHtml } = construirValeEntregaHtml({
+      orden,
+      datos,
+      metricas,
+      modelo: resolverModeloChecklist(orden),
+      faseClaveFiltro,
+    });
+    if (!abrirVentanaImpresion({ titulo, cuerpoHtml })) window.print();
   };
 
   const toggleFase = (clave: string) => {

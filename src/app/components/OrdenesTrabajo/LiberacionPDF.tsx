@@ -1,5 +1,6 @@
 import React from 'react';
 import { OrdenTrabajo } from '../../types';
+import { EstilosImpresion, LogoLeolcaImpresion } from '../pdf/impresionTema';
 
 interface LiberacionPDFProps {
   ordenes: OrdenTrabajo[];
@@ -12,69 +13,64 @@ export function LiberacionPDF({ ordenes }: LiberacionPDFProps) {
   const today = new Date().toLocaleDateString('es-MX', { year: 'numeric', month: 'long', day: 'numeric' });
 
   return (
-    <div className="bg-white text-black p-10 max-w-4xl mx-auto text-sm print:p-0 print:max-w-none font-sans">
-      <div className="flex justify-between items-start border-b-4 border-blue-900 pb-4 mb-8">
-        <div>
-          <h1 className="text-2xl font-black tracking-widest">LEOLCA</h1>
-          <p className="text-xs font-bold mt-1">GRUPO INDUSTRIAL</p>
+    <div className="imp-hoja" style={{ maxWidth: 896, margin: '0 auto', padding: 24, fontSize: 12 }}>
+      <EstilosImpresion />
+      <div className="imp-encabezado">
+        <div className="imp-encabezado-izq">
+          <LogoLeolcaImpresion />
+          <p className="imp-etiqueta">GRUPO INDUSTRIAL</p>
         </div>
-        <div className="text-right text-xs">
-          <p className="font-bold">REMOLQUES "LEOLCA"</p>
-          <p>FABRICACIÓN DE REMOLQUES</p>
-          <p>San Miguel Ayotla, Ahuazotepec, Puebla</p>
-          <p>armadora_leolca@gmail.com</p>
+        <div className="imp-encabezado-der" style={{ fontSize: 10 }}>
+          <p className="imp-fuerte">REMOLQUES "LEOLCA"</p>
+          <p className="imp-sec">FABRICACIÓN DE REMOLQUES</p>
+          <p className="imp-sec">San Miguel Ayotla, Ahuazotepec, Puebla</p>
+          <p className="imp-sec">armadora_leolca@gmail.com</p>
         </div>
       </div>
 
-      <div className="text-right mb-12">
+      <div style={{ textAlign: 'right', marginBottom: 32 }}>
         <p>San Miguel Ayotla, Ahuazotepec, Puebla a {today}</p>
       </div>
 
-      <div className="mb-8 text-justify leading-relaxed">
+      <div style={{ marginBottom: 24, textAlign: 'justify', lineHeight: 1.6 }}>
         El C. <strong>{clienteNombre}</strong> recibe de <strong>ARMADORA LEOLCA S.A. DE C.V.</strong> las siguientes unidades:
       </div>
 
-      <div className="space-y-8">
-        {ordenes.map((orden, idx) => {
+      <div style={{ display: 'flex', flexDirection: 'column', gap: 24 }}>
+        {ordenes.map((orden) => {
           const caracteristicas = orden.caracteristicas || {};
           return (
-            <table key={orden.id} className="w-full text-left border-collapse border border-black">
+            <table key={orden.id} className="imp-tabla imp-rejilla" style={{ breakInside: 'avoid', pageBreakInside: 'avoid' }}>
               <tbody>
-                <tr className="border-b border-black">
-                  <td className="w-1/3 p-2 font-bold border-r border-black bg-gray-100">SEMI-REMOLQUE TIPO:</td>
-                  <td className="p-2 uppercase">{caracteristicas.descripcion_corta || 'REMOLQUE'}</td>
-                </tr>
-                <tr className="border-b border-black">
-                  <td className="w-1/3 p-2 font-bold border-r border-black bg-gray-100">NÚMERO DE IDENTIFICACIÓN VEHICULAR:</td>
-                  <td className="p-2 font-mono uppercase">{orden.niv || 'PENDIENTE'}</td>
-                </tr>
-                <tr className="border-b border-black">
-                  <td className="w-1/3 p-2 font-bold border-r border-black bg-gray-100">MODELO:</td>
-                  <td className="p-2">{orden.modelo || 'N/A'}</td>
-                </tr>
-                <tr className="border-b border-black">
-                  <td className="w-1/3 p-2 font-bold border-r border-black bg-gray-100">COLOR:</td>
-                  <td className="p-2 uppercase">{caracteristicas.color || 'N/A'}</td>
+                <tr>
+                  <td className="imp-et" style={{ width: '34%' }}>SEMI-REMOLQUE TIPO:</td>
+                  <td style={{ textTransform: 'uppercase' }}>{caracteristicas.descripcion_corta || 'REMOLQUE'}</td>
                 </tr>
                 <tr>
-                  <td className="w-1/3 p-2 font-bold border-r border-black bg-gray-100">EJES:</td>
-                  <td className="p-2">{caracteristicas.ejes || 'N/A'}</td>
+                  <td className="imp-et">NÚMERO DE IDENTIFICACIÓN VEHICULAR:</td>
+                  <td className="imp-mono" style={{ textTransform: 'uppercase' }}>{orden.niv || 'PENDIENTE'}</td>
+                </tr>
+                <tr>
+                  <td className="imp-et">MODELO:</td>
+                  <td>{orden.modelo || 'N/A'}</td>
+                </tr>
+                <tr>
+                  <td className="imp-et">COLOR:</td>
+                  <td style={{ textTransform: 'uppercase' }}>{caracteristicas.color || 'N/A'}</td>
+                </tr>
+                <tr>
+                  <td className="imp-et">EJES:</td>
+                  <td>{caracteristicas.ejes || 'N/A'}</td>
                 </tr>
               </tbody>
             </table>
-          )
+          );
         })}
       </div>
 
-      <div className="mt-32 grid grid-cols-2 gap-16 text-center">
-        <div>
-          <div className="border-b border-black mb-2 mx-4"></div>
-          <p className="font-bold">NOMBRE Y FIRMA DE QUIEN RECIBE</p>
-        </div>
-        <div>
-          <div className="border-b border-black mb-2 mx-4"></div>
-          <p className="font-bold">ARMADORA LEOLCA S.A DE C.V</p>
-        </div>
+      <div className="imp-firmas" style={{ marginTop: 96, gap: 64 }}>
+        <div className="imp-firma">NOMBRE Y FIRMA DE QUIEN RECIBE</div>
+        <div className="imp-firma">ARMADORA LEOLCA S.A DE C.V</div>
       </div>
     </div>
   );

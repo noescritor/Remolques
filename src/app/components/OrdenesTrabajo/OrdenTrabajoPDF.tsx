@@ -1,9 +1,9 @@
 import React, { useState } from 'react';
 import { OrdenTrabajo } from '../../types';
-import { decidirLogoEncabezado } from '../../utils/logo';
 import { Button } from '../ui/button';
 import { RefreshCw, AlertCircle } from 'lucide-react';
 import { toast } from 'sonner';
+import { EstilosImpresion, LogoLeolcaImpresion } from '../pdf/impresionTema';
 
 interface OrdenTrabajoPDFProps {
   orden: OrdenTrabajo;
@@ -70,15 +70,12 @@ export function OrdenTrabajoPDF({ orden, ajustes, onRegenerarFicha }: OrdenTraba
   }
 
   const { cabecera, cantidad_texto, caracteristicas, accesorios_extra, nota } = ficha;
-  const decisionLogo = decidirLogoEncabezado(ajustes, 'claro');
+  const nombreEmpresa = ajustes?.nombre_empresa || 'Armadora LEOLCA S.A de C.V.';
 
   return (
-    <div className="bg-white text-black p-6 sm:p-8 max-w-[800px] mx-auto text-[11px] leading-tight print:p-0 print:max-w-none print:text-[10px] font-sans selection:bg-none print:m-0">
+    <div className="imp-hoja" style={{ maxWidth: 800, margin: '0 auto', padding: 24 }}>
+      <EstilosImpresion pagina="size: A4 portrait; margin: 10mm;" />
       <style>{`
-        @page {
-          size: A4 portrait;
-          margin: 8mm 10mm;
-        }
         @media print {
           body {
             -webkit-print-color-adjust: exact !important;
@@ -91,245 +88,126 @@ export function OrdenTrabajoPDF({ orden, ajustes, onRegenerarFicha }: OrdenTraba
       `}</style>
 
       {/* ENCABEZADO */}
-      <div className="border-b-2 border-black pb-2 mb-3">
-        <h1 className="text-center font-extrabold text-base sm:text-lg tracking-wide uppercase mb-3">
-          ORDEN DE TRABAJO PARA REMOLQUE
-        </h1>
-
-        <div className="flex justify-between items-start gap-4">
-          {/* Bloque Empresa */}
-          <div className="text-[10px] sm:text-[11px] space-y-0.5 max-w-[60%]">
-            <p className="font-bold uppercase tracking-wider text-black">
-              {ajustes?.nombre_empresa || 'Armadora LEOLCA S.A de C.V.'}
-            </p>
-            <p className="text-slate-700">
-              {ajustes?.direccion || 'Camino a San Antonio Buenavista, Localidad San Miguel Ayotla'}
-            </p>
-            <p className="text-slate-700">
-              {ajustes?.ciudad ? `${ajustes.ciudad}, ` : ''}
-              {ajustes?.estado ? `${ajustes.estado}, ` : 'Ahuazotepec, Puebla, '}
-              {ajustes?.codigo_postal || '73180'}
-            </p>
-            <p className="text-slate-700">
-              Tel: {ajustes?.telefono || '55-36-52-62-80'}
-            </p>
-            <p className="text-slate-700">
-              {ajustes?.email || 'leolcaarmadora100@gmail.com'}
-            </p>
+      <div className="imp-encabezado">
+        <div className="imp-encabezado-izq">
+          <LogoLeolcaImpresion />
+          <h1 className="imp-titulo">Orden de trabajo para remolque</h1>
+          <p className="imp-fuerte" style={{ marginTop: 6, fontSize: 10.5 }}>{nombreEmpresa}</p>
+          <p className="imp-sec" style={{ fontSize: 9.5 }}>
+            {ajustes?.direccion || 'Camino a San Antonio Buenavista, Localidad San Miguel Ayotla'}
+          </p>
+          <p className="imp-sec" style={{ fontSize: 9.5 }}>
+            {ajustes?.ciudad ? `${ajustes.ciudad}, ` : ''}
+            {ajustes?.estado ? `${ajustes.estado}, ` : 'Ahuazotepec, Puebla, '}
+            {ajustes?.codigo_postal || '73180'}
+          </p>
+          <p className="imp-sec" style={{ fontSize: 9.5 }}>
+            Tel: {ajustes?.telefono || '55-36-52-62-80'} · {ajustes?.email || 'leolcaarmadora100@gmail.com'}
+          </p>
+        </div>
+        <div className="imp-encabezado-der">
+          <div className="imp-meta-fila">
+            <span className="imp-etiqueta">ID</span>
+            <span className="imp-meta-valor">{orden.nomenclatura_id}</span>
           </div>
-
-          {/* Bloque Logo y Nomenclatura */}
-          <div className="text-right flex flex-col items-end">
-            {decisionLogo.url ? (
-              decisionLogo.usarContenedorNegro ? (
-                <div className="bg-black text-white px-3 py-1.5 rounded-lg inline-flex items-center justify-center mb-1">
-                  <img
-                    src={decisionLogo.url}
-                    alt="Logo"
-                    className="max-h-12 max-w-[150px] object-contain"
-                  />
-                </div>
-              ) : (
-                <img
-                  src={decisionLogo.url}
-                  alt="Logo"
-                  className="max-h-12 max-w-[150px] object-contain mb-1"
-                />
-              )
-            ) : (
-              <div className="text-right mb-1">
-                <span className="font-extrabold text-xs uppercase tracking-wider">
-                  {ajustes?.nombre_empresa || 'LEOLCA'}
-                </span>
-              </div>
-            )}
-            <div className="font-mono text-[10px] font-bold text-slate-800">
-              ID: {orden.nomenclatura_id}
+          {orden.niv && (
+            <div className="imp-meta-fila">
+              <span className="imp-etiqueta">NIV</span>
+              <span className="imp-meta-valor">{orden.niv}</span>
             </div>
-            {orden.niv && (
-              <div className="font-mono text-[9px] text-slate-600">
-                NIV: {orden.niv}
-              </div>
-            )}
-          </div>
+          )}
         </div>
       </div>
 
       {/* METADATOS GRID */}
-      <table className="w-full border-collapse border border-black mb-3 text-[10px] sm:text-[10.5px]">
+      <table className="imp-tabla imp-rejilla" style={{ marginBottom: 12 }}>
         <tbody>
-          {/* Fila 1 */}
-          <tr className="border-b border-black">
-            <td className="w-[18%] bg-slate-200/90 font-bold p-1 uppercase border-r border-black">
-              NOMBRE DE CLIENTE
-            </td>
-            <td className="w-[48%] p-1 font-semibold uppercase border-r border-black">
-              {cabecera.cliente || '\u00A0'}
-            </td>
-            <td className="w-[18%] bg-slate-200/90 font-bold p-1 uppercase border-r border-black">
-              NÚMERO DE PEDIDO
-            </td>
-            <td className="w-[16%] p-1 font-mono font-semibold">
-              {cabecera.numero_pedido || '\u00A0'}
-            </td>
-          </tr>
-
-          {/* Fila 2 */}
-          <tr className="border-b border-black">
-            <td className="bg-slate-200/90 font-bold p-1 uppercase border-r border-black">
-              TELÉFONO DEL CLIENTE
-            </td>
-            <td className="p-1 border-r border-black">
-              {cabecera.telefono || '\u00A0'}
-            </td>
-            <td className="bg-slate-200/90 font-bold p-1 uppercase border-r border-black">
-              CORREO ELECTRÓNICO
-            </td>
-            <td className="p-1">
-              {cabecera.correo || '\u00A0'}
-            </td>
-          </tr>
-
-          {/* Fila 3 */}
-          <tr className="border-b border-black">
-            <td className="bg-slate-200/90 font-bold p-1 uppercase border-r border-black">
-              NOMBRE DEL PROYECTO
-            </td>
-            <td className="p-1 font-semibold border-r border-black">
-              {cabecera.nombre_proyecto || '\u00A0'}
-            </td>
-            <td className="bg-slate-200/90 font-bold p-1 uppercase border-r border-black">
-              FECHA DEL PEDIDO
-            </td>
-            <td className="p-1 font-medium">
-              {cabecera.fecha_pedido || '\u00A0'}
-            </td>
-          </tr>
-
-          {/* Fila 4 */}
-          <tr className="border-b border-black">
-            <td className="bg-slate-200/90 font-bold p-1 uppercase border-r border-black">
-              PEDIDO RECIBIDO POR
-            </td>
-            <td className="p-1 border-r border-black">
-              {cabecera.pedido_recibido_por || '\u00A0'}
-            </td>
-            <td className="bg-slate-200/90 font-bold p-1 uppercase border-r border-black">
-              FECHA INICIO PREVISTA
-            </td>
-            <td className="p-1">
-              {cabecera.fecha_inicio_prevista || '\u00A0'}
-            </td>
-          </tr>
-
-          {/* Fila 5 */}
           <tr>
-            <td className="bg-slate-200/90 font-bold p-1 uppercase border-r border-black">
-              TRABAJO AUTORIZADO POR
-            </td>
-            <td className="p-1 border-r border-black">
-              {cabecera.trabajo_autorizado_por || '\u00A0'}
-            </td>
-            <td className="bg-slate-200/90 font-bold p-1 uppercase border-r border-black">
-              FINALIZACIÓN PREVISTA
-            </td>
-            <td className="p-1">
-              {cabecera.fecha_fin_prevista || '\u00A0'}
-            </td>
+            <td className="imp-et" style={{ width: '18%' }}>NOMBRE DE CLIENTE</td>
+            <td className="imp-fuerte" style={{ width: '48%', textTransform: 'uppercase' }}>{cabecera.cliente || '\u00A0'}</td>
+            <td className="imp-et" style={{ width: '18%' }}>NÚMERO DE PEDIDO</td>
+            <td className="imp-mono" style={{ width: '16%' }}>{cabecera.numero_pedido || '\u00A0'}</td>
+          </tr>
+          <tr>
+            <td className="imp-et">TELÉFONO DEL CLIENTE</td>
+            <td>{cabecera.telefono || '\u00A0'}</td>
+            <td className="imp-et">CORREO ELECTRÓNICO</td>
+            <td>{cabecera.correo || '\u00A0'}</td>
+          </tr>
+          <tr>
+            <td className="imp-et">NOMBRE DEL PROYECTO</td>
+            <td className="imp-fuerte">{cabecera.nombre_proyecto || '\u00A0'}</td>
+            <td className="imp-et">FECHA DEL PEDIDO</td>
+            <td className="imp-mono">{cabecera.fecha_pedido || '\u00A0'}</td>
+          </tr>
+          <tr>
+            <td className="imp-et">PEDIDO RECIBIDO POR</td>
+            <td>{cabecera.pedido_recibido_por || '\u00A0'}</td>
+            <td className="imp-et">FECHA INICIO PREVISTA</td>
+            <td className="imp-mono">{cabecera.fecha_inicio_prevista || '\u00A0'}</td>
+          </tr>
+          <tr>
+            <td className="imp-et">TRABAJO AUTORIZADO POR</td>
+            <td>{cabecera.trabajo_autorizado_por || '\u00A0'}</td>
+            <td className="imp-et">FINALIZACIÓN PREVISTA</td>
+            <td className="imp-mono">{cabecera.fecha_fin_prevista || '\u00A0'}</td>
           </tr>
         </tbody>
       </table>
 
       {/* BLOQUE DESCRIPCIÓN DEL TRABAJO */}
-      <div className="border border-black mb-3">
-        {/* Banda Principal */}
-        <div className="bg-slate-800 text-white font-extrabold text-center py-1 text-[11px] uppercase tracking-wider border-b border-black">
-          DESCRIPCIÓN DEL TRABAJO
-        </div>
+      <div className="imp-seccion" style={{ marginTop: 0 }}>
+        <span>Descripción del trabajo</span>
+      </div>
+      <table className="imp-tabla imp-rejilla" style={{ marginBottom: 10 }}>
+        <tbody>
+          <tr>
+            <td className="imp-et" style={{ width: '28%' }}>CANTIDAD</td>
+            <td className="imp-fuerte" style={{ width: '72%', textTransform: 'uppercase' }}>{cantidad_texto}</td>
+          </tr>
+        </tbody>
+      </table>
 
-        {/* Fila Cantidad */}
-        <div className="flex border-b border-black text-[11px]">
-          <div className="w-[28%] bg-slate-200/90 font-bold p-1.5 uppercase border-r border-black">
-            CANTIDAD
-          </div>
-          <div className="w-[72%] p-1.5 font-bold uppercase tracking-wide">
-            {cantidad_texto}
-          </div>
-        </div>
+      <div className="imp-banda">Características</div>
+      <table className="imp-tabla imp-rejilla" style={{ marginBottom: 10 }}>
+        <tbody>
+          {caracteristicas.map((car) => (
+            <tr key={car.etiqueta}>
+              <td className="imp-et" style={{ width: '35%' }}>{car.etiqueta}</td>
+              <td style={{ width: '65%' }}>{car.valor}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
 
-        {/* Banda Características */}
-        <div className="bg-slate-300 font-extrabold text-center py-0.5 text-[10.5px] uppercase tracking-wider border-b border-black">
-          CARACTERÍSTICAS
-        </div>
+      <div className="imp-banda">Accesorios extra</div>
+      <table className="imp-tabla imp-rejilla" style={{ marginBottom: 10 }}>
+        <tbody>
+          {accesorios_extra.map((acc) => (
+            <tr key={acc.etiqueta}>
+              <td className="imp-et" style={{ width: '35%' }}>{acc.etiqueta}</td>
+              <td style={{ width: '65%' }}>{acc.valor}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
 
-        {/* Tabla de 14 Características */}
-        <table className="w-full border-collapse text-[10px] sm:text-[10.5px]">
-          <tbody>
-            {caracteristicas.map((car, idx) => (
-              <tr
-                key={car.etiqueta}
-                className={idx < caracteristicas.length - 1 ? 'border-b border-slate-300' : ''}
-              >
-                <td className="w-[35%] p-1 font-bold uppercase border-r border-black bg-slate-50/50">
-                  {car.etiqueta}
-                </td>
-                <td className="w-[65%] p-1 pl-2 font-medium">
-                  {car.valor}
-                </td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-
-        {/* Banda Accesorios Extra */}
-        <div className="bg-slate-300 font-extrabold text-center py-0.5 text-[10.5px] uppercase tracking-wider border-y border-black">
-          ACCESORIOS EXTRA
-        </div>
-
-        {/* Tabla de 4 Accesorios Extra */}
-        <table className="w-full border-collapse text-[10px] sm:text-[10.5px]">
-          <tbody>
-            {accesorios_extra.map((acc, idx) => (
-              <tr
-                key={acc.etiqueta}
-                className={idx < accesorios_extra.length - 1 ? 'border-b border-slate-300' : ''}
-              >
-                <td className="w-[35%] p-1 font-bold uppercase border-r border-black bg-slate-50/50">
-                  {acc.etiqueta}
-                </td>
-                <td className="w-[65%] p-1 pl-2 font-medium">
-                  {acc.valor}
-                </td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-
-        {/* Nota */}
-        <div className="border-t border-black p-2 bg-slate-50/30 min-h-[36px] flex items-start text-[10.5px]">
-          <span className="font-bold mr-1 shrink-0">Nota:</span>
-          <span className="font-medium text-slate-800 break-words whitespace-pre-wrap">
-            {nota || 'Ninguna observación adicional.'}
-          </span>
-        </div>
+      {/* Nota */}
+      <div className="imp-nota" style={{ minHeight: 36 }}>
+        <span className="imp-etiqueta">Nota: </span>
+        <span>{nota || 'Ninguna observación adicional.'}</span>
       </div>
 
       {/* PIE DE FIRMAS */}
-      <div className="grid grid-cols-2 gap-8 pt-4 pb-2 text-center text-[10px]">
+      <div className="imp-firmas">
         <div>
-          <div className="border-b border-black w-48 sm:w-56 mx-auto mb-1"></div>
-          <p className="font-bold uppercase tracking-wider">
-            ORDEN DE TRABAJO COMPILADA POR
-          </p>
+          <div className="imp-firma">ORDEN DE TRABAJO COMPILADA POR</div>
           {cabecera.compilada_por && (
-            <p className="text-slate-700 font-medium">{cabecera.compilada_por}</p>
+            <p className="imp-sec imp-centro" style={{ marginTop: 3 }}>{cabecera.compilada_por}</p>
           )}
         </div>
         <div>
-          <div className="border-b border-black w-48 sm:w-56 mx-auto mb-1"></div>
-          <p className="font-bold uppercase tracking-wider">
-            APROBACIÓN DEL CLIENTE
-          </p>
+          <div className="imp-firma">APROBACIÓN DEL CLIENTE</div>
         </div>
       </div>
     </div>

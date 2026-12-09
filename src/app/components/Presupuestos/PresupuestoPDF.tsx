@@ -1,226 +1,183 @@
-import { Document, Page, Text, View, StyleSheet } from '@react-pdf/renderer';
+import { Document, Page, Text, View } from '@react-pdf/renderer';
 import { Presupuesto, Cliente } from '../../types';
+import {
+  pdfBase as st,
+  ACENTO,
+  COLOR,
+  EncabezadoPdf,
+  PiePdf,
+  SeccionPdf,
+  TablaPdf,
+  TarjetaCifraPdf,
+  type Acento,
+} from '../pdf/pdfTema';
 
-const styles = StyleSheet.create({
-  page: {
-    padding: 24,
-    fontSize: 8,
-    fontFamily: 'Helvetica',
-    backgroundColor: '#ffffff'
-  },
-  header: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    borderBottomWidth: 1.5,
-    borderBottomColor: '#c7cdd6',
-    paddingBottom: 10,
-    marginBottom: 10
-  },
-  headerCol: {
-    width: '45%'
-  },
-  fieldRow: {
-    flexDirection: 'row',
-    marginBottom: 4
-  },
-  label: {
-    fontWeight: 'bold',
-    marginRight: 4,
-    fontFamily: 'Helvetica-Bold'
-  },
-  folio: {
-    fontSize: 12,
-    fontWeight: 'bold',
-    color: '#3a6ea5',
-    marginBottom: 4,
-    fontFamily: 'Helvetica-Bold'
-  },
-  concepto: {
-    backgroundColor: '#dce9f5',
-    borderWidth: 1,
-    borderColor: '#c7cdd6',
-    borderRadius: 4,
-    padding: 8,
-    marginBottom: 14,
-    lineHeight: 1.4
-  },
-  grid: {
-    flexDirection: 'row',
-    justifyContent: 'space-between'
-  },
-  col: {
-    width: '48.5%'
-  },
-  block: {
-    borderWidth: 1,
-    borderColor: '#c7cdd6',
-    borderRadius: 4,
-    marginBottom: 12,
-    overflow: 'hidden'
-  },
-  blockHeader: {
-    padding: 4,
-    fontSize: 8,
-    fontFamily: 'Helvetica-Bold',
-    textTransform: 'uppercase',
-    borderBottomWidth: 1,
-    borderBottomColor: '#c7cdd6'
-  },
-  bgBlue: { backgroundColor: '#253347', color: 'white' },
-  bgGreen: { backgroundColor: '#223a2c', color: 'white' },
-  bgTeal: { backgroundColor: '#1f3a38', color: 'white' },
-  bgGray: { backgroundColor: '#2a303a', color: 'white' },
-  tableRow: {
-    flexDirection: 'row',
-    borderBottomWidth: 1,
-    borderBottomColor: '#e4e7eb',
-    paddingVertical: 3,
-    paddingHorizontal: 4
-  },
-  tableHeader: {
-    backgroundColor: '#f8fafc',
-    fontFamily: 'Helvetica-Bold'
-  },
-  colPzas: { width: '15%' },
-  colMat: { width: '55%' },
-  colCu: { width: '15%', textAlign: 'right', color: '#5b6472' },
-  colImp: { width: '15%', textAlign: 'right', color: '#5b6472' },
-  tableTotal: {
-    flexDirection: 'row',
-    borderTopWidth: 1,
-    borderTopColor: '#c7cdd6',
-    paddingVertical: 4,
-    paddingHorizontal: 4,
-    backgroundColor: '#f1f5f9',
-    fontFamily: 'Helvetica-Bold'
-  },
-  grandTotals: {
-    marginTop: 10,
-    borderWidth: 1,
-    borderColor: '#c7cdd6',
-    borderRadius: 4
-  },
-  grandRow: {
-    flexDirection: 'row',
-    padding: 6
-  },
-  grandLabel: {
-    width: '70%',
-    fontFamily: 'Helvetica-Bold',
-    fontSize: 9
-  },
-  grandValue: {
-    width: '30%',
-    textAlign: 'right',
-    fontFamily: 'Helvetica-Bold',
-    fontSize: 9
-  }
-});
+// Estilos: tema PDF compartido (Moodboard Kit 3.0, variante Light) — components/pdf/pdfTema.tsx
 
 interface Props {
   presupuesto: Presupuesto;
   cliente?: Cliente;
 }
 
-export function PresupuestoPDF({ presupuesto, cliente }: Props) {
-  const d = (presupuesto.datos || {}) as any;
+const dinero = (n: number) =>
+  `$${(n || 0).toLocaleString('es-MX', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 
-  const renderTable = (titulo: string, secRaw: any, bg: any) => {
-    const sec = secRaw || { items: [], total: 0 };
-    const items = (sec.items || []).filter((i: any) => i && ((i.material && i.material.trim() !== '') || (i.importe && i.importe > 0)));
-    return (
-      <View style={styles.block}>
-        <View style={[styles.blockHeader, bg]}>
-          <Text>{titulo}</Text>
-        </View>
-        <View style={[styles.tableRow, styles.tableHeader]}>
-          <Text style={styles.colPzas}>PZAS</Text>
-          <Text style={styles.colMat}>MATERIAL</Text>
-          <Text style={styles.colCu}>$ C/U</Text>
-          <Text style={styles.colImp}>IMPORTE</Text>
-        </View>
-        {items.map((item: any, idx: number) => (
-          <View key={idx} style={styles.tableRow}>
-            <Text style={styles.colPzas}>{item.pzas}</Text>
-            <Text style={styles.colMat}>{item.material}</Text>
-            <Text style={styles.colCu}>{item.cu > 0 ? `$${item.cu.toLocaleString()}` : (item.sin_precio ? 'SIN PRECIO' : '')}</Text>
-            <Text style={styles.colImp}>{item.importe > 0 ? `$${item.importe.toLocaleString(undefined, { minimumFractionDigits: 2 })}` : ''}</Text>
-          </View>
-        ))}
-        <View style={styles.tableTotal}>
-          <Text style={{ width: '85%', textAlign: 'right', paddingRight: 10 }}>TOTAL</Text>
-          <Text style={{ width: '15%', textAlign: 'right' }}>${(sec.total || 0).toLocaleString(undefined, { minimumFractionDigits: 2 })}</Text>
-        </View>
-      </View>
-    );
-  };
+const W = { pzas: '9%', mat: '38%', cu: '25%', imp: '28%' };
 
-  const nombreCliente = cliente ? (cliente.nombre_comercial || cliente.razon_social) : 'A QUIEN CORRESPONDA';
-  const esCostoEstimado = !!(d?.meta?.confianza && d.meta.confianza !== 'completa');
+interface GrupoBloque {
+  clave: string;
+  titulo: string;
+  acento: Acento;
+}
+
+// Misma distribución de las dos columnas que tenía el formato anterior
+const COLUMNA_IZQ: GrupoBloque[] = [
+  { clave: 'acero', titulo: 'Acero', acento: 'azul' },
+  { clave: 'tornilleria', titulo: 'Tornillería', acento: 'azul' },
+  { clave: 'piramide', titulo: 'Pirámide', acento: 'azul' },
+  { clave: 'truckzone', titulo: 'Truckzone', acento: 'azul' },
+  { clave: 'luz', titulo: 'Luz', acento: 'violeta' },
+  { clave: 'aire', titulo: 'Aire', acento: 'violeta' },
+  { clave: 'pintura', titulo: 'Pintura', acento: 'violeta' },
+];
+const COLUMNA_DER: GrupoBloque[] = [
+  { clave: 'piso', titulo: 'Piso', acento: 'verde' },
+  { clave: 'otros', titulo: 'Otros', acento: 'verde' },
+  { clave: 'extras', titulo: 'Extras', acento: 'violeta' },
+  { clave: 'rines', titulo: 'Rines y Llantas', acento: 'violeta' },
+  { clave: 'manoobra', titulo: 'Mano de Obra', acento: 'verde' },
+  { clave: 'adicionales', titulo: 'Adicionales', acento: 'neutro' },
+  { clave: 'indirectos', titulo: 'Gastos Indirectos', acento: 'neutro' },
+];
+
+function Bloque({ g, secRaw }: { g: GrupoBloque; secRaw: any }) {
+  const sec = secRaw || { items: [], total: 0 };
+  const items = (sec.items || []).filter(
+    (i: any) => i && ((i.material && i.material.trim() !== '') || (i.importe && i.importe > 0)),
+  );
+  const a = ACENTO[g.acento];
+
+  const titulo = (
+    <View
+      style={{
+        flexDirection: 'row',
+        alignItems: 'center',
+        paddingVertical: 4,
+        paddingHorizontal: 5,
+        backgroundColor: a.tinte,
+        borderBottomWidth: 0.75,
+        borderBottomColor: a.fondo,
+        borderLeftWidth: 2.5,
+        borderLeftColor: a.base,
+      }}
+    >
+      <Text style={[st.etiqueta, { color: a.ink, fontWeight: 500 }]}>{g.titulo.toUpperCase()}</Text>
+    </View>
+  );
+
+  const encabezado = (
+    <View style={st.thFila}>
+      <Text style={[st.th, st.izq, { width: W.pzas }]}>Pzas</Text>
+      <Text style={[st.th, st.izq, { width: W.mat }]}>Material</Text>
+      <Text style={[st.th, st.der, { width: W.cu }]}>$ C/U</Text>
+      <Text style={[st.th, st.der, { width: W.imp }]}>Importe</Text>
+    </View>
+  );
+
+  const filas = items.map((item: any, idx: number) => (
+    <View key={idx} style={st.tdFila} wrap={false}>
+      <Text style={[st.mono, st.izq, { width: W.pzas }]}>{item.pzas}</Text>
+      <Text style={[st.izq, { width: W.mat }]}>{item.material}</Text>
+      <Text style={[st.num, st.der, { width: W.cu, color: COLOR.textoSec }]}>
+        {item.cu > 0 ? dinero(item.cu) : item.sin_precio ? 'SIN PRECIO' : ''}
+      </Text>
+      <Text style={[st.num, st.der, { width: W.imp }]}>{item.importe > 0 ? dinero(item.importe) : ''}</Text>
+    </View>
+  ));
+
+  const total = (
+    <View style={st.totalFila}>
+      <Text style={[st.th, st.der, { width: '72%', color: COLOR.texto }]}>Total</Text>
+      <Text style={[st.num, st.der, { width: '28%', fontWeight: 500 }]}>{dinero(sec.total || 0)}</Text>
+    </View>
+  );
 
   return (
-    <Document>
-      <Page size="LETTER" style={styles.page}>
-        <View style={styles.header}>
-          <View style={styles.headerCol}>
-            <View style={styles.fieldRow}>
-              <Text style={styles.label}>FECHA:</Text>
-              <Text>{new Date(presupuesto.fecha).toLocaleDateString()}</Text>
-            </View>
-            <View style={styles.fieldRow}>
-              <Text style={styles.label}>CLIENTE:</Text>
-              <Text>{nombreCliente}</Text>
-            </View>
+    <View style={{ marginBottom: 6 }}>
+      <TablaPdf titulo={titulo} encabezado={encabezado} filas={filas} total={total} />
+    </View>
+  );
+}
+
+export function PresupuestoPDF({ presupuesto, cliente }: Props) {
+  const d = (presupuesto.datos || {}) as any;
+  const nombreCliente = cliente ? cliente.nombre_comercial || cliente.razon_social : 'A QUIEN CORRESPONDA';
+  const esCostoEstimado = !!(d?.meta?.confianza && d.meta.confianza !== 'completa');
+  const folioPrincipal = presupuesto.nomenclatura_id || presupuesto.folio;
+
+  return (
+    <Document title={`Presupuesto ${presupuesto.folio}`}>
+      <Page size="LETTER" style={st.paginaVertical}>
+        <EncabezadoPdf
+          titulo="Presupuesto"
+          subtitulo={`Cliente: ${nombreCliente}`}
+          meta={[
+            { etiqueta: 'Folio', valor: String(folioPrincipal) },
+            { etiqueta: 'No. folio', valor: String(presupuesto.folio) },
+            { etiqueta: 'Fecha', valor: new Date(presupuesto.fecha).toLocaleDateString() },
+          ]}
+        />
+
+        {presupuesto.concepto ? (
+          <View
+            style={{
+              padding: 8,
+              marginBottom: 6,
+              borderWidth: 0.75,
+              borderColor: COLOR.borde,
+              borderLeftWidth: 2.5,
+              borderLeftColor: ACENTO.violeta.base,
+              backgroundColor: ACENTO.violeta.tinte,
+              borderRadius: 3,
+            }}
+          >
+            <Text style={[st.etiqueta, { color: ACENTO.violeta.ink, marginBottom: 3 }]}>CONCEPTO</Text>
+            <Text style={{ lineHeight: 1.4 }}>{presupuesto.concepto}</Text>
           </View>
-          <View style={[styles.headerCol, { alignItems: 'flex-end' }]}>
-            <Text style={styles.folio}>{presupuesto.nomenclatura_id || presupuesto.folio}</Text>
-            <View style={styles.fieldRow}>
-              <Text style={styles.label}>NO. FOLIO:</Text>
-              <Text>{presupuesto.folio}</Text>
-            </View>
+        ) : null}
+
+        <View wrap={false}>
+          <SeccionPdf titulo="Totales" />
+          <View style={st.tarjetas}>
+            <TarjetaCifraPdf
+              etiqueta={esCostoEstimado ? 'Total (costo estimado)' : 'Total (costo)'}
+              valor={dinero(presupuesto.total_costo || 0)}
+              acento="violeta"
+            />
+            <TarjetaCifraPdf
+              etiqueta="Precio de venta"
+              valor={dinero(presupuesto.precio_venta || 0)}
+              acento="verde"
+              ultima
+            />
           </View>
         </View>
 
-        {presupuesto.concepto && (
-          <View style={styles.concepto}>
-            <Text style={[styles.label, { marginBottom: 4 }]}>CONCEPTO:</Text>
-            <Text>{presupuesto.concepto}</Text>
-          </View>
-        )}
 
-        <View style={styles.grid}>
-          <View style={styles.col}>
-            {renderTable('Acero', d.acero, styles.bgBlue)}
-            {renderTable('Tornillería', d.tornilleria, styles.bgBlue)}
-            {renderTable('Pirámide', d.piramide, styles.bgBlue)}
-            {renderTable('Truckzone', d.truckzone, styles.bgBlue)}
-            {renderTable('Luz', d.luz, styles.bgTeal)}
-            {renderTable('Aire', d.aire, styles.bgTeal)}
-            {renderTable('Pintura', d.pintura, styles.bgTeal)}
+        <View style={{ flexDirection: 'row', justifyContent: 'space-between', marginTop: 10 }}>
+          <View style={{ width: '48.5%' }}>
+            {COLUMNA_IZQ.map((g) => (
+              <Bloque key={g.clave} g={g} secRaw={d[g.clave]} />
+            ))}
           </View>
-          <View style={styles.col}>
-            {renderTable('Piso', d.piso, styles.bgGreen)}
-            {renderTable('Otros', d.otros, styles.bgGreen)}
-            {renderTable('Extras', d.extras, styles.bgTeal)}
-            {renderTable('Rines y Llantas', d.rines, styles.bgTeal)}
-            {renderTable('Mano de Obra', d.manoobra, styles.bgGreen)}
-            {renderTable('Adicionales', d.adicionales, styles.bgGray)}
-            {renderTable('Gastos Indirectos', d.indirectos, styles.bgGray)}
+          <View style={{ width: '48.5%' }}>
+            {COLUMNA_DER.map((g) => (
+              <Bloque key={g.clave} g={g} secRaw={d[g.clave]} />
+            ))}
           </View>
         </View>
 
-        <View style={styles.grandTotals}>
-          <View style={[styles.grandRow, { backgroundColor: '#f1f5f9', borderBottomWidth: 1, borderBottomColor: '#c7cdd6' }]}>
-            <Text style={styles.grandLabel}>
-              {esCostoEstimado ? 'TOTAL (COSTO ESTIMADO):' : 'TOTAL (COSTO):'}
-            </Text>
-            <Text style={styles.grandValue}>${(presupuesto.total_costo || 0).toLocaleString(undefined, { minimumFractionDigits: 2 })}</Text>
-          </View>
-          <View style={[styles.grandRow, { backgroundColor: '#dce9f5' }]}>
-            <Text style={[styles.grandLabel, { fontSize: 11 }]}>PRECIO DE VENTA:</Text>
-            <Text style={[styles.grandValue, { fontSize: 11 }]}>${(presupuesto.precio_venta || 0).toLocaleString(undefined, { minimumFractionDigits: 2 })}</Text>
-          </View>
-        </View>
+        <PiePdf texto={`Armadora Leolca · Presupuesto ${presupuesto.folio}`} />
       </Page>
     </Document>
   );

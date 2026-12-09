@@ -485,7 +485,7 @@ export function ComprasProveedorList({
 
           <div className="flex justify-center bg-muted/50 p-4 sm:p-8 rounded-lg overflow-x-auto">
             {compraParaPDF && (
-              <div className="bg-white shadow-xl">
+              <div className="bg-white border border-border">
                 <CompraPDFTemplate
                   compra={compraParaPDF}
                   proveedor={compraParaPDF.proveedor_id ? proveedoresLookup[compraParaPDF.proveedor_id] : undefined}
