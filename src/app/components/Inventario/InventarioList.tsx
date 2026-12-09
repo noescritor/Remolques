@@ -19,7 +19,10 @@ import {
   Ban,
   ExternalLink,
   Loader2,
+  ClipboardList,
+  Package,
 } from 'lucide-react';
+import { ValesAlmacenPanel } from './ValesAlmacenPanel';
 import { Producto, MovimientoInventario } from '../../types';
 import { toast } from 'sonner';
 import { supabase } from '../../utils/supabase/client';
@@ -59,6 +62,7 @@ export function InventarioList({
   onRecargarProductos,
 }: InventarioListProps) {
   const navigate = useNavigate();
+  const [vistaActiva, setVistaActiva] = useState<'existencias' | 'vales'>('existencias');
   const [busqueda, setBusqueda] = useState('');
   const [modalOpen, setModalOpen] = useState(false);
   const [historialOpen, setHistorialOpen] = useState(false);
@@ -229,6 +233,20 @@ export function InventarioList({
           <p className="text-muted-foreground">Gestión de existencias y almacén</p>
         </div>
         <div className="flex flex-wrap gap-2">
+          <Button
+            variant={vistaActiva === 'existencias' ? 'default' : 'outline'}
+            onClick={() => setVistaActiva('existencias')}
+          >
+            <Package className="w-4 h-4 mr-2" />
+            Existencias
+          </Button>
+          <Button
+            variant={vistaActiva === 'vales' ? 'default' : 'outline'}
+            onClick={() => setVistaActiva('vales')}
+          >
+            <ClipboardList className="w-4 h-4 mr-2" />
+            Vales
+          </Button>
           <Button variant="outline" onClick={handleOpenRecepciones}>
             <PackageCheck className="w-4 h-4 mr-2" />
             Recepciones
@@ -244,6 +262,17 @@ export function InventarioList({
         </div>
       </div>
 
+      {vistaActiva === 'vales' ? (
+        <ValesAlmacenPanel
+          almacenes={almacenes}
+          productos={productos}
+          existenciasPorProd={existenciasPorProd}
+          onValeRegistradoOCancelado={async () => {
+            await cargarExistencias();
+            if (onRecargarProductos) await onRecargarProductos();
+          }}
+        />
+      ) : (
       <Card>
         <CardHeader>
           <CardTitle>Productos Físicos</CardTitle>
@@ -429,6 +458,7 @@ export function InventarioList({
           )}
         </CardContent>
       </Card>
+      )}
 
       {/* Modal de Ajuste Manual */}
       <Dialog open={modalOpen} onOpenChange={setModalOpen}>
