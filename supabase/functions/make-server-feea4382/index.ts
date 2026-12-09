@@ -1166,8 +1166,8 @@ app.post("/almacen/facturas/:facturaId/recibir", async (c) => {
     const lineas = Array.isArray(payload?.lineas) ? payload.lineas : [];
     const confirmoDoble = Boolean(payload?.confirmo_doble);
     const notas = payload?.notas ?? null;
-    const almacenId = payload?.almacen_id ?? null;
-    const data = await recibirFacturaAlmacen(adminClient, orgId, user?.id || null, facturaId, lineas, confirmoDoble, notas, almacenId);
+    // K1: la recepción siempre entra al Almacén Principal; se ignora cualquier almacen_id en el payload
+    const data = await recibirFacturaAlmacen(adminClient, orgId, user?.id || null, facturaId, lineas, confirmoDoble, notas);
 
     // Aviso automático (fuera de transacción): material recibido ligado a cotización/equipo -> Producción
     let equiposVinculados: Array<{ id: string; nomenclatura_id: string | null; etiqueta: string | null; proyecto_id: string | null }> = [];

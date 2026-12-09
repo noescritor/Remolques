@@ -476,19 +476,14 @@ export async function actualizarCompraProveedorMotor(
     return compraActual;
   }
 
-  // Recepción atómica vía RPC con service_role (revisando error obligatoriamente)
+  // Recepción atómica vía RPC con service_role (siempre entra al Almacén Principal; se ignora almacen_id)
   const confirmoDoble = payload?.confirmo_doble === true;
-  const almacenId = typeof payload?.almacen_id === "string" && payload.almacen_id.trim()
-    ? payload.almacen_id.trim()
-    : null;
-  const rpcArgs: Record<string, unknown> = {
+  const { data: rpcRes, error: rpcErr } = await serviceClient.rpc("recibir_compra_proveedor", {
     p_org: orgId,
     p_usuario: userId,
     p_compra_id: compraId,
     p_confirmo_doble: confirmoDoble,
-  };
-  if (almacenId) rpcArgs.p_almacen_id = almacenId;
-  const { data: rpcRes, error: rpcErr } = await serviceClient.rpc("recibir_compra_proveedor", rpcArgs);
+  });
 
   if (rpcErr) {
     throw mapearErrorRpcCompra(rpcErr);

@@ -30,15 +30,13 @@ import {
 import { CompraPDFTemplate } from './CompraPDFTemplate';
 import { AvisarModal } from '../Avisos/AvisarModal';
 import { toast } from 'sonner';
-import { supabase } from '../../utils/supabase/client';
-import { AlmacenItem, fetchAlmacenesApi } from '../../utils/almacenApi';
 
 interface ComprasProveedorListProps {
   compras: CompraProveedor[];
   proveedores: Proveedor[];
   productos: Producto[];
   loading: boolean;
-  onRecibirCompra: (id: string, opts?: { confirmo_doble?: boolean; almacen_id?: string }) => Promise<any>;
+  onRecibirCompra: (id: string, opts?: { confirmo_doble?: boolean }) => Promise<any>;
   onCrearCompraProveedor?: (compra: any) => Promise<any>;
   rolActual: string;
 }
@@ -62,25 +60,7 @@ export function ComprasProveedorList({
     esDobleConteo?: boolean;
   } | null>(null);
   const [confirmoDoble, setConfirmoDoble] = useState(false);
-  const [almacenes, setAlmacenes] = useState<AlmacenItem[]>([]);
-  const [almacenDestinoId, setAlmacenDestinoId] = useState<string>('');
-  const [errorAlmacenes, setErrorAlmacenes] = useState<string | null>(null);
   const [compraSinEquipoAviso, setCompraSinEquipoAviso] = useState<{ folio: string } | null>(null);
-
-  useEffect(() => {
-    if (!compraAConfirmar) return;
-    setErrorAlmacenes(null);
-    fetchAlmacenesApi(supabase)
-      .then((lista) => {
-        const activos = lista.filter((a) => a.activo);
-        setAlmacenes(activos);
-        const prin = activos.find((a) => a.es_principal) || activos[0];
-        setAlmacenDestinoId((prev) => (prev && activos.some((a) => a.id === prev) ? prev : prin?.id || ''));
-      })
-      .catch((err: any) => {
-        setErrorAlmacenes(err?.message || 'No se pudieron cargar los almacenes.');
-      });
-  }, [compraAConfirmar]);
   const [avisarProdModalOpen, setAvisarProdModalOpen] = useState(false);
 
   // Modal nueva orden de compra con selector de proyecto y equipo (C7)
@@ -182,10 +162,7 @@ export function ComprasProveedorList({
     setRecibiendoId(compra.id);
     setErrorRecepcion(null);
     try {
-      const res = await onRecibirCompra(compra.id, {
-        ...(forzarDoble ? { confirmo_doble: true } : {}),
-        ...(almacenDestinoId ? { almacen_id: almacenDestinoId } : {}),
-      });
+      const res = await onRecibirCompra(compra.id, forzarDoble ? { confirmo_doble: true } : undefined);
       if (res?.aviso) {
         toast.warning(res.aviso);
       } else if (res?.recepcion?.ya_recibida) {
@@ -401,27 +378,7 @@ export function ComprasProveedorList({
             </DialogDescription>
           </DialogHeader>
 
-          <div className="space-y-1.5">
-            <Label htmlFor="almacen-destino-compra" className="text-[11px] uppercase tracking-wider text-muted-foreground">
-              Almacén destino
-            </Label>
-            <select
-              id="almacen-destino-compra"
-              value={almacenDestinoId}
-              onChange={(e) => setAlmacenDestinoId(e.target.value)}
-              disabled={Boolean(recibiendoId) || almacenes.length === 0}
-              className="flex h-9 w-full rounded-md border border-input bg-background px-3 py-1.5 text-sm text-foreground"
-            >
-              {almacenes.map((a) => (
-                <option key={a.id} value={a.id}>
-                  {a.nombre} {a.es_principal ? '(Principal)' : ''}
-                </option>
-              ))}
-            </select>
-            {errorAlmacenes && (
-              <p className="text-xs text-destructive">{errorAlmacenes}</p>
-            )}
-          </div>
+          <p className="text-label text-white/40">Entra a: Almacén Principal</p>
 
           {compraAConfirmar?.items && compraAConfirmar.items.length > 0 && (
             <div className="rounded-md border border-border bg-muted/40 p-3 space-y-1 text-xs max-h-48 overflow-y-auto">

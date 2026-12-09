@@ -103,6 +103,26 @@ async function conMockK1(
         almacen: { id: ALM_PRIN, nombre: "Principal", tipo: "principal" },
       } : []);
     }
+    if (url.pathname === "/rest/v1/rpc/recibir_factura_almacen") {
+      const body = await req.json();
+      rpcCalls.push({ rpc: "recibir_factura_almacen", body });
+      return jsonRes({ ok: true, recepcion_id: "rec-1", almacen_id: ALM_PRIN, total_lineas: 1, lineas: [] });
+    }
+    if (url.pathname === "/rest/v1/rpc/recibir_compra_proveedor") {
+      const body = await req.json();
+      rpcCalls.push({ rpc: "recibir_compra_proveedor", body });
+      return jsonRes({ ya_recibida: false, compra_id: body.p_compra_id, almacen_id: ALM_PRIN, folio: "OC-1", partidas: 1, movimientos: [] });
+    }
+    if (url.pathname === "/rest/v1/compras_proveedor") {
+      const compraMock = {
+        id: "c1000001-0000-4000-8000-000000000001",
+        organizacion_id: ORG_A,
+        folio: "OC-1",
+        estado: "Pendiente",
+        cotizacion_id: null,
+      };
+      return jsonRes(wantSingle ? compraMock : [compraMock]);
+    }
     if (url.pathname === "/rest/v1/rpc/mover_inventario") {
       const body = await req.json();
       rpcCalls.push(body);
@@ -265,5 +285,32 @@ Deno.test("K1 POST/PUT /productos ignoran stock_actual y stock_reservado", async
     assertEquals("stock_actual" in productoWrites[0].body, false);
     assertEquals("stock_reservado" in productoWrites[0].body, false);
     assertEquals(productoWrites[0].body.nombre, "Placa Editada");
+  });
+});
+
+Deno.test("K1 R2: recepción de factura y compra ignoran almacen_id en el payload y no mandan p_almacen_id a la RPC", async () => {
+  await conMockK1({}, async ({ rpcCalls }) => {
+    const rFac = await app.request("/almacen/facturas/f1000001-0000-4000-8000-000000000001/recibir", {
+      method: "POST",
+      headers: HEADERS,
+      body: JSON.stringify({
+        almacen_id: ALM_PROD,
+        lineas: [{ partida_id: "d1000001-0000-4000-8000-000000000001", producto_id: "prod-1", cantidad_recibida: 2 }],
+      }),
+    });
+    assertEquals(rFac.status, 201);
+    const callFac = rpcCalls.find((c) => c.rpc === "recibir_factura_almacen");
+    assertExists(callFac);
+    assertEquals("p_almacen_id" in callFac.body, false, "recibir_factura_almacen no debe recibir p_almacen_id");
+
+    const rComp = await app.request("/compras-proveedor/c1000001-0000-4000-8000-000000000001", {
+      method: "PUT",
+      headers: HEADERS,
+      body: JSON.stringify({ estado: "Recibida", almacen_id: ALM_PROD }),
+    });
+    assertEquals(rComp.status, 200);
+    const callComp = rpcCalls.find((c) => c.rpc === "recibir_compra_proveedor");
+    assertExists(callComp);
+    assertEquals("p_almacen_id" in callComp.body, false, "recibir_compra_proveedor no debe recibir p_almacen_id");
   });
 });

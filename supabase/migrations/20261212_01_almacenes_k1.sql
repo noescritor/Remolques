@@ -207,6 +207,7 @@ DECLARE
   v_referencia TEXT;
   v_cotizacion_id TEXT;
   v_almacen RECORD;
+  v_almacen_nombre TEXT := '';
   v_producto RECORD;
   v_prod_ids TEXT[] := '{}'::TEXT[];
   v_prods_con_existencia TEXT[] := '{}'::TEXT[];
@@ -289,7 +290,7 @@ BEGIN
       v_almacen_id := v_principal_id;
     END IF;
 
-    v_almacen := NULL;
+    v_almacen_nombre := '';
     IF v_almacen_id IS NOT NULL THEN
       SELECT id, nombre, activo
       INTO v_almacen
@@ -304,6 +305,7 @@ BEGIN
       IF NOT v_almacen.activo THEN
         RAISE EXCEPTION 'almacen_inactivo: El almacén "%" está inactivo', v_almacen.nombre;
       END IF;
+      v_almacen_nombre := COALESCE(v_almacen.nombre, '');
     ELSIF v_tipo IN ('Entrada', 'Salida', 'Ajuste') THEN
       RAISE EXCEPTION 'almacen_no_encontrado: La organización no tiene un almacén Principal activo';
     END IF;
@@ -357,7 +359,7 @@ BEGIN
         'producto_id', v_producto_id,
         'producto_nombre', v_producto.nombre,
         'almacen_id', v_almacen_id,
-        'almacen_nombre', COALESCE(v_almacen.nombre, ''),
+        'almacen_nombre', v_almacen_nombre,
         'orden_trabajo_id', v_orden_id,
         'cantidad', v_cantidad,
         'costo_unitario', v_costo_unit,
@@ -513,10 +515,10 @@ REVOKE ALL ON FUNCTION public.mover_inventario(UUID, UUID, JSONB) FROM PUBLIC, a
 GRANT EXECUTE ON FUNCTION public.mover_inventario(UUID, UUID, JSONB) TO service_role;
 
 -- ============================================================================
--- 6. PASAR recibir_factura_almacen POR mover_inventario (con p_almacen_id opcional)
+-- 6. PASAR recibir_factura_almacen POR mover_inventario (firma de main, siempre Principal)
 -- ============================================================================
-DROP FUNCTION IF EXISTS public.recibir_factura_almacen(UUID, UUID, UUID, JSONB, BOOLEAN, TEXT);
 DROP FUNCTION IF EXISTS public.recibir_factura_almacen(UUID, UUID, UUID, JSONB, BOOLEAN, TEXT, UUID);
+DROP FUNCTION IF EXISTS public.recibir_factura_almacen(UUID, UUID, UUID, JSONB, BOOLEAN, TEXT);
 
 CREATE OR REPLACE FUNCTION public.recibir_factura_almacen(
   p_org UUID,
@@ -524,8 +526,7 @@ CREATE OR REPLACE FUNCTION public.recibir_factura_almacen(
   p_factura_id UUID,
   p_lineas JSONB,
   p_confirmo_doble BOOLEAN DEFAULT false,
-  p_notas TEXT DEFAULT NULL,
-  p_almacen_id UUID DEFAULT NULL
+  p_notas TEXT DEFAULT NULL
 )
 RETURNS JSONB
 LANGUAGE plpgsql
@@ -535,7 +536,6 @@ AS $$
 DECLARE
   v_factura RECORD;
   v_almacen_id UUID;
-  v_almacen RECORD;
   v_tc NUMERIC;
   v_ref_factura TEXT;
   v_folio_compra TEXT;
@@ -572,26 +572,13 @@ BEGIN
     RAISE EXCEPTION 'lineas_requeridas: Debes seleccionar al menos una partida para recibir';
   END IF;
 
-  -- Resolver almacén destino (opcional; sin él, el Principal de la org)
-  IF p_almacen_id IS NOT NULL THEN
-    SELECT id, nombre, activo INTO v_almacen
-    FROM public.almacenes
-    WHERE id = p_almacen_id AND organizacion_id = p_org;
-    IF NOT FOUND THEN
-      RAISE EXCEPTION 'almacen_no_encontrado: El almacén no existe o pertenece a otra organización';
-    END IF;
-    IF NOT v_almacen.activo THEN
-      RAISE EXCEPTION 'almacen_inactivo: El almacén "%" está inactivo', v_almacen.nombre;
-    END IF;
-    v_almacen_id := v_almacen.id;
-  ELSE
-    SELECT id INTO v_almacen_id
-    FROM public.almacenes
-    WHERE organizacion_id = p_org AND es_principal = true AND activo = true
-    LIMIT 1;
-    IF v_almacen_id IS NULL THEN
-      RAISE EXCEPTION 'almacen_no_encontrado: La organización no tiene un almacén Principal activo';
-    END IF;
+  -- Siempre entra al almacén Principal activo de la organización
+  SELECT id INTO v_almacen_id
+  FROM public.almacenes
+  WHERE organizacion_id = p_org AND es_principal = true AND activo = true
+  LIMIT 1;
+  IF v_almacen_id IS NULL THEN
+    RAISE EXCEPTION 'almacen_no_encontrado: La organización no tiene un almacén Principal activo';
   END IF;
 
   -- Bloquear factura de la organización
@@ -873,8 +860,8 @@ BEGIN
 END;
 $$;
 
-REVOKE ALL ON FUNCTION public.recibir_factura_almacen(UUID, UUID, UUID, JSONB, BOOLEAN, TEXT, UUID) FROM PUBLIC, anon, authenticated;
-GRANT EXECUTE ON FUNCTION public.recibir_factura_almacen(UUID, UUID, UUID, JSONB, BOOLEAN, TEXT, UUID) TO service_role;
+REVOKE ALL ON FUNCTION public.recibir_factura_almacen(UUID, UUID, UUID, JSONB, BOOLEAN, TEXT) FROM PUBLIC, anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.recibir_factura_almacen(UUID, UUID, UUID, JSONB, BOOLEAN, TEXT) TO service_role;
 
 -- ============================================================================
 -- 7. PASAR anular_recepcion_almacen POR mover_inventario
@@ -1027,18 +1014,17 @@ REVOKE ALL ON FUNCTION public.anular_recepcion_almacen(UUID, UUID, UUID, TEXT) F
 GRANT EXECUTE ON FUNCTION public.anular_recepcion_almacen(UUID, UUID, UUID, TEXT) TO service_role;
 
 -- ============================================================================
--- 8. PASAR recibir_compra_proveedor POR mover_inventario (con p_almacen_id opcional)
+-- 8. PASAR recibir_compra_proveedor POR mover_inventario (firma de main, siempre Principal)
 -- ============================================================================
+DROP FUNCTION IF EXISTS public.recibir_compra_proveedor(UUID, UUID, UUID, BOOLEAN, UUID);
 DROP FUNCTION IF EXISTS public.recibir_compra_proveedor(UUID, UUID, UUID);
 DROP FUNCTION IF EXISTS public.recibir_compra_proveedor(UUID, UUID, UUID, BOOLEAN);
-DROP FUNCTION IF EXISTS public.recibir_compra_proveedor(UUID, UUID, UUID, BOOLEAN, UUID);
 
 CREATE OR REPLACE FUNCTION public.recibir_compra_proveedor(
   p_org UUID,
   p_usuario UUID,
   p_compra_id UUID,
-  p_confirmo_doble BOOLEAN DEFAULT false,
-  p_almacen_id UUID DEFAULT NULL
+  p_confirmo_doble BOOLEAN DEFAULT false
 )
 RETURNS JSONB
 LANGUAGE plpgsql
@@ -1048,7 +1034,6 @@ AS $$
 DECLARE
   v_compra RECORD;
   v_almacen_id UUID;
-  v_almacen RECORD;
   v_item RECORD;
   v_missing_prod TEXT;
   v_columnas_enteras BOOLEAN := false;
@@ -1068,26 +1053,13 @@ BEGIN
     RAISE EXCEPTION 'compra_no_encontrada: La compra no existe o pertenece a otra organización';
   END IF;
 
-  -- Resolver almacén destino (opcional; sin él, el Principal de la org)
-  IF p_almacen_id IS NOT NULL THEN
-    SELECT id, nombre, activo INTO v_almacen
-    FROM public.almacenes
-    WHERE id = p_almacen_id AND organizacion_id = p_org;
-    IF NOT FOUND THEN
-      RAISE EXCEPTION 'almacen_no_encontrado: El almacén no existe o pertenece a otra organización';
-    END IF;
-    IF NOT v_almacen.activo THEN
-      RAISE EXCEPTION 'almacen_inactivo: El almacén "%" está inactivo', v_almacen.nombre;
-    END IF;
-    v_almacen_id := v_almacen.id;
-  ELSE
-    SELECT id INTO v_almacen_id
-    FROM public.almacenes
-    WHERE organizacion_id = p_org AND es_principal = true AND activo = true
-    LIMIT 1;
-    IF v_almacen_id IS NULL THEN
-      RAISE EXCEPTION 'almacen_no_encontrado: La organización no tiene un almacén Principal activo';
-    END IF;
+  -- Siempre entra al almacén Principal activo de la organización
+  SELECT id INTO v_almacen_id
+  FROM public.almacenes
+  WHERE organizacion_id = p_org AND es_principal = true AND activo = true
+  LIMIT 1;
+  IF v_almacen_id IS NULL THEN
+    RAISE EXCEPTION 'almacen_no_encontrado: La organización no tiene un almacén Principal activo';
   END IF;
 
   -- Bloquear la compra dentro de la organización
@@ -1268,11 +1240,13 @@ BEGIN
 END;
 $$;
 
-REVOKE ALL ON FUNCTION public.recibir_compra_proveedor(UUID, UUID, UUID, BOOLEAN, UUID) FROM PUBLIC, anon, authenticated;
-GRANT EXECUTE ON FUNCTION public.recibir_compra_proveedor(UUID, UUID, UUID, BOOLEAN, UUID) TO service_role;
+REVOKE ALL ON FUNCTION public.recibir_compra_proveedor(UUID, UUID, UUID, BOOLEAN) FROM PUBLIC, anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.recibir_compra_proveedor(UUID, UUID, UUID, BOOLEAN) TO service_role;
 
 -- ============================================================================
 -- 9. PASAR TRIGGER procesar_inventario_por_cotizacion POR mover_inventario
+--    Nota B2: la salida por venta (Pagada) nunca bloquea un cobro; saca
+--    LEAST(disponible_principal, cantidad) y anota el faltante en la referencia.
 -- ============================================================================
 CREATE OR REPLACE FUNCTION public.procesar_inventario_por_cotizacion()
 RETURNS TRIGGER
@@ -1282,6 +1256,13 @@ SET search_path = public, pg_temp
 AS $$
 DECLARE
   rec RECORD;
+  v_principal_id UUID;
+  v_disp NUMERIC(14,4);
+  v_a_sacar NUMERIC(14,4);
+  v_faltante NUMERIC(14,4);
+  v_faltante_txt TEXT;
+  v_ref TEXT;
+  v_null_uuid CONSTANT UUID := '00000000-0000-0000-0000-000000000000'::uuid;
 BEGIN
   IF NEW.estado = 'Aprobada' AND OLD.estado IS DISTINCT FROM 'Aprobada' THEN
     FOR rec IN
@@ -1317,38 +1298,72 @@ BEGIN
         AND COALESCE(i.cantidad, 0) > 0
     LOOP
       IF OLD.estado = 'Aprobada' THEN
-        -- Liquidar stock reservado y descontar existencia real del almacén Principal
         UPDATE public.productos
         SET stock_reservado = COALESCE(stock_reservado, 0) - rec.cantidad
         WHERE id = rec.producto_id
           AND organizacion_id = rec.organizacion_id;
 
+        v_ref := 'Venta (Stock reservado liquidado) Cotización ' || COALESCE(NEW.folio, NEW.id::TEXT);
+      ELSE
+        v_ref := 'Venta Directa Cotización ' || COALESCE(NEW.folio, NEW.id::TEXT);
+      END IF;
+
+      SELECT id INTO v_principal_id
+      FROM public.almacenes
+      WHERE organizacion_id = rec.organizacion_id
+        AND es_principal = true
+        AND activo = true
+      LIMIT 1;
+
+      SELECT COALESCE(cantidad, 0) INTO v_disp
+      FROM public.existencias
+      WHERE organizacion_id = rec.organizacion_id
+        AND almacen_id = v_principal_id
+        AND producto_id = rec.producto_id
+        AND COALESCE(orden_trabajo_id, v_null_uuid) = v_null_uuid;
+
+      v_disp := COALESCE(v_disp, 0);
+      v_a_sacar := LEAST(v_disp, rec.cantidad::NUMERIC(14,4));
+      v_faltante := GREATEST(0, rec.cantidad::NUMERIC(14,4) - v_a_sacar);
+
+      IF v_faltante > 0 THEN
+        v_faltante_txt := TRIM(TRAILING '.' FROM TRIM(TRAILING '0' FROM v_faltante::TEXT));
+        v_ref := v_ref || ' — faltaron ' || v_faltante_txt || ' sin existencia en Principal';
+      END IF;
+
+      IF v_a_sacar > 0 AND v_principal_id IS NOT NULL THEN
         PERFORM public.mover_inventario(
           rec.organizacion_id,
           NULL,
           jsonb_build_array(
             jsonb_build_object(
               'producto_id', rec.producto_id,
+              'almacen_id', v_principal_id,
               'tipo', 'Salida',
-              'cantidad', rec.cantidad,
-              'referencia', 'Venta (Stock reservado liquidado) Cotización ' || COALESCE(NEW.folio, NEW.id::TEXT),
+              'cantidad', v_a_sacar,
+              'referencia', v_ref,
               'cotizacion_id', NEW.id
             )
           )
         );
       ELSE
-        PERFORM public.mover_inventario(
+        -- Sin existencia en Principal: registrar movimiento informativo con cantidad 0 sin bloquear el cobro
+        INSERT INTO public.movimientos_inventario (
+          organizacion_id,
+          producto_id,
+          almacen_id,
+          tipo_movimiento,
+          cantidad,
+          referencia,
+          cotizacion_id
+        ) VALUES (
           rec.organizacion_id,
-          NULL,
-          jsonb_build_array(
-            jsonb_build_object(
-              'producto_id', rec.producto_id,
-              'tipo', 'Salida',
-              'cantidad', rec.cantidad,
-              'referencia', 'Venta Directa Cotización ' || COALESCE(NEW.folio, NEW.id::TEXT),
-              'cotizacion_id', NEW.id
-            )
-          )
+          rec.producto_id,
+          v_principal_id,
+          'Salida',
+          0,
+          v_ref,
+          NEW.id
         );
       END IF;
     END LOOP;

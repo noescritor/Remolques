@@ -242,7 +242,6 @@ export async function recibirFacturaAlmacenApi(
     lineas: LineaRecibirAlmacen[];
     confirmo_doble?: boolean;
     notas?: string;
-    almacen_id?: string | null;
   }
 ): Promise<{
   ok: boolean;

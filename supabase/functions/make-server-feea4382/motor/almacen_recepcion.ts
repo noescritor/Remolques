@@ -609,21 +609,16 @@ export async function recibirFacturaAlmacen(
   lineas: LineaRecepcionInput[],
   confirmoDoble: boolean = false,
   notas?: string | null,
-  almacenId?: string | null,
 ) {
   const sanitizadas = validarLoteRecepcion(facturaId, lineas);
-  const rpcParams: Record<string, unknown> = {
+  const { data, error } = await serviceClient.rpc("recibir_factura_almacen", {
     p_org: orgId,
     p_usuario: userId ?? null,
     p_factura_id: facturaId,
     p_lineas: sanitizadas,
     p_confirmo_doble: Boolean(confirmoDoble),
     p_notas: notas ? String(notas).trim().slice(0, 500) : null,
-  };
-  if (almacenId && String(almacenId).trim()) {
-    rpcParams.p_almacen_id = String(almacenId).trim();
-  }
-  const { data, error } = await serviceClient.rpc("recibir_factura_almacen", rpcParams);
+  });
   if (error) throw mapearErrorRpcAlmacen(error);
   return data;
 }
