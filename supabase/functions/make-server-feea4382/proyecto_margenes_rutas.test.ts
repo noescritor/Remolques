@@ -350,3 +350,51 @@ Deno.test("Número de consultas: 20 proyectos hacen a lo mucho 2 consultas más 
     );
   });
 });
+
+// ── Pruebas de revisión (Claude) ──
+
+Deno.test("Margen real (Claude): exactamente 50 ids se aceptan (el tope es inclusivo)", async () => {
+  await conMockPostgrest({ usuarios: USUARIOS, tablas: tablasTresProyectos() }, async () => {
+    const otros = Array.from({ length: 48 }, (_, i) =>
+      `bbbb0000-0000-4000-8000-${String(i + 1).padStart(12, "0")}`
+    );
+    const ids50 = [P1, P2, ...otros];
+    assertEquals(ids50.length, 50);
+    const res = await app.request(`/proyectos/margenes?ids=${ids50.join(",")}`, { headers: H("tok-admin") });
+    assertEquals(res.status, 200);
+    const body = await res.json();
+    assertEquals(Object.keys(body.margenes).sort(), [P1, P2].sort());
+  });
+});
+
+Deno.test("Margen real (Claude): filas de otra organización que apuntan a un proyecto propio no cuentan", async () => {
+  const limpias = tablasTresProyectos();
+  let esperado: any;
+  await conMockPostgrest({ usuarios: USUARIOS, tablas: limpias }, async () => {
+    const res = await app.request(`/proyectos/margenes?ids=${P1},${P2}`, { headers: H("tok-admin") });
+    assertEquals(res.status, 200);
+    esperado = (await res.json()).margenes;
+  });
+
+  const sucias = tablasTresProyectos();
+  const E_OTRA = "eeee0099-0000-4000-8000-000000000099";
+  (sucias.ordenes_trabajo as any[]).push({
+    id: E_OTRA, organizacion_id: ORG_B, proyecto_id: P1, etiqueta: "Ajeno", nomenclatura_id: "N-X", modelo: "Plat",
+    tipo_equipo: "Plataforma", linea_producto_id: null, etapa: "en_produccion", fecha_compromiso: null,
+    estado: "Pendiente", cotizacion_id: null, cancelada_el: null, created_at: "2026-10-05T00:00:00Z",
+  });
+  (sucias.cotizaciones as any[]).push({
+    id: "cot-otra", organizacion_id: ORG_B, proyecto_id: P1, folio: "COT-X", version: 1, cotizacion_padre_id: null,
+    estado: "Aprobada", subtotal: 999999, total: 999999, fecha_entrega: null,
+    created_at: "2026-10-05T00:00:00Z", updated_at: "2026-10-05T00:00:00Z",
+  });
+  (sucias.proyecto_gastos as any[]).push({
+    id: "g-otra", organizacion_id: ORG_B, proyecto_id: P2, orden_trabajo_id: null, categoria: "otro",
+    concepto: "Ajeno", monto: 77777, fecha: "2026-10-22", anulado: false,
+  });
+  await conMockPostgrest({ usuarios: USUARIOS, tablas: sucias }, async () => {
+    const res = await app.request(`/proyectos/margenes?ids=${P1},${P2}`, { headers: H("tok-admin") });
+    assertEquals(res.status, 200);
+    assertEquals((await res.json()).margenes, esperado);
+  });
+});
