@@ -261,6 +261,7 @@ export function TableroProduccionPage({ session, ajustes }: TableroProduccionPag
       estado: EstadoFase;
       fecha_propuesta?: string | null;
       fecha_fin?: string | null;
+      no_aplica?: boolean;
       nota?: string | null;
     }
   ) => {
@@ -286,6 +287,37 @@ export function TableroProduccionPage({ session, ajustes }: TableroProduccionPag
         cambio,
         session?.access_token
       );
+
+      // Sincronizar fecha_inicio y fase guardada desde el servidor
+      if (resp?.orden || resp?.fase) {
+        setDatosMatriz((prev) => {
+          if (!prev) return null;
+          return {
+            ...prev,
+            filas: prev.filas.map((f) => {
+              if (f.orden_id !== ordenId) return f;
+              const celdasSync = { ...f.celdas };
+              if (resp.fase) {
+                celdasSync[faseId] = {
+                  ...celdasSync[faseId],
+                  estado: resp.fase.estado,
+                  no_aplica: Boolean(resp.fase.no_aplica),
+                  fecha_propuesta: resp.fase.fecha_propuesta ?? null,
+                  fecha_fin: resp.fase.fecha_fin ?? null,
+                  nota: resp.fase.nota ?? null,
+                };
+              }
+              return {
+                ...f,
+                fecha_inicio: resp.orden?.fecha_inicio !== undefined ? resp.orden.fecha_inicio : f.fecha_inicio,
+                estado: resp.orden?.estado ?? f.estado,
+                estado_kanban: resp.orden?.estado_kanban ?? f.estado_kanban,
+                celdas: celdasSync,
+              };
+            }),
+          };
+        });
+      }
 
       // Si el servidor emitió avisos (e.g. subproceso tina), mostrarlos en toast warning
       if (resp.avisos && resp.avisos.length > 0) {

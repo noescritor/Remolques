@@ -17,6 +17,7 @@ export interface FaseMatriz {
 
 export interface CeldaMatriz {
   estado: 'pendiente' | 'en_proceso' | 'incompleta' | 'pausada' | 'terminada';
+  no_aplica?: boolean;
   fecha_propuesta: string | null;
   fecha_fin: string | null;
   nota: string | null;
@@ -106,6 +107,7 @@ export interface HistorialFaseItem {
   fase_orden: number;
   estado_anterior: string;
   estado_nuevo: string;
+  no_aplica?: boolean;
   fecha_propuesta: string | null;
   nota: string | null;
   usuario: string | null;
@@ -260,6 +262,7 @@ export async function actualizarFaseOrden(
     estado: string;
     fecha_propuesta?: string | null;
     fecha_fin?: string | null;
+    no_aplica?: boolean;
     nota?: string | null;
   },
   tokenOrClient?: string | any

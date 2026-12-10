@@ -5,6 +5,7 @@ export type SemaforoProduccion = 'terminado' | 'por_iniciar' | 'atrasado' | 'det
 
 export interface CeldaSemaforoInput {
   estado: string;
+  no_aplica?: boolean;
   fecha_propuesta?: string | null;
   fecha_inicio?: string | null;
   fecha_fin?: string | null;
@@ -219,6 +220,15 @@ export function parsearFechaPartes(fechaStr?: string | null): { anio: number; me
 }
 
 /**
+ * Convierte una fecha YYYY-MM-DD o timestamp ISO a YYYY-MM-DD en zona horaria America/Mexico_City.
+ */
+export function extraerFechaIsoMexico(fechaStr?: string | null): string {
+  const partes = parsearFechaPartes(fechaStr);
+  if (!partes) return '';
+  return `${partes.anio}-${String(partes.mes).padStart(2, '0')}-${String(partes.dia).padStart(2, '0')}`;
+}
+
+/**
  * Formatea una fecha como "06 nov" o "14 nov" en español MX.
  */
 export function formatearFechaCorta(fechaStr?: string | null): string {
@@ -350,6 +360,7 @@ export interface EstadoVisualCelda {
 export function calcularEstadoVisualCelda(
   celda?: {
     estado?: string | null;
+    no_aplica?: boolean | null;
     fecha_propuesta?: string | null;
     fecha_inicio?: string | null;
     fecha_fin?: string | null;
@@ -363,6 +374,16 @@ export function calcularEstadoVisualCelda(
 
   switch (estado) {
     case 'terminada': {
+      if (celda?.no_aplica === true) {
+        return {
+          estado: 'terminada',
+          texto: 'N/A',
+          esVencida: false,
+          claseColor: 'text-muted-foreground bg-muted/40 border border-border/70 hover:bg-muted/70',
+          ariaLabel: `${nombreFase}: no aplica`,
+          simbolo: 'N/A',
+        };
+      }
       const fecha = celda?.fecha_fin || celda?.fecha_propuesta;
       const fechaCorta = formatearFechaCorta(fecha);
       const fechaLarga = formatearFechaLarga(fecha);
@@ -622,6 +643,7 @@ export function aplicarCambioOptimistaFase(
     estado: string;
     fecha_propuesta?: string | null;
     fecha_fin?: string | null;
+    no_aplica?: boolean;
     nota?: string | null;
   },
   fases: any[],
@@ -638,17 +660,27 @@ export function aplicarCambioOptimistaFase(
     const celdasNuevas = { ...(f.celdas || {}) };
     const celdaActual = celdasNuevas[faseId] || {};
 
+    const noAplica = cambio.no_aplica === true;
+    const estadoFinal = noAplica ? 'terminada' : cambio.estado;
+
     let fechaFin = cambio.fecha_fin;
-    if (cambio.estado === 'terminada') {
+    if (noAplica) {
+      fechaFin = null;
+    } else if (estadoFinal === 'terminada') {
       fechaFin = fechaFin !== undefined ? fechaFin : hoy;
-    } else if (cambio.estado !== 'terminada') {
+    } else {
       fechaFin = null;
     }
 
     celdasNuevas[faseId] = {
       ...celdaActual,
-      estado: cambio.estado,
-      fecha_propuesta: cambio.fecha_propuesta !== undefined ? cambio.fecha_propuesta : celdaActual.fecha_propuesta,
+      estado: estadoFinal,
+      no_aplica: noAplica,
+      fecha_propuesta: noAplica
+        ? null
+        : cambio.fecha_propuesta !== undefined
+          ? cambio.fecha_propuesta
+          : celdaActual.fecha_propuesta,
       fecha_fin: fechaFin,
       nota: cambio.nota !== undefined ? cambio.nota : celdaActual.nota,
     };

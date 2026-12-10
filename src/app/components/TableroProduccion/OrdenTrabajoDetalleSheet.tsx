@@ -422,8 +422,16 @@ export function OrdenTrabajoDetalleSheet({
                         </span>
                         <span className="text-muted-foreground">→</span>
                         <span className="flex items-center gap-1 font-semibold text-foreground">
-                          {renderIconoEstado(item.estado_nuevo)}
-                          {formatearEstadoHistorial(item.estado_nuevo)}
+                          {item.no_aplica === true ? (
+                            <span className="px-1.5 py-0.5 rounded bg-muted text-muted-foreground border border-border/70 text-[10px] font-mono">
+                              N/A
+                            </span>
+                          ) : (
+                            <>
+                              {renderIconoEstado(item.estado_nuevo)}
+                              {formatearEstadoHistorial(item.estado_nuevo)}
+                            </>
+                          )}
                         </span>
                       </div>
 

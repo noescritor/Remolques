@@ -185,7 +185,7 @@ export async function obtenerMatrizProduccion(
   if (ordenIds.length > 0) {
     const { data: ofData, error: errOF } = await supabase
       .from("orden_fases")
-      .select("orden_trabajo_id, fase_id, estado, fecha_propuesta, fecha_fin, nota")
+      .select("orden_trabajo_id, fase_id, estado, no_aplica, fecha_propuesta, fecha_fin, nota")
       .in("orden_trabajo_id", ordenIds);
 
     if (errOF) throw errOF;
@@ -218,6 +218,7 @@ export async function obtenerMatrizProduccion(
       const c = celdasMap.get(f.id);
       const celdaData = {
         estado: c?.estado || "pendiente",
+        no_aplica: Boolean(c?.no_aplica),
         fecha_propuesta: c?.fecha_propuesta || null,
         fecha_fin: c?.fecha_fin || null,
         nota: c?.nota || null,
@@ -359,6 +360,35 @@ export async function obtenerMatrizProduccion(
   };
 }
 
+function validarFechaIsoCalendario(valor: unknown, nombreCampo = "fecha_fin"): string {
+  if (typeof valor !== "string") {
+    const err = new Error(`${nombreCampo} debe ser una fecha en formato YYYY-MM-DD`);
+    (err as any).status = 400;
+    (err as any).codigo = "fecha_invalida";
+    throw err;
+  }
+  const str = valor.trim();
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(str);
+  if (!m) {
+    const err = new Error(`${nombreCampo} debe tener formato YYYY-MM-DD`);
+    (err as any).status = 400;
+    (err as any).codigo = "fecha_invalida";
+    throw err;
+  }
+  const dt = new Date(Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3])));
+  if (
+    dt.getUTCFullYear() !== Number(m[1]) ||
+    dt.getUTCMonth() !== Number(m[2]) - 1 ||
+    dt.getUTCDate() !== Number(m[3])
+  ) {
+    const err = new Error(`La fecha '${str}' no es válida`);
+    (err as any).status = 400;
+    (err as any).codigo = "fecha_invalida";
+    throw err;
+  }
+  return str;
+}
+
 /**
  * Actualiza el estado de una fase de una orden mediante la RPC `actualizar_fase_orden`.
  */
@@ -368,16 +398,48 @@ export async function actualizarFaseMotor(
   ordenId: string,
   faseId: string,
   payload: {
-    estado: string;
+    estado?: string;
     fecha_propuesta?: string | null;
+    fecha_fin?: string | null;
+    no_aplica?: boolean;
     nota?: string | null;
   },
   usuarioId?: string | null,
   serviceClient?: any
 ) {
-  if (!payload || !payload.estado) {
+  const noAplica = payload?.no_aplica === true;
+  const estadoFinal = noAplica ? "terminada" : payload?.estado;
+
+  if (!payload || !estadoFinal) {
     const err = new Error("El estado de la fase es requerido");
     (err as any).status = 400;
+    (err as any).codigo = "estado_invalido";
+    throw err;
+  }
+
+  let fechaFinValida: string | null = null;
+  if (payload.fecha_fin !== undefined && payload.fecha_fin !== null && payload.fecha_fin !== "") {
+    fechaFinValida = validarFechaIsoCalendario(payload.fecha_fin, "fecha_fin");
+  }
+
+  if (noAplica && fechaFinValida !== null) {
+    const err = new Error("No se puede indicar fecha de término cuando la fase no aplica");
+    (err as any).status = 400;
+    (err as any).codigo = "fecha_fin_no_aplica";
+    throw err;
+  }
+
+  if (!noAplica && fechaFinValida !== null && estadoFinal !== "terminada") {
+    const err = new Error("Solo se puede indicar fecha de término cuando el estado es terminada");
+    (err as any).status = 400;
+    (err as any).codigo = "fecha_fin_sin_terminar";
+    throw err;
+  }
+
+  if (!noAplica && fechaFinValida !== null && fechaFinValida > obtenerHoyMexico()) {
+    const err = new Error("La fecha de término no puede ser posterior a hoy");
+    (err as any).status = 400;
+    (err as any).codigo = "fecha_fin_futura";
     throw err;
   }
 
@@ -386,27 +448,45 @@ export async function actualizarFaseMotor(
     p_org: orgId,
     p_orden: ordenId,
     p_fase: faseId,
-    p_estado: payload.estado,
+    p_estado: estadoFinal,
     p_fecha_propuesta: payload.fecha_propuesta || null,
     p_nota: payload.nota || null,
     p_usuario: usuarioId || null,
+    p_fecha_fin: fechaFinValida,
+    p_no_aplica: noAplica,
   });
 
   if (error) {
-    const msg = error.message || "";
-    const err = new Error(msg);
-    if (msg.includes("orden_cancelada")) {
+    const msg = String(error.message || "");
+    const m = /^([a-z0-9_]+):\s*(.+)$/i.exec(msg);
+    const codigoRpc = m ? m[1].toLowerCase() : null;
+    const mensajeLimpio = m ? m[2].trim() : msg;
+    const err = new Error(mensajeLimpio || "No se pudo actualizar la fase");
+
+    if (codigoRpc === "orden_cancelada" || msg.includes("orden_cancelada")) {
       (err as any).status = 409;
       (err as any).codigo = "orden_cancelada";
     } else if (
+      codigoRpc === "orden_no_encontrada" ||
       msg.includes("no encontrada") ||
       msg.includes("no pertenece a la organización")
     ) {
       (err as any).status = 404;
-    } else if (msg.includes("no pertenece a la línea")) {
+      (err as any).codigo = "orden_no_encontrada";
+    } else if (codigoRpc === "fase_no_pertenece_a_linea" || msg.includes("no pertenece a la línea")) {
       (err as any).status = 409;
+      (err as any).codigo = "fase_no_pertenece_a_linea";
+    } else if (
+      codigoRpc === "fecha_fin_futura" ||
+      codigoRpc === "fecha_fin_sin_terminar" ||
+      codigoRpc === "fecha_fin_no_aplica" ||
+      codigoRpc === "estado_invalido"
+    ) {
+      (err as any).status = 400;
+      (err as any).codigo = codigoRpc;
     } else {
       (err as any).status = 400;
+      (err as any).codigo = codigoRpc || "error_fase";
     }
     throw err;
   }
@@ -542,6 +622,7 @@ export async function obtenerHistorialOrdenMotor(
       fase_id,
       estado,
       estado_anterior,
+      no_aplica,
       fecha_propuesta,
       nota,
       usuario_id,
@@ -563,6 +644,7 @@ export async function obtenerHistorialOrdenMotor(
     fase_orden: h.fase?.orden || null,
     estado_anterior: h.estado_anterior || null,
     estado_nuevo: h.estado,
+    no_aplica: Boolean(h.no_aplica),
     fecha_propuesta: h.fecha_propuesta || null,
     nota: h.nota || null,
     usuario: h.usuario_id || "Sistema",
