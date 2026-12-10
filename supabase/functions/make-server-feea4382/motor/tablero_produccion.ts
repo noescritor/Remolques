@@ -198,32 +198,33 @@ export async function obtenerMatrizProduccion(
   // 3. Órdenes de trabajo de esta línea:
   //    - Normal (verSalidos = false): en_produccion, no canceladas, excluyendo Liberado.
   //    - Salidos (verSalidos = true): solo Liberado con salio_el IS NOT NULL (salidos por el botón), ordenados por salio_el DESC.
-  let queryOrdenes = supabase
-    .from("ordenes_trabajo")
-    .select(`
+  const selectOrdenes = `
       id, nomenclatura_id, etiqueta, cliente_id, cotizacion_id, modelo, tipo_equipo,
       origen, fecha_compromiso, fecha_pedido, fecha_inicio, material_faltante, estado, estado_kanban,
       etapa, ingresada_el, salio_el, salio_por, created_at,
       cliente:clientes(id, nombre_razon_social, nombre_contacto),
       cotizacion:cotizaciones(id, folio)
-    `)
-    .eq("organizacion_id", orgId)
-    .eq("linea_producto_id", linea.id)
-    .is("cancelada_el", null);
+    `;
 
-  if (verSalidos) {
-    queryOrdenes = queryOrdenes
-      .eq("estado", "Liberado")
-      .not("salio_el", "is", null)
-      .order("salio_el", { ascending: false });
-  } else {
-    queryOrdenes = queryOrdenes
-      .eq("etapa", "en_produccion")
-      .neq("estado", "Liberado")
-      .order("created_at", { ascending: true });
-  }
-
-  const { data: ordenes, error: errOrd } = await queryOrdenes;
+  const { data: ordenes, error: errOrd } = verSalidos
+    ? await supabase
+        .from("ordenes_trabajo")
+        .select(selectOrdenes)
+        .eq("organizacion_id", orgId)
+        .eq("linea_producto_id", linea.id)
+        .eq("estado", "Liberado")
+        .is("cancelada_el", null)
+        .not("salio_el", "is", null)
+        .order("salio_el", { ascending: false })
+    : await supabase
+        .from("ordenes_trabajo")
+        .select(selectOrdenes)
+        .eq("organizacion_id", orgId)
+        .eq("linea_producto_id", linea.id)
+        .eq("etapa", "en_produccion")
+        .is("cancelada_el", null)
+        .neq("estado", "Liberado")
+        .order("created_at", { ascending: true });
 
   if (errOrd) throw errOrd;
 
