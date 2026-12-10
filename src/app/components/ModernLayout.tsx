@@ -27,6 +27,7 @@ import { Button } from './ui/button';
 import { supabase } from '../utils/supabase/client';
 import { CARTERA_ACTUALIZADA_EVENT, carteraApi } from './Cobros/carteraApi';
 import { AvisosBell } from './Avisos/AvisosBell';
+import { CambiarPasswordForm } from './Cuenta/CambiarPasswordForm';
 
 interface ModernLayoutProps {
   session?: any;
@@ -39,6 +40,7 @@ interface ModernLayoutProps {
 
 function ModernSideNav({ currentPage, onNavigate, session, organizacion, loading }: { currentPage: string; onNavigate: (page: string) => void; session?: any; organizacion?: any; loading?: boolean }) {
   const [profileOpen, setProfileOpen] = useState(false);
+  const [cambiandoPassword, setCambiandoPassword] = useState(false);
   const [nombre, setNombre] = useState(session?.user?.user_metadata?.nombre || '');
   
   const handleUpdateProfile = async () => {
@@ -204,6 +206,31 @@ function ModernSideNav({ currentPage, onNavigate, session, organizacion, loading
             <div className="space-y-2">
               <Label>Correo Electrónico (No editable)</Label>
               <Input value={userEmail} disabled className="bg-gray-50" />
+            </div>
+
+            <div className="space-y-3 border-t border-border/50 pt-4">
+              <div className="flex items-center justify-between gap-2">
+                <Label>Contraseña</Label>
+                {!cambiandoPassword && (
+                  <Button type="button" variant="outline" size="sm" onClick={() => setCambiandoPassword(true)}>
+                    Cambiar contraseña
+                  </Button>
+                )}
+              </div>
+              {cambiandoPassword && (
+                <>
+                  <CambiarPasswordForm
+                    idPrefijo="perfil-password"
+                    onGuardado={() => {
+                      toast.success('Contraseña actualizada');
+                      setCambiandoPassword(false);
+                    }}
+                  />
+                  <Button type="button" variant="ghost" size="sm" className="w-full" onClick={() => setCambiandoPassword(false)}>
+                    Cancelar cambio de contraseña
+                  </Button>
+                </>
+              )}
             </div>
           </div>
           <DialogFooter>

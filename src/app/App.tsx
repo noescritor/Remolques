@@ -52,8 +52,20 @@ import { toast } from "sonner";
 import { supabase } from './utils/supabase/client';
 import { Session } from '@supabase/supabase-js';
 import { Login } from './components/Auth/Login';
+import { PrimerIngresoPassword } from './components/Cuenta/PrimerIngresoPassword';
+import { BASE_URL } from './utils/api';
+import {
+  CLAVE_AVISO_LOGIN,
+  EVENTO_CUENTA_DESACTIVADA,
+  EVENTO_DEBE_CAMBIAR_PASSWORD,
+  MENSAJE_CUENTA_DESACTIVADA,
+  instalarGuardiaCuenta,
+} from './utils/cuentaGuardia';
 import { WelcomeTour } from './components/WelcomeTour';
 import { Routes, Route, useNavigate, useLocation, Navigate, useParams } from 'react-router-dom';
+
+// Observa las respuestas 403 del API (cuenta desactivada / contraseña temporal pendiente)
+instalarGuardiaCuenta(BASE_URL);
 
 export default function App() {
   const navigate = useNavigate();
@@ -166,7 +178,41 @@ export default function App() {
     rolActual,
     errorRol,
     reintentarRol,
+    debeCambiarPassword,
+    cuentaActiva,
   } = useRolOrganizacion(session, organizacion?.id);
+
+  // Contraseña temporal pendiente: el perfil lo dice, o el API respondió 403 debe_cambiar_password
+  const [forzarCambioPassword, setForzarCambioPassword] = useState(false);
+  const mostrarPrimerIngreso = Boolean(session) && (debeCambiarPassword || forzarCambioPassword);
+
+  useEffect(() => {
+    const alForzarCambio = () => setForzarCambioPassword(true);
+    window.addEventListener(EVENTO_DEBE_CAMBIAR_PASSWORD, alForzarCambio);
+    return () => window.removeEventListener(EVENTO_DEBE_CAMBIAR_PASSWORD, alForzarCambio);
+  }, []);
+
+  // Cuenta desactivada (perfil o 403 cuenta_desactivada): cerrar sesión con aviso en el login
+  useEffect(() => {
+    const cerrarPorDesactivacion = () => {
+      try {
+        sessionStorage.setItem(CLAVE_AVISO_LOGIN, MENSAJE_CUENTA_DESACTIVADA);
+      } catch {
+        // sin sessionStorage: el cierre de sesión igual procede
+      }
+      supabase.auth.signOut();
+    };
+    if (session && !cuentaActiva) cerrarPorDesactivacion();
+    window.addEventListener(EVENTO_CUENTA_DESACTIVADA, cerrarPorDesactivacion);
+    return () => window.removeEventListener(EVENTO_CUENTA_DESACTIVADA, cerrarPorDesactivacion);
+  }, [session, cuentaActiva]);
+
+  const alGuardarPasswordPropia = async () => {
+    setForzarCambioPassword(false);
+    await reintentarRol();
+    await loadData();
+    toast.success('Contraseña actualizada');
+  };
 
   // Mostrar aviso con botón Reintentar si falló la lectura del rol real desde perfiles_organizacion
   useEffect(() => {
@@ -878,6 +924,15 @@ export default function App() {
 
   if (!session) {
     return <Login />;
+  }
+
+  if (mostrarPrimerIngreso) {
+    return (
+      <>
+        <PrimerIngresoPassword email={session.user?.email} onGuardado={alGuardarPasswordPropia} />
+        <Toaster />
+      </>
+    );
   }
 
   // ── Ruta PDF standalone (fuera del layout) ──

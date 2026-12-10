@@ -1,8 +1,13 @@
-import React, { useState } from 'react';
-import { Mail, UserPlus, Trash2, Shield, User, Building, PlusCircle } from 'lucide-react';
+import React, { useEffect, useState } from 'react';
+import { Mail, UserPlus, Trash2, Shield, User, Building, PlusCircle, KeyRound, Shuffle, Ban, RotateCcw, UserCheck } from 'lucide-react';
 import { useSupabaseData } from '../../hooks/useSupabaseData';
 import { AREAS_OPERATIVAS, AreaOperativa, avisosApi } from '../Avisos/avisosApi';
 import { toast } from 'sonner';
+import { supabase } from '../../utils/supabase/client';
+import { cuentasApi } from '../../utils/cuentasApi';
+import { generarPasswordTemporal } from '../../utils/passwordTemporal';
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '../ui/dialog';
+import { Button } from '../ui/button';
 
 const ToggleSwitch: React.FC<{
   checked: boolean;
@@ -48,7 +53,8 @@ export const EquipoManager: React.FC<{
     crearOrganizacionConInvitacion,
     isSuperAdmin,
     organizacionesList,
-    actualizarModulosOrganizacion
+    actualizarModulosOrganizacion,
+    loadData,
   } = useSupabaseData(token);
 
   const rolNorm = String(rolActual || 'usuario').trim().toLowerCase();
@@ -61,6 +67,90 @@ export const EquipoManager: React.FC<{
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
   const [success, setSuccess] = useState('');
+
+  // Alta de cuenta con contraseña temporal (solo admin / propietario)
+  const [altaNombre, setAltaNombre] = useState('');
+  const [altaEmail, setAltaEmail] = useState('');
+  const [altaRol, setAltaRol] = useState<'admin' | 'usuario'>('usuario');
+  const [altaArea, setAltaArea] = useState('');
+  const [altaPassword, setAltaPassword] = useState('');
+  const [altaCargando, setAltaCargando] = useState(false);
+  const [altaError, setAltaError] = useState('');
+  const [altaExito, setAltaExito] = useState('');
+
+  // Acciones sobre una cuenta: restablecer contraseña / desactivar / reactivar (con confirmación)
+  const [accion, setAccion] = useState<{ tipo: 'restablecer' | 'desactivar' | 'reactivar'; miembro: any } | null>(null);
+  const [accionPassword, setAccionPassword] = useState('');
+  const [accionError, setAccionError] = useState('');
+  const [accionCargando, setAccionCargando] = useState(false);
+  const [miUsuarioId, setMiUsuarioId] = useState('');
+
+  useEffect(() => {
+    supabase.auth.getSession().then(({ data }) => setMiUsuarioId(data.session?.user?.id || ''));
+  }, [token]);
+
+  const handleAltaCuenta = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setAltaCargando(true);
+    setAltaError('');
+    setAltaExito('');
+    try {
+      await cuentasApi.altaCuenta({
+        nombre: altaNombre.trim(),
+        email: altaEmail.trim(),
+        rol: altaRol,
+        area_operativa: altaArea || null,
+        password_temporal: altaPassword,
+      });
+      setAltaExito('Cuenta creada. Comparte la contraseña temporal; la persona la cambia al entrar.');
+      setAltaNombre('');
+      setAltaEmail('');
+      setAltaRol('usuario');
+      setAltaArea('');
+      setAltaPassword('');
+      await loadData();
+    } catch (err: any) {
+      setAltaError(
+        err?.codigo === 'invitacion_duplicada'
+          ? 'Ya hay una invitación pendiente para ese correo. Cancélala en "Invitaciones Pendientes" y vuelve a intentar.'
+          : err?.message || 'No se pudo crear la cuenta.',
+      );
+    } finally {
+      setAltaCargando(false);
+    }
+  };
+
+  const abrirAccion = (tipo: 'restablecer' | 'desactivar' | 'reactivar', miembro: any) => {
+    setAccion({ tipo, miembro });
+    setAccionPassword(tipo === 'restablecer' ? generarPasswordTemporal() : '');
+    setAccionError('');
+  };
+
+  const confirmarAccion = async () => {
+    if (!accion) return;
+    const uid = String(accion.miembro.usuario_id || '');
+    setAccionCargando(true);
+    setAccionError('');
+    try {
+      if (accion.tipo === 'restablecer') {
+        await cuentasApi.restablecerPassword(uid, accionPassword);
+        toast.success(`Contraseña temporal de ${accion.miembro.email} restablecida. Compártela con la persona.`);
+      } else if (accion.tipo === 'desactivar') {
+        await cuentasApi.desactivar(uid);
+        toast.success(`Cuenta de ${accion.miembro.email} desactivada`);
+      } else {
+        await cuentasApi.reactivar(uid);
+        toast.success(`Cuenta de ${accion.miembro.email} reactivada`);
+      }
+      setAccion(null);
+      setAccionPassword('');
+      await loadData();
+    } catch (err: any) {
+      setAccionError(err?.message || 'No se pudo completar la acción.');
+    } finally {
+      setAccionCargando(false);
+    }
+  };
 
   // Estados para crear nueva organización e invitar
   const [newOrgName, setNewOrgName] = useState('');
@@ -169,7 +259,7 @@ export const EquipoManager: React.FC<{
       )}
 
       {puedeAdministrar && (
-      <div className={`grid grid-cols-1 ${puedeSuperAdmin ? 'md:grid-cols-2' : ''} gap-6`}>
+      <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
         {/* Formulario 1: Invitar a mi organización (Solo admin / propietario) */}
         <div className="bg-card shadow rounded-lg overflow-hidden border border-border/50 p-5 flex flex-col justify-between">
           <div>
@@ -238,6 +328,144 @@ export const EquipoManager: React.FC<{
             </form>
           </div>
         </div>
+
+        {/* Formulario: Dar de alta una cuenta con contraseña temporal (Solo admin / propietario) */}
+        <section
+          aria-labelledby="titulo-dar-de-alta"
+          className="bg-card shadow rounded-lg overflow-hidden border border-border/50 p-5 flex flex-col justify-between"
+        >
+          <div>
+            <h3 id="titulo-dar-de-alta" className="text-lg leading-6 font-medium text-foreground flex items-center gap-2">
+              <KeyRound className="h-5 w-5 text-accent-blue" />
+              Dar de alta
+            </h3>
+            <p className="mt-2 text-sm text-muted-foreground">
+              Crea la cuenta con una contraseña temporal. La persona entra y pone la suya.
+            </p>
+
+            {altaError && (
+              <div role="alert" className="mt-4 bg-accent-pink/10 text-accent-pink p-3 rounded-md text-sm border border-accent-pink/20">
+                {altaError}
+              </div>
+            )}
+            {altaExito && (
+              <div role="status" className="mt-4 bg-accent-green/10 text-accent-green p-3 rounded-md text-sm border border-accent-green/20">
+                {altaExito}
+              </div>
+            )}
+
+            <form onSubmit={handleAltaCuenta} className="mt-5 space-y-4">
+              <div>
+                <label htmlFor="alta-nombre" className="block text-xs font-medium text-muted-foreground uppercase tracking-wider mb-1">
+                  Nombre
+                </label>
+                <input
+                  id="alta-nombre"
+                  type="text"
+                  required
+                  autoComplete="off"
+                  value={altaNombre}
+                  onChange={(e) => setAltaNombre(e.target.value)}
+                  className="block w-full sm:text-sm rounded-md py-2 px-3 border border-border bg-white/[0.04] text-foreground placeholder:text-muted-foreground focus:ring-accent-blue focus:border-accent-blue focus:outline-none"
+                  placeholder="Nombre de la persona"
+                />
+              </div>
+
+              <div>
+                <label htmlFor="alta-email" className="block text-xs font-medium text-muted-foreground uppercase tracking-wider mb-1">
+                  Correo
+                </label>
+                <div className="relative rounded-md shadow-sm">
+                  <div className="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none">
+                    <Mail className="h-4 w-4 text-muted-foreground" />
+                  </div>
+                  <input
+                    id="alta-email"
+                    type="email"
+                    required
+                    autoComplete="off"
+                    value={altaEmail}
+                    onChange={(e) => setAltaEmail(e.target.value)}
+                    className="block w-full pl-9 sm:text-sm rounded-md py-2 px-3 border border-border bg-white/[0.04] text-foreground placeholder:text-muted-foreground focus:ring-accent-blue focus:border-accent-blue focus:outline-none"
+                    placeholder="nombre@leolca.internal"
+                  />
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                <div>
+                  <label htmlFor="alta-rol" className="block text-xs font-medium text-muted-foreground uppercase tracking-wider mb-1">
+                    Rol
+                  </label>
+                  <select
+                    id="alta-rol"
+                    value={altaRol}
+                    onChange={(e) => setAltaRol(e.target.value as 'admin' | 'usuario')}
+                    className="block w-full pl-3 pr-10 py-2 text-base sm:text-sm rounded-md border border-border bg-white/[0.04] text-foreground focus:outline-none focus:ring-accent-blue focus:border-accent-blue"
+                  >
+                    <option value="usuario">Usuario Regular</option>
+                    <option value="admin">Administrador</option>
+                  </select>
+                </div>
+                <div>
+                  <label htmlFor="alta-area" className="block text-xs font-medium text-muted-foreground uppercase tracking-wider mb-1">
+                    Área
+                  </label>
+                  <select
+                    id="alta-area"
+                    value={altaArea}
+                    onChange={(e) => setAltaArea(e.target.value)}
+                    className="block w-full pl-3 pr-10 py-2 text-base sm:text-sm rounded-md border border-border bg-white/[0.04] text-foreground focus:outline-none focus:ring-accent-blue focus:border-accent-blue"
+                  >
+                    <option value="">Sin área</option>
+                    {AREAS_OPERATIVAS.map((area) => (
+                      <option key={area} value={area}>
+                        {area}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              </div>
+
+              <div>
+                <label htmlFor="alta-password" className="block text-xs font-medium text-muted-foreground uppercase tracking-wider mb-1">
+                  Contraseña temporal
+                </label>
+                <div className="flex gap-2">
+                  <input
+                    id="alta-password"
+                    type="text"
+                    required
+                    minLength={8}
+                    autoComplete="off"
+                    spellCheck={false}
+                    value={altaPassword}
+                    onChange={(e) => setAltaPassword(e.target.value)}
+                    aria-describedby="alta-password-ayuda"
+                    className="block w-full sm:text-sm font-mono rounded-md py-2 px-3 border border-border bg-white/[0.04] text-foreground placeholder:text-muted-foreground focus:ring-accent-blue focus:border-accent-blue focus:outline-none"
+                    placeholder="Mínimo 8 caracteres"
+                  />
+                  <Button type="button" variant="outline" onClick={() => setAltaPassword(generarPasswordTemporal())}>
+                    <Shuffle className="h-4 w-4" />
+                    Generar
+                  </Button>
+                </div>
+                <p id="alta-password-ayuda" className="mt-1 text-xs text-muted-foreground">
+                  Cópiala antes de crear la cuenta: no se vuelve a mostrar.
+                </p>
+              </div>
+
+              <button
+                type="submit"
+                disabled={altaCargando}
+                className="w-full inline-flex items-center justify-center px-4 py-2 border border-transparent shadow-sm font-medium rounded-md text-foreground bg-accent-blue hover:bg-accent-blue/80 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-accent-blue text-sm disabled:opacity-50 transition-colors mt-2"
+              >
+                <UserPlus className="-ml-1 mr-2 h-4 w-4" />
+                {altaCargando ? 'Creando...' : 'Crear cuenta'}
+              </button>
+            </form>
+          </div>
+        </section>
 
         {/* Formulario 2: Crear nueva organización e invitar (Solo Super Admin) */}
         {puedeSuperAdmin && (
@@ -333,8 +561,13 @@ export const EquipoManager: React.FC<{
               equipo.map((miembro: any) => {
                 const uid = String(miembro.usuario_id || miembro.id || '');
                 const areaActual = areasLocales[uid] !== undefined ? areasLocales[uid] : (miembro.area_operativa || '');
+                const desactivada = miembro.activo === false;
+                const debeCambiar = miembro.debe_cambiar_password === true;
+                const esYo = Boolean(miUsuarioId) && uid === miUsuarioId;
+                const esPropietario = miembro.rol === 'propietario';
+                const puedeTocar = puedeAdministrar && !esYo && !(esPropietario && rolNorm !== 'propietario');
                 return (
-                <li key={miembro.id} className="p-4 hover:bg-muted/50 transition-colors">
+                <li key={miembro.id} className={`p-4 hover:bg-muted/50 transition-colors ${desactivada ? 'opacity-60 grayscale' : ''}`}>
                   <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                     <div className="flex items-center min-w-0">
                       <div className="flex-shrink-0">
@@ -356,6 +589,16 @@ export const EquipoManager: React.FC<{
                           {!puedeAdministrar && (
                             <span className="inline-flex items-center px-2 py-0.5 rounded-md text-[11px] font-medium bg-muted text-foreground border border-border">
                               {areaActual || 'Sin área'}
+                            </span>
+                          )}
+                          {desactivada && (
+                            <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-mono uppercase bg-white/10 text-muted-foreground border border-border">
+                              Desactivada
+                            </span>
+                          )}
+                          {debeCambiar && !desactivada && (
+                            <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-mono uppercase bg-accent-yellow/10 text-accent-yellow border border-accent-yellow/20">
+                              Debe cambiar contraseña
                             </span>
                           )}
                         </div>
@@ -388,6 +631,32 @@ export const EquipoManager: React.FC<{
                       </div>
                     )}
                   </div>
+
+                  {puedeTocar && (
+                    <div className="mt-3 flex flex-wrap gap-2 sm:ml-14">
+                      <Button type="button" variant="outline" size="sm" onClick={() => abrirAccion('restablecer', miembro)}>
+                        <KeyRound className="h-3.5 w-3.5" />
+                        Restablecer contraseña
+                      </Button>
+                      {desactivada ? (
+                        <Button type="button" variant="outline" size="sm" onClick={() => abrirAccion('reactivar', miembro)}>
+                          <RotateCcw className="h-3.5 w-3.5" />
+                          Reactivar
+                        </Button>
+                      ) : (
+                        <Button
+                          type="button"
+                          variant="outline"
+                          size="sm"
+                          className="text-accent-pink border-accent-pink/30 hover:text-accent-pink"
+                          onClick={() => abrirAccion('desactivar', miembro)}
+                        >
+                          <Ban className="h-3.5 w-3.5" />
+                          Desactivar
+                        </Button>
+                      )}
+                    </div>
+                  )}
                 </li>
                 );
               })
@@ -433,6 +702,77 @@ export const EquipoManager: React.FC<{
           </ul>
         </div>
       </div>
+
+      {/* Confirmación de acciones sobre una cuenta */}
+      <Dialog open={accion !== null} onOpenChange={(abierto) => { if (!abierto && !accionCargando) setAccion(null); }}>
+        <DialogContent className="sm:max-w-[440px]">
+          <DialogHeader>
+            <DialogTitle>
+              {accion?.tipo === 'restablecer' && 'Restablecer contraseña'}
+              {accion?.tipo === 'desactivar' && 'Desactivar cuenta'}
+              {accion?.tipo === 'reactivar' && 'Reactivar cuenta'}
+            </DialogTitle>
+            <DialogDescription>
+              {accion?.tipo === 'restablecer' &&
+                `Escribe la contraseña temporal de ${accion?.miembro?.email}. La persona deberá cambiarla al entrar.`}
+              {accion?.tipo === 'desactivar' &&
+                `${accion?.miembro?.email} ya no podrá entrar al sistema. No se borra nada de lo que capturó y puedes reactivarla cuando quieras.`}
+              {accion?.tipo === 'reactivar' && `${accion?.miembro?.email} podrá volver a entrar al sistema.`}
+            </DialogDescription>
+          </DialogHeader>
+
+          {accion?.tipo === 'restablecer' && (
+            <div className="space-y-2">
+              <label htmlFor="restablecer-password" className="block text-xs font-medium text-muted-foreground uppercase tracking-wider">
+                Contraseña temporal
+              </label>
+              <div className="flex gap-2">
+                <input
+                  id="restablecer-password"
+                  type="text"
+                  autoComplete="off"
+                  spellCheck={false}
+                  minLength={8}
+                  value={accionPassword}
+                  onChange={(e) => setAccionPassword(e.target.value)}
+                  className="block w-full sm:text-sm font-mono rounded-md py-2 px-3 border border-border bg-white/[0.04] text-foreground focus:ring-accent-blue focus:border-accent-blue focus:outline-none"
+                />
+                <Button type="button" variant="outline" onClick={() => setAccionPassword(generarPasswordTemporal())}>
+                  <Shuffle className="h-4 w-4" />
+                  Generar
+                </Button>
+              </div>
+              <p className="text-xs text-muted-foreground">Mínimo 8 caracteres. Cópiala antes de confirmar: no se vuelve a mostrar.</p>
+            </div>
+          )}
+
+          {accionError && (
+            <div role="alert" className="bg-accent-pink/10 text-accent-pink p-3 rounded-md text-sm border border-accent-pink/20">
+              {accionError}
+            </div>
+          )}
+
+          <DialogFooter>
+            <Button type="button" variant="outline" disabled={accionCargando} onClick={() => setAccion(null)}>
+              Cancelar
+            </Button>
+            <Button
+              type="button"
+              disabled={accionCargando || (accion?.tipo === 'restablecer' && accionPassword.length < 8)}
+              onClick={confirmarAccion}
+            >
+              {accion?.tipo === 'reactivar' ? <UserCheck className="h-4 w-4" /> : accion?.tipo === 'desactivar' ? <Ban className="h-4 w-4" /> : <KeyRound className="h-4 w-4" />}
+              {accionCargando
+                ? 'Procesando...'
+                : accion?.tipo === 'restablecer'
+                  ? 'Restablecer'
+                  : accion?.tipo === 'desactivar'
+                    ? 'Desactivar'
+                    : 'Reactivar'}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
 
       {/* Administración de Organizaciones y Módulos (Solo Super-Admin) */}
       {puedeSuperAdmin && (
