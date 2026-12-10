@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import {
   calcularEstadoVisualCelda,
+  extraerFechaIsoMexico,
   formatearFechaCorta,
   sumarDiasAFecha,
   obtenerHoyMexico,
@@ -9,6 +10,7 @@ import {
 import { Popover, PopoverContent, PopoverTrigger } from '../ui/popover';
 import { Button } from '../ui/button';
 import { Input } from '../ui/input';
+import { Label } from '../ui/label';
 import {
   Check,
   Play,
@@ -18,6 +20,7 @@ import {
   Calendar,
   Plus,
   Minus,
+  Ban,
 } from 'lucide-react';
 import { cn } from '../ui/utils';
 
@@ -33,6 +36,7 @@ interface CeldaFaseMenuProps {
   };
   celda?: {
     estado?: string | null;
+    no_aplica?: boolean | null;
     fecha_propuesta?: string | null;
     fecha_fin?: string | null;
     nota?: string | null;
@@ -46,6 +50,7 @@ interface CeldaFaseMenuProps {
       estado: EstadoFase;
       fecha_propuesta?: string | null;
       fecha_fin?: string | null;
+      no_aplica?: boolean;
       nota?: string | null;
     }
   ) => Promise<void> | void;
@@ -64,44 +69,65 @@ export function CeldaFaseMenu({
   const estadoVisual = calcularEstadoVisualCelda(celda, fase.nombre, hoy);
 
   const estadoActual = (celda?.estado || 'pendiente') as EstadoFase;
+  const esNoAplica = estadoActual === 'terminada' && celda?.no_aplica === true;
   const duracion = fase.duracion_dias || 1;
 
   // Estados locales editables en el menú
   const [fechaPropuesta, setFechaPropuesta] = useState<string>(
     celda?.fecha_propuesta || ''
   );
+  const [fechaFinInput, setFechaFinInput] = useState<string>(
+    extraerFechaIsoMexico(celda?.fecha_fin) || hoy
+  );
+  const [eligiendoTerminada, setEligiendoTerminada] = useState<boolean>(false);
   const [nota, setNota] = useState<string>(celda?.nota || '');
 
   // Sincronizar al abrir el menú
   const handleOpenChange = (open: boolean) => {
     if (open) {
       setFechaPropuesta(celda?.fecha_propuesta || '');
+      setFechaFinInput(extraerFechaIsoMexico(celda?.fecha_fin) || hoy);
+      setEligiendoTerminada(false);
       setNota(celda?.nota || '');
     }
     setAbierto(open);
   };
 
-  const ejecutarAccion = async (nuevoEstado: EstadoFase, propsExtra?: { fecha_propuesta?: string | null; fecha_fin?: string | null; nota?: string | null }) => {
+  const ejecutarAccion = async (
+    nuevoEstado: EstadoFase,
+    propsExtra?: {
+      fecha_propuesta?: string | null;
+      fecha_fin?: string | null;
+      no_aplica?: boolean;
+      nota?: string | null;
+    }
+  ) => {
     setAbierto(false);
 
-    let fechaFin = propsExtra?.fecha_fin;
-    if (nuevoEstado === 'terminada') {
-      fechaFin = fechaFin !== undefined ? fechaFin : hoy;
+    const noAplica = propsExtra?.no_aplica === true;
+    const estadoFinal: EstadoFase = noAplica ? 'terminada' : nuevoEstado;
+
+    let fechaFin: string | null = null;
+    if (noAplica) {
+      fechaFin = null;
+    } else if (estadoFinal === 'terminada') {
+      fechaFin = propsExtra?.fecha_fin !== undefined ? propsExtra.fecha_fin : (fechaFinInput || hoy);
     } else {
       fechaFin = null;
     }
 
     let fProp = propsExtra?.fecha_propuesta !== undefined ? propsExtra.fecha_propuesta : (fechaPropuesta || null);
-    if (nuevoEstado === 'pendiente') {
+    if (estadoFinal === 'pendiente' || noAplica) {
       fProp = null;
     }
 
     const notaFinal = propsExtra?.nota !== undefined ? propsExtra.nota : (nota.trim() || null);
 
     await onCambiarFase(ordenId, fase.id, {
-      estado: nuevoEstado,
+      estado: estadoFinal,
       fecha_propuesta: fProp,
       fecha_fin: fechaFin,
+      no_aplica: noAplica,
       nota: notaFinal,
     });
   };
@@ -118,6 +144,48 @@ export function CeldaFaseMenu({
       nota: nota.trim() || null,
     });
   };
+
+  const fechaFinEsFutura = Boolean(fechaFinInput && fechaFinInput > hoy);
+
+  const renderBloqueFechaTermino = (etiquetaBoton: string) => (
+    <div
+      data-testid="bloque-fecha-termino"
+      className="rounded-md border border-emerald-500/35 p-2 bg-emerald-500/5 space-y-1.5"
+    >
+      <Label
+        htmlFor={`fecha-fin-${ordenId}-${fase.id}`}
+        className="text-xs text-foreground flex items-center gap-1 font-medium"
+      >
+        <Calendar className="w-3.5 h-3.5 text-emerald-500" />
+        Se terminó el
+      </Label>
+      <Input
+        id={`fecha-fin-${ordenId}-${fase.id}`}
+        aria-label="Se terminó el"
+        type="date"
+        max={hoy}
+        value={fechaFinInput}
+        onChange={(e) => setFechaFinInput(e.target.value)}
+        className="h-7 text-xs px-2 py-0 font-mono bg-background"
+      />
+      {fechaFinEsFutura && (
+        <p className="text-[11px] text-destructive">
+          La fecha no puede ser posterior a hoy.
+        </p>
+      )}
+      <Button
+        type="button"
+        variant="default"
+        size="sm"
+        disabled={!fechaFinInput || fechaFinEsFutura}
+        className="w-full text-xs bg-emerald-600 hover:bg-emerald-700 text-white h-7"
+        onClick={() => ejecutarAccion('terminada', { fecha_fin: fechaFinInput, no_aplica: false })}
+      >
+        <Check className="w-3.5 h-3.5 mr-1.5" />
+        {etiquetaBoton}
+      </Button>
+    </div>
+  );
 
   return (
     <Popover open={abierto} onOpenChange={handleOpenChange}>
@@ -172,32 +240,46 @@ export function CeldaFaseMenu({
                 Iniciar ({duracion} {duracion === 1 ? 'día' : 'días'})
               </Button>
 
-              <Button
-                type="button"
-                variant="outline"
-                size="sm"
-                className="w-full justify-start text-xs border-border/60 hover:bg-muted text-foreground h-8"
-                onClick={() => ejecutarAccion('terminada', { fecha_fin: hoy })}
-              >
-                <Check className="w-3.5 h-3.5 mr-2 text-emerald-600 dark:text-emerald-400" />
-                Terminar hoy
-              </Button>
+              {eligiendoTerminada ? (
+                renderBloqueFechaTermino('Confirmar terminada')
+              ) : (
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  className="w-full justify-start text-xs border-border/60 hover:bg-muted text-foreground h-8"
+                  onClick={() => {
+                    setFechaFinInput(hoy);
+                    setEligiendoTerminada(true);
+                  }}
+                >
+                  <Check className="w-3.5 h-3.5 mr-2 text-emerald-600 dark:text-emerald-400" />
+                  Terminada
+                </Button>
+              )}
             </div>
           )}
 
           {/* CASO: EN PROCESO */}
           {estadoActual === 'en_proceso' && (
             <div className="space-y-2">
-              <Button
-                type="button"
-                variant="default"
-                size="sm"
-                className="w-full justify-start text-xs bg-emerald-600 hover:bg-emerald-700 text-white h-8"
-                onClick={() => ejecutarAccion('terminada', { fecha_fin: hoy })}
-              >
-                <Check className="w-3.5 h-3.5 mr-2" />
-                Terminar hoy
-              </Button>
+              {eligiendoTerminada ? (
+                renderBloqueFechaTermino('Confirmar terminada')
+              ) : (
+                <Button
+                  type="button"
+                  variant="default"
+                  size="sm"
+                  className="w-full justify-start text-xs bg-emerald-600 hover:bg-emerald-700 text-white h-8"
+                  onClick={() => {
+                    setFechaFinInput(hoy);
+                    setEligiendoTerminada(true);
+                  }}
+                >
+                  <Check className="w-3.5 h-3.5 mr-2" />
+                  Terminada
+                </Button>
+              )}
 
               <div className="grid grid-cols-2 gap-1.5">
                 <Button
@@ -280,16 +362,23 @@ export function CeldaFaseMenu({
                 Reanudar (en proceso)
               </Button>
 
-              <Button
-                type="button"
-                variant="outline"
-                size="sm"
-                className="w-full justify-start text-xs border-border/60 hover:bg-muted text-foreground h-8"
-                onClick={() => ejecutarAccion('terminada', { fecha_fin: hoy })}
-              >
-                <Check className="w-3.5 h-3.5 mr-2 text-emerald-600 dark:text-emerald-400" />
-                Terminar hoy
-              </Button>
+              {eligiendoTerminada ? (
+                renderBloqueFechaTermino('Confirmar terminada')
+              ) : (
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  className="w-full justify-start text-xs border-border/60 hover:bg-muted text-foreground h-8"
+                  onClick={() => {
+                    setFechaFinInput(hoy);
+                    setEligiendoTerminada(true);
+                  }}
+                >
+                  <Check className="w-3.5 h-3.5 mr-2 text-emerald-600 dark:text-emerald-400" />
+                  Terminada
+                </Button>
+              )}
             </div>
           )}
 
@@ -307,22 +396,49 @@ export function CeldaFaseMenu({
                 Reanudar (en proceso)
               </Button>
 
-              <Button
-                type="button"
-                variant="outline"
-                size="sm"
-                className="w-full justify-start text-xs border-border/60 hover:bg-muted text-foreground h-8"
-                onClick={() => ejecutarAccion('terminada', { fecha_fin: hoy })}
-              >
-                <Check className="w-3.5 h-3.5 mr-2 text-emerald-600 dark:text-emerald-400" />
-                Terminar hoy
-              </Button>
+              {eligiendoTerminada ? (
+                renderBloqueFechaTermino('Confirmar terminada')
+              ) : (
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  className="w-full justify-start text-xs border-border/60 hover:bg-muted text-foreground h-8"
+                  onClick={() => {
+                    setFechaFinInput(hoy);
+                    setEligiendoTerminada(true);
+                  }}
+                >
+                  <Check className="w-3.5 h-3.5 mr-2 text-emerald-600 dark:text-emerald-400" />
+                  Terminada
+                </Button>
+              )}
             </div>
           )}
 
-          {/* CASO: TERMINADA */}
+          {/* CASO: TERMINADA (normal o No aplica) */}
           {estadoActual === 'terminada' && (
-            <div className="space-y-1.5">
+            <div className="space-y-2">
+              {!esNoAplica ? (
+                renderBloqueFechaTermino('Guardar fecha de término')
+              ) : eligiendoTerminada ? (
+                renderBloqueFechaTermino('Confirmar terminada')
+              ) : (
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  className="w-full justify-start text-xs border-border/60 hover:bg-muted text-foreground h-8"
+                  onClick={() => {
+                    setFechaFinInput(hoy);
+                    setEligiendoTerminada(true);
+                  }}
+                >
+                  <Check className="w-3.5 h-3.5 mr-2 text-emerald-600 dark:text-emerald-400" />
+                  Marcar como terminada
+                </Button>
+              )}
+
               <Button
                 type="button"
                 variant="outline"
@@ -338,6 +454,20 @@ export function CeldaFaseMenu({
                 Reabrir (en proceso)
               </Button>
             </div>
+          )}
+
+          {/* Opción "No aplica" (disponible si todavía no es No aplica) */}
+          {!esNoAplica && (
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              className="w-full justify-start text-xs border-border/60 text-muted-foreground hover:text-foreground hover:bg-muted h-8"
+              onClick={() => ejecutarAccion('terminada', { no_aplica: true, fecha_fin: null })}
+            >
+              <Ban className="w-3.5 h-3.5 mr-2" />
+              No aplica
+            </Button>
           )}
 
           {/* Campo de nota opcional */}

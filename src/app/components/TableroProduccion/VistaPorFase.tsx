@@ -31,6 +31,7 @@ interface VistaPorFaseProps {
       estado: EstadoFase;
       fecha_propuesta?: string | null;
       fecha_fin?: string | null;
+      no_aplica?: boolean;
       nota?: string | null;
     }
   ) => Promise<void>;
