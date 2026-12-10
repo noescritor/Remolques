@@ -684,6 +684,22 @@ export async function listarFacturas(
   };
 }
 
+function validarTipoDocumentoEditable(
+  raw: unknown,
+  permitirUndefined: boolean
+): "factura" | "nota_remision" | undefined {
+  if (raw === undefined || raw === null || raw === "") {
+    return permitirUndefined ? undefined : "factura";
+  }
+  if (raw === "factura" || raw === "nota_remision") {
+    return raw;
+  }
+  const err: any = new Error("El tipo de documento debe ser 'factura' o 'nota_remision'");
+  err.status = 400;
+  err.codigo = "tipo_documento_invalido";
+  throw err;
+}
+
 export async function crearFactura(
   supabase: any,
   orgId: string,
@@ -811,8 +827,14 @@ export async function crearFactura(
     });
   }
 
-  // 3. Insertar
-  const tipoDocumento = (payload as any).tipo_documento === "nota_remision" ? "nota_remision" : "factura";
+  // 3. Validar tipo_documento e insertar
+  const tipoDocumento = validarTipoDocumentoEditable((payload as any).tipo_documento, false) || "factura";
+  if (tipoDocumento === "nota_remision" && payload.uuid_fiscal) {
+    const err: any = new Error("Una factura con XML (UUID fiscal) no puede guardarse como nota de remisión");
+    err.status = 409;
+    err.codigo = "factura_con_xml_tipo";
+    throw err;
+  }
   const insertPayload = {
     organizacion_id: orgId,
     proveedor_id: payload.proveedor_id,
@@ -860,6 +882,7 @@ export async function actualizarFactura(
     .from("facturas_proveedor")
     .select(`
       id, organizacion_id, proveedor_id, sucursal, folio, importe, moneda, estado,
+      tipo_documento, uuid_fiscal,
       pagos:pagos_factura(id, monto, anulado)
     `)
     .eq("id", facturaId)
@@ -896,6 +919,43 @@ export async function actualizarFactura(
   }
 
   const updateData: any = { updated_at: new Date().toISOString() };
+
+  // Validar y aplicar cambio de tipo_documento (mismos candados que en guardar_factura_con_partidas)
+  const tipoDocSolicitado = validarTipoDocumentoEditable((payload as any).tipo_documento, true);
+  if (tipoDocSolicitado !== undefined) {
+    const tipoActual = fExistente.tipo_documento || "factura";
+    if (tipoDocSolicitado !== tipoActual) {
+      if (tipoActual === "respaldo_nota") {
+        const err: any = new Error("Una factura de respaldo no puede cambiar de tipo");
+        err.status = 409;
+        err.codigo = "tipo_documento_respaldo";
+        throw err;
+      }
+      if (tipoActual === "nota_remision" && tipoDocSolicitado === "factura") {
+        const { data: respVigentes, error: errResp } = await supabase
+          .from("facturas_proveedor")
+          .select("id")
+          .eq("organizacion_id", orgId)
+          .eq("nota_remision_id", facturaId)
+          .eq("tipo_documento", "respaldo_nota")
+          .neq("estado", "cancelada");
+        if (errResp) throw errResp;
+        if (Array.isArray(respVigentes) && respVigentes.length > 0) {
+          const err: any = new Error("Desvincula las facturas de respaldo antes de cambiar el tipo");
+          err.status = 409;
+          err.codigo = "nota_con_respaldos_tipo";
+          throw err;
+        }
+      }
+      if (tipoDocSolicitado === "nota_remision" && fExistente.uuid_fiscal) {
+        const err: any = new Error("Una factura con XML (UUID fiscal) no puede cambiarse a nota de remisión");
+        err.status = 409;
+        err.codigo = "factura_con_xml_tipo";
+        throw err;
+      }
+      updateData.tipo_documento = tipoDocSolicitado;
+    }
+  }
 
   if (payload.folio !== undefined) {
     const fTrim = payload.folio.trim();
@@ -2098,6 +2158,9 @@ export async function guardarFacturaConPartidasMotor(
     }
   }
 
+  // Validar tipo_documento antes de llamar al RPC
+  const tipoDocRpc = validarTipoDocumentoEditable((payload as any).tipo_documento, Boolean(facturaId));
+
   // Invocar RPC atómica en Postgres
   const { data, error } = await serviceClient.rpc("guardar_factura_con_partidas", {
     p_organizacion_id: orgId,
@@ -2119,11 +2182,36 @@ export async function guardarFacturaConPartidasMotor(
     p_impuestos_retenidos: payload.impuestos_retenidos ? Number(payload.impuestos_retenidos) : 0,
     p_partidas: partidas,
     p_cfdi: payload.cfdi || null,
+    p_tipo_documento: tipoDocRpc ?? null,
   });
 
   if (error) {
     const msg = error.message || "";
     const code = error.code || "";
+    if (msg.includes("tipo_documento_invalido")) {
+      const err: any = new Error("El tipo de documento debe ser 'factura' o 'nota_remision'");
+      err.status = 400;
+      err.codigo = "tipo_documento_invalido";
+      throw err;
+    }
+    if (msg.includes("tipo_documento_respaldo")) {
+      const err: any = new Error("Una factura de respaldo no puede cambiar de tipo");
+      err.status = 409;
+      err.codigo = "tipo_documento_respaldo";
+      throw err;
+    }
+    if (msg.includes("nota_con_respaldos_tipo")) {
+      const err: any = new Error("Desvincula las facturas de respaldo antes de cambiar el tipo");
+      err.status = 409;
+      err.codigo = "nota_con_respaldos_tipo";
+      throw err;
+    }
+    if (msg.includes("factura_con_xml_tipo")) {
+      const err: any = new Error("Una factura con XML (UUID fiscal) no puede cambiarse a nota de remisión");
+      err.status = 409;
+      err.codigo = "factura_con_xml_tipo";
+      throw err;
+    }
     if (
       code === "23503" ||
       msg.includes("almacen_recepcion_lineas_partida_id_fkey") ||

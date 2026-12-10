@@ -5293,6 +5293,7 @@ app.post("/cxp/facturas", async (c) => {
       importe: body.importe,
       tipo_cambio_emision: body.tipo_cambio_emision || null,
       concepto: body.concepto || null,
+      tipo_documento: body.tipo_documento,
       confirmo_duplicado: body.confirmo_duplicado === true,
     };
 
@@ -5338,6 +5339,7 @@ app.put("/cxp/facturas/:id", async (c) => {
       importe: body.importe,
       tipo_cambio_emision: body.tipo_cambio_emision,
       concepto: body.concepto,
+      tipo_documento: body.tipo_documento,
     };
 
     if (body.partidas !== undefined && Array.isArray(body.partidas)) {
