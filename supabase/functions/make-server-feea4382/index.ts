@@ -4893,8 +4893,14 @@ app.get("/produccion/matriz", async (c) => {
     const data = await obtenerMatrizProduccion(supabase, orgId, linea, serviceClient);
     return c.json(data);
   } catch (err: any) {
-    const status = err.status || 400;
-    return c.json({ error: err.message }, status);
+    const status = typeof err?.status === "number" ? err.status : 400;
+    return c.json(
+      {
+        error: status >= 500 ? "Error interno al actualizar la fase." : err.message,
+        ...(err?.codigo ? { codigo: err.codigo } : {}),
+      },
+      status,
+    );
   }
 });
 
@@ -5071,7 +5077,7 @@ app.put("/produccion/ordenes/:id/fases/:faseId", async (c) => {
     // Aviso automático (fuera de transacción): equipo termina su última fase -> Ventas, Cuentas por cobrar
     const estadoOrden = (resultado as any)?.orden?.estado;
     const estadoKanban = (resultado as any)?.orden?.estado_kanban;
-    if (body?.estado === "terminada" && (estadoOrden === "Terminado" || estadoKanban === "completada")) {
+    if ((body?.estado === "terminada" || body?.no_aplica === true) && (estadoOrden === "Terminado" || estadoKanban === "completada")) {
       let nom = id.slice(0, 8);
       let proyectoId: string | null = null;
       try {
@@ -5104,8 +5110,14 @@ app.put("/produccion/ordenes/:id/fases/:faseId", async (c) => {
 
     return c.json(resultado);
   } catch (err: any) {
-    const status = err.status || 400;
-    return c.json({ error: err.message }, status);
+    const status = typeof err?.status === "number" ? err.status : 400;
+    return c.json(
+      {
+        error: status >= 500 ? "Error interno al actualizar la fase." : err.message,
+        ...(err?.codigo ? { codigo: err.codigo } : {}),
+      },
+      status,
+    );
   }
 });
 
@@ -5120,8 +5132,14 @@ app.put("/produccion/ordenes/:id/planeacion", async (c) => {
     const resultado = await actualizarPlaneacionMotor(supabase, orgId, id, body);
     return c.json(resultado);
   } catch (err: any) {
-    const status = err.status || 400;
-    return c.json({ error: err.message }, status);
+    const status = typeof err?.status === "number" ? err.status : 400;
+    return c.json(
+      {
+        error: status >= 500 ? "Error interno al actualizar la fase." : err.message,
+        ...(err?.codigo ? { codigo: err.codigo } : {}),
+      },
+      status,
+    );
   }
 });
 
@@ -5138,8 +5156,14 @@ app.put("/produccion/ordenes/:id/material", async (c) => {
     });
     return c.json({ success: true, orden: resultado.orden });
   } catch (err: any) {
-    const status = err.status || 400;
-    return c.json({ error: err.message }, status);
+    const status = typeof err?.status === "number" ? err.status : 400;
+    return c.json(
+      {
+        error: status >= 500 ? "Error interno al actualizar la fase." : err.message,
+        ...(err?.codigo ? { codigo: err.codigo } : {}),
+      },
+      status,
+    );
   }
 });
 
@@ -5153,8 +5177,14 @@ app.get("/produccion/ordenes/:id/historial", async (c) => {
     const resultado = await obtenerHistorialOrdenMotor(supabase, orgId, id);
     return c.json(resultado);
   } catch (err: any) {
-    const status = err.status || 400;
-    return c.json({ error: err.message }, status);
+    const status = typeof err?.status === "number" ? err.status : 400;
+    return c.json(
+      {
+        error: status >= 500 ? "Error interno al actualizar la fase." : err.message,
+        ...(err?.codigo ? { codigo: err.codigo } : {}),
+      },
+      status,
+    );
   }
 });
 
@@ -5179,8 +5209,14 @@ app.put("/produccion/ordenes/:id/mover", async (c) => {
     );
     return c.json({ success: true, ...resultado });
   } catch (err: any) {
-    const status = err.status || 400;
-    return c.json({ error: err.message }, status);
+    const status = typeof err?.status === "number" ? err.status : 400;
+    return c.json(
+      {
+        error: status >= 500 ? "Error interno al actualizar la fase." : err.message,
+        ...(err?.codigo ? { codigo: err.codigo } : {}),
+      },
+      status,
+    );
   }
 });
 
@@ -5211,8 +5247,14 @@ app.post("/produccion/sembrar", async (c) => {
     const resultado = await sembrarTableroMotor(supabase, orgId, serviceClient);
     return c.json(resultado);
   } catch (err: any) {
-    const status = err.status || 400;
-    return c.json({ error: err.message }, status);
+    const status = typeof err?.status === "number" ? err.status : 400;
+    return c.json(
+      {
+        error: status >= 500 ? "Error interno al actualizar la fase." : err.message,
+        ...(err?.codigo ? { codigo: err.codigo } : {}),
+      },
+      status,
+    );
   }
 });
 

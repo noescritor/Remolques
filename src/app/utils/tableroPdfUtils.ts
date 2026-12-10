@@ -12,6 +12,7 @@ export interface FasePdfInput {
 
 export interface CeldaPdfInput {
   estado: 'pendiente' | 'en_proceso' | 'incompleta' | 'pausada' | 'terminada' | string;
+  no_aplica?: boolean;
   fecha_propuesta?: string | null;
   fecha_fin?: string | null;
   nota?: string | null;
@@ -144,6 +145,9 @@ export function formatearCeldaFasePdf(celda?: CeldaPdfInput | null): { texto: st
   }
   switch (celda.estado) {
     case 'terminada': {
+      if (celda.no_aplica === true) {
+        return { texto: 'N/A', tono: 'na' };
+      }
       const f = formatearFechaPdf(celda.fecha_fin);
       return { texto: f !== '—' ? f : 'LISTO', tono: 'terminada' };
     }
