@@ -42,6 +42,14 @@ import {
   tipoPartidaLlevaUnidad,
 } from '../../utils/unidadesSat';
 import { construirPayloadConfirmarDuplicado } from '../../utils/cxpPantallaHelpers';
+import {
+  TASAS_IVA_CXP,
+  ModoIvaPartida,
+  calcularIvaAutomatico,
+  descripcionIvaPorTasa,
+  determinarModoIvaAlAbrir,
+  recalcularIvasAutomaticos,
+} from '../../utils/cxpIvaPartidas';
 import { BASE_URL } from '../../utils/api';
 import { CxpCfdiModal } from './CxpCfdiModal';
 import { AplicarPreciosAceroCfdiModal } from '../Calculadora/AplicarPreciosAceroCfdiModal';
@@ -174,6 +182,7 @@ export function CxpFacturasTab({
     _otraUnidad?: boolean;
     _piezas?: string;
     _kgPorPieza?: string;
+    _ivaModo?: ModoIvaPartida;
   }>>([]);
 
   // Cache de partidas cargadas por factura
@@ -329,27 +338,79 @@ export function CxpFacturasTab({
     setFormFactura((prev) => ({ ...prev, importe: net.toFixed(2) }));
   };
 
+  const esFacturaXmlEditando = Boolean(facturaEditando?.uuid_fiscal);
+
   const agregarPartida = (tipo: 'concepto' | 'impuesto_trasladado' | 'retencion' | 'descuento' | 'otro_cargo' = 'concepto') => {
     const descDefecto =
       tipo === 'impuesto_trasladado'
-        ? 'IVA 16%'
+        ? descripcionIvaPorTasa(0.16)
         : tipo === 'retencion'
         ? 'Retención de IVA'
         : tipo === 'descuento'
         ? 'Descuento'
         : '';
+
+    if (tipo === 'impuesto_trasladado') {
+      const modo: ModoIvaPartida = esFacturaXmlEditando ? 'manual' : 'auto';
+      const tasa = 0.16;
+      const importeInicial = modo === 'auto' ? calcularIvaAutomatico(partidas, tasa) : 0;
+      const nueva = {
+        tipo,
+        descripcion: descDefecto,
+        cantidad: 1,
+        precio_unitario: importeInicial,
+        importe: importeInicial,
+        tasa_o_cuota: tasa,
+        clave_unidad: null,
+        clave_sat: null,
+        _otraUnidad: false,
+        _ivaModo: modo,
+      };
+      const actualizadas = [...partidas, nueva];
+      setPartidas(actualizadas);
+      recalcularTotalPartidas(actualizadas);
+      return;
+    }
+
     const nueva = {
       tipo,
       descripcion: descDefecto,
       cantidad: 1,
       precio_unitario: 0,
       importe: 0,
-      tasa_o_cuota: tipo === 'impuesto_trasladado' ? 0.16 : undefined,
+      tasa_o_cuota: undefined,
       clave_unidad: tipoPartidaLlevaUnidad(tipo) ? UNIDAD_SAT_DEFAULT : null,
       clave_sat: null,
       _otraUnidad: false,
     };
-    const actualizadas = [...partidas, nueva];
+
+    const actualizadas: typeof partidas = [...partidas, nueva];
+
+    // En factura nueva sin XML (y no nota de remisión), al agregar el primer concepto se agrega solo IVA 16% automático
+    if (
+      tipo === 'concepto' &&
+      !facturaEditando &&
+      !esFacturaXmlEditando &&
+      formFactura.tipo_documento !== 'nota_remision'
+    ) {
+      const yaTeniaConcepto = partidas.some((p) => p.tipo === 'concepto');
+      const yaTeniaIva = partidas.some((p) => p.tipo === 'impuesto_trasladado');
+      if (!yaTeniaConcepto && !yaTeniaIva) {
+        actualizadas.push({
+          tipo: 'impuesto_trasladado',
+          descripcion: descripcionIvaPorTasa(0.16),
+          cantidad: 1,
+          precio_unitario: 0,
+          importe: 0,
+          tasa_o_cuota: 0.16,
+          clave_unidad: null,
+          clave_sat: null,
+          _otraUnidad: false,
+          _ivaModo: 'auto',
+        });
+      }
+    }
+
     setPartidas(actualizadas);
   };
 
@@ -364,6 +425,26 @@ export function CxpFacturasTab({
       } else if (!actual.clave_unidad) {
         actual.clave_unidad = UNIDAD_SAT_DEFAULT;
       }
+      if (valor === 'impuesto_trasladado') {
+        const tasa = typeof actual.tasa_o_cuota === 'number' ? actual.tasa_o_cuota : 0.16;
+        actual.tasa_o_cuota = tasa;
+        if (!actual.descripcion?.trim()) {
+          actual.descripcion = descripcionIvaPorTasa(tasa);
+        }
+        actual._ivaModo = esFacturaXmlEditando ? 'manual' : 'auto';
+      } else {
+        delete actual._ivaModo;
+      }
+    }
+
+    if (actual.tipo === 'impuesto_trasladado') {
+      if (campo === 'tasa_o_cuota') {
+        const nuevaTasa = Number(valor);
+        actual.tasa_o_cuota = Number.isFinite(nuevaTasa) ? nuevaTasa : 0.16;
+        actual.descripcion = descripcionIvaPorTasa(actual.tasa_o_cuota);
+      } else if (campo === 'importe' || campo === 'precio_unitario' || campo === 'cantidad') {
+        actual._ivaModo = 'manual';
+      }
     }
 
     if (campo === 'cantidad' || campo === 'precio_unitario') {
@@ -373,8 +454,22 @@ export function CxpFacturasTab({
     }
 
     copia[index] = actual;
-    setPartidas(copia);
-    recalcularTotalPartidas(copia);
+    const resultado = esFacturaXmlEditando ? copia : recalcularIvasAutomaticos(copia);
+    setPartidas(resultado);
+    recalcularTotalPartidas(resultado);
+  };
+
+  const activarIvaAutomatico = (index: number) => {
+    const copia = [...partidas];
+    if (!copia[index] || copia[index].tipo !== 'impuesto_trasladado') return;
+    copia[index] = {
+      ...copia[index],
+      tasa_o_cuota: typeof copia[index].tasa_o_cuota === 'number' ? copia[index].tasa_o_cuota : 0.16,
+      _ivaModo: 'auto',
+    };
+    const resultado = recalcularIvasAutomaticos(copia);
+    setPartidas(resultado);
+    recalcularTotalPartidas(resultado);
   };
 
   const proveedorSeleccionadoEsAcero = useMemo(() => {
@@ -429,16 +524,18 @@ export function CxpFacturasTab({
       }
     }
     copia[index] = actual;
-    setPartidas(copia);
+    const resultado = cambioCantidad && !esFacturaXmlEditando ? recalcularIvasAutomaticos(copia) : copia;
+    setPartidas(resultado);
     if (cambioCantidad) {
-      recalcularTotalPartidas(copia);
+      recalcularTotalPartidas(resultado);
     }
   };
 
   const eliminarPartida = (index: number) => {
     const copia = partidas.filter((_, i) => i !== index);
-    setPartidas(copia);
-    recalcularTotalPartidas(copia);
+    const resultado = esFacturaXmlEditando ? copia : recalcularIvasAutomaticos(copia);
+    setPartidas(resultado);
+    recalcularTotalPartidas(resultado);
   };
 
   const abrirNuevaFactura = () => {
@@ -491,6 +588,7 @@ export function CxpFacturasTab({
         if (res.ok) {
           const data = await res.json();
           if (data.partidas && data.partidas.length > 0) {
+            const esXml = Boolean(f.uuid_fiscal);
             setPartidas(
               data.partidas.map((p: any) => ({
                 ...p,
@@ -499,6 +597,9 @@ export function CxpFacturasTab({
                   : null,
                 clave_sat: p.clave_sat ?? null,
                 _otraUnidad: false,
+                ...(p.tipo === 'impuesto_trasladado'
+                  ? { _ivaModo: determinarModoIvaAlAbrir(p, data.partidas, esXml) }
+                  : {}),
               }))
             );
           }
@@ -531,6 +632,9 @@ export function CxpFacturasTab({
       dias_credito: Number(formFactura.dias_credito),
       tipo_cambio_emision: formFactura.tipo_cambio_emision ? parseFloat(formFactura.tipo_cambio_emision) : null,
     };
+    if (facturaEditando?.tipo_documento === 'respaldo_nota') {
+      delete payloadEnvio.tipo_documento;
+    }
 
     if (partidas.length > 0) {
       for (const p of partidas) {
@@ -547,7 +651,7 @@ export function CxpFacturasTab({
         }
       }
 
-      payloadEnvio.partidas = partidas.map(({ _otraUnidad, _piezas, _kgPorPieza, ...p }) => ({
+      payloadEnvio.partidas = partidas.map(({ _otraUnidad, _piezas, _kgPorPieza, _ivaModo, ...p }) => ({
         ...p,
         clave_unidad: tipoPartidaLlevaUnidad(p.tipo)
           ? normalizarClaveUnidadSat(p.clave_unidad)
@@ -1109,11 +1213,21 @@ export function CxpFacturasTab({
                             </button>
                           </td>
                           <td className="py-3 px-3">
-                            <div className="font-semibold text-foreground flex items-center gap-1.5 font-mono">
+                            <div className="font-semibold text-foreground flex flex-wrap items-center gap-1.5 font-mono">
                               <span>{f.folio}</span>
                               <span className="text-[10px] px-1 py-0.2 rounded bg-muted text-muted-foreground font-normal">
                                 {f.moneda}
                               </span>
+                              {f.tipo_documento === 'nota_remision' && (
+                                <span className="text-[10px] px-1.5 py-0.5 rounded bg-amber-500/15 text-amber-700 dark:text-amber-300 border border-amber-500/30 font-sans font-medium">
+                                  Nota de remisión
+                                </span>
+                              )}
+                              {f.tipo_documento === 'respaldo_nota' && (
+                                <span className="text-[10px] px-1.5 py-0.5 rounded bg-muted text-muted-foreground border border-border font-sans font-medium">
+                                  Respaldo
+                                </span>
+                              )}
                             </div>
                             {f.sucursal && (
                               <div className="text-[11px] text-muted-foreground">{f.sucursal}</div>
@@ -1486,12 +1600,19 @@ export function CxpFacturasTab({
                 <Select
                   value={formFactura.tipo_documento}
                   onValueChange={(v: 'factura' | 'nota_remision') => setFormFactura({ ...formFactura, tipo_documento: v })}
+                  disabled={esFacturaXmlEditando || facturaEditando?.tipo_documento === 'respaldo_nota'}
                 >
                   <SelectTrigger className="text-xs h-9 bg-background">
                     <SelectValue />
                   </SelectTrigger>
                   <SelectContent>
-                    <SelectItem value="factura">Factura sin XML</SelectItem>
+                    <SelectItem value="factura">
+                      {facturaEditando?.tipo_documento === 'respaldo_nota'
+                        ? 'Respaldo de nota'
+                        : esFacturaXmlEditando
+                        ? 'Factura CFDI (XML)'
+                        : 'Factura sin XML'}
+                    </SelectItem>
                     <SelectItem value="nota_remision">Nota de remisión</SelectItem>
                   </SelectContent>
                 </Select>
@@ -1822,6 +1943,54 @@ export function CxpFacturasTab({
                                       className="text-xs h-6 font-mono uppercase"
                                     />
                                   )}
+                                </div>
+                              );
+                            })() : p.tipo === 'impuesto_trasladado' ? (() => {
+                              const tasaActual =
+                                typeof p.tasa_o_cuota === 'number' && Number.isFinite(p.tasa_o_cuota)
+                                  ? p.tasa_o_cuota
+                                  : 0.16;
+                              const esTasaLista = TASAS_IVA_CXP.some((t) => Math.abs(t - tasaActual) < 1e-6);
+                              const esAuto = p._ivaModo === 'auto';
+                              return (
+                                <div className="space-y-1">
+                                  <select
+                                    aria-label="Tasa de IVA"
+                                    value={String(tasaActual)}
+                                    onChange={(e) => actualizarPartida(idx, 'tasa_o_cuota', Number(e.target.value))}
+                                    className="text-xs h-7 rounded border border-border bg-background text-foreground px-1 py-0 w-full font-mono"
+                                  >
+                                    <option value="0.16">16%</option>
+                                    <option value="0.08">8% (frontera)</option>
+                                    <option value="0">0%</option>
+                                    {!esTasaLista && (
+                                      <option value={String(tasaActual)}>
+                                        {Math.round(tasaActual * 10000) / 100}%
+                                      </option>
+                                    )}
+                                  </select>
+                                  <div className="flex flex-wrap items-center gap-1">
+                                    {esAuto ? (
+                                      <span className="text-[10px] px-1.5 py-0.5 rounded bg-primary/10 text-primary border border-primary/20 font-medium">
+                                        Automático
+                                      </span>
+                                    ) : (
+                                      <>
+                                        <span className="text-[10px] px-1.5 py-0.5 rounded bg-amber-500/10 text-amber-700 dark:text-amber-300 border border-amber-500/30 font-medium">
+                                          Manual
+                                        </span>
+                                        {!esFacturaXmlEditando && (
+                                          <button
+                                            type="button"
+                                            onClick={() => activarIvaAutomatico(idx)}
+                                            className="text-[10px] text-primary hover:underline font-medium"
+                                          >
+                                            Calcular solo
+                                          </button>
+                                        )}
+                                      </>
+                                    )}
+                                  </div>
                                 </div>
                               );
                             })() : (
