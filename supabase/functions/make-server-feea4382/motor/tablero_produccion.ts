@@ -76,6 +76,52 @@ export function mapearErrorEtapa(err: unknown): TableroEtapaError {
   return new TableroEtapaError(500, "error_interno", "No se pudo cambiar la etapa del equipo. Intenta de nuevo.");
 }
 
+export function mapearErrorSalida(err: unknown): TableroEtapaError {
+  if (err instanceof TableroEtapaError) return err;
+  const anyErr = err as { status?: number; codigo?: string; code?: string; message?: string };
+  const msg = String(anyErr?.message || err || "");
+  const pgCode = String(anyErr?.code || "");
+
+  if (msg.includes("ya_salio")) {
+    return new TableroEtapaError(409, "ya_salio", "Este equipo ya fue marcado como entregado.");
+  }
+  if (msg.includes("fases_pendientes")) {
+    const matchNum = msg.match(/Faltan\s+(\d+)/i);
+    const n = matchNum ? Number(matchNum[1]) : null;
+    const texto =
+      n === 1
+        ? "Falta 1 fase por terminar antes de marcar la salida."
+        : n && n > 1
+        ? `Faltan ${n} fases por terminar antes de marcar la salida.`
+        : "El equipo todavía tiene fases pendientes por terminar.";
+    return new TableroEtapaError(409, "fases_pendientes", texto);
+  }
+  if (msg.includes("salida_no_permitida")) {
+    return new TableroEtapaError(
+      409,
+      "salida_no_permitida",
+      "Solo se puede marcar la salida de equipos activos en producción."
+    );
+  }
+  if (msg.includes("deshacer_no_permitido")) {
+    return new TableroEtapaError(
+      409,
+      "deshacer_no_permitido",
+      "Solo se puede deshacer la salida de equipos entregados desde el tablero."
+    );
+  }
+  if (msg.includes("orden_no_encontrada") || pgCode === "P0002") {
+    return new TableroEtapaError(404, "orden_no_encontrada", "El equipo no existe o no pertenece a esta organización.");
+  }
+  if (msg.includes("parametro_invalido") || pgCode === "22P02" || pgCode === "22023") {
+    return new TableroEtapaError(400, "parametro_invalido", "Los datos enviados no son válidos.");
+  }
+  if (typeof anyErr?.status === "number" && anyErr.status >= 400 && anyErr.status < 500) {
+    return new TableroEtapaError(anyErr.status, anyErr.codigo || "solicitud_invalida", msg || "Solicitud inválida.");
+  }
+  return new TableroEtapaError(500, "error_interno", "No se pudo actualizar la salida del equipo. Intenta de nuevo.");
+}
+
 /**
  * Obtiene la matriz completa del Tablero de Producción para una línea de producto.
  */
@@ -83,9 +129,11 @@ export async function obtenerMatrizProduccion(
   supabase: any,
   orgId: string,
   lineaClaveParam?: string,
-  serviceClient?: any
+  serviceClient?: any,
+  opciones?: { verSalidos?: boolean }
 ) {
   const lineaClave = (lineaClaveParam || "plataforma").trim().toLowerCase();
+  const verSalidos = opciones?.verSalidos === true;
 
   // 1. Obtener la línea de la organización
   let { data: linea, error: errLin } = await supabase
@@ -147,22 +195,36 @@ export async function obtenerMatrizProduccion(
   const totalTina = fasesTina.length;
   const tieneTina = totalTina > 0;
 
-  // 3. Órdenes de trabajo activas en producción para esta línea (excluyendo Liberado, canceladas y por_entrar)
-  const { data: ordenes, error: errOrd } = await supabase
-    .from("ordenes_trabajo")
-    .select(`
+  // 3. Órdenes de trabajo de esta línea:
+  //    - Normal (verSalidos = false): en_produccion, no canceladas, excluyendo Liberado.
+  //    - Salidos (verSalidos = true): solo Liberado con salio_el IS NOT NULL (salidos por el botón), ordenados por salio_el DESC.
+  const selectOrdenes = `
       id, nomenclatura_id, etiqueta, cliente_id, cotizacion_id, modelo, tipo_equipo,
       origen, fecha_compromiso, fecha_pedido, fecha_inicio, material_faltante, estado, estado_kanban,
-      etapa, ingresada_el, created_at,
+      etapa, ingresada_el, salio_el, salio_por, created_at,
       cliente:clientes(id, nombre_razon_social, nombre_contacto),
       cotizacion:cotizaciones(id, folio)
-    `)
-    .eq("organizacion_id", orgId)
-    .eq("linea_producto_id", linea.id)
-    .eq("etapa", "en_produccion")
-    .is("cancelada_el", null)
-    .neq("estado", "Liberado")
-    .order("created_at", { ascending: true });
+    `;
+
+  const { data: ordenes, error: errOrd } = verSalidos
+    ? await supabase
+        .from("ordenes_trabajo")
+        .select(selectOrdenes)
+        .eq("organizacion_id", orgId)
+        .eq("linea_producto_id", linea.id)
+        .eq("estado", "Liberado")
+        .is("cancelada_el", null)
+        .not("salio_el", "is", null)
+        .order("salio_el", { ascending: false })
+    : await supabase
+        .from("ordenes_trabajo")
+        .select(selectOrdenes)
+        .eq("organizacion_id", orgId)
+        .eq("linea_producto_id", linea.id)
+        .eq("etapa", "en_produccion")
+        .is("cancelada_el", null)
+        .neq("estado", "Liberado")
+        .order("created_at", { ascending: true });
 
   if (errOrd) throw errOrd;
 
@@ -296,6 +358,8 @@ export async function obtenerMatrizProduccion(
       estado_kanban: ord.estado_kanban,
       etapa: ord.etapa || "en_produccion",
       ingresada_el: ord.ingresada_el || null,
+      salio_el: ord.salio_el || null,
+      salio_por: ord.salio_por || null,
       semaforo,
       avance,
       tina,
@@ -305,9 +369,19 @@ export async function obtenerMatrizProduccion(
     });
   }
 
-  // Ordenar filas: menos avanzado primero (menor ratioAvance), desempate created_at ASC
+  // Ordenar filas:
+  // - En verSalidos: por salio_el DESC (más recientes primero)
+  // - Normal: menos avanzado primero (menor ratioAvance), desempate created_at ASC
   const filas = filasNoOrdenadas
     .sort((a, b) => {
+      if (verSalidos) {
+        const sA = a.salio_el ? new Date(a.salio_el).getTime() : 0;
+        const sB = b.salio_el ? new Date(b.salio_el).getTime() : 0;
+        if (sA !== sB) return sB - sA;
+        const tA = a._created_at ? new Date(a._created_at).getTime() : 0;
+        const tB = b._created_at ? new Date(b._created_at).getTime() : 0;
+        return tB - tA;
+      }
       if (a._ratioAvance !== b._ratioAvance) {
         return a._ratioAvance - b._ratioAvance;
       }
@@ -1069,5 +1143,51 @@ export async function cambiarEtapaOrdenMotor(
   });
 
   if (error) throw mapearErrorEtapa(error);
+  return data;
+}
+
+/**
+ * Marca la salida de un equipo desde el tablero ("Ya salió") vía RPC atómica.
+ */
+export async function marcarSalidaOrdenMotor(
+  serviceClient: any,
+  orgId: string,
+  ordenId: string,
+  usuarioId?: string | null
+) {
+  if (!UUID_RE.test(String(ordenId || ""))) {
+    throw new TableroEtapaError(400, "parametro_invalido", "El identificador del equipo no es válido.");
+  }
+
+  const { data, error } = await serviceClient.rpc("marcar_salida_orden", {
+    p_org: orgId,
+    p_orden: ordenId,
+    p_usuario: usuarioId || null,
+  });
+
+  if (error) throw mapearErrorSalida(error);
+  return data;
+}
+
+/**
+ * Deshace la salida de un equipo marcado desde el tablero vía RPC atómica.
+ */
+export async function deshacerSalidaOrdenMotor(
+  serviceClient: any,
+  orgId: string,
+  ordenId: string,
+  usuarioId?: string | null
+) {
+  if (!UUID_RE.test(String(ordenId || ""))) {
+    throw new TableroEtapaError(400, "parametro_invalido", "El identificador del equipo no es válido.");
+  }
+
+  const { data, error } = await serviceClient.rpc("deshacer_salida_orden", {
+    p_org: orgId,
+    p_orden: ordenId,
+    p_usuario: usuarioId || null,
+  });
+
+  if (error) throw mapearErrorSalida(error);
   return data;
 }

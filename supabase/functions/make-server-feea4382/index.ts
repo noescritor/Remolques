@@ -74,7 +74,10 @@ import {
   obtenerMatrizProduccion,
   obtenerPorEntrarMotor,
   cambiarEtapaOrdenMotor,
+  marcarSalidaOrdenMotor,
+  deshacerSalidaOrdenMotor,
   mapearErrorEtapa,
+  mapearErrorSalida,
   TableroEtapaError,
   actualizarFaseMotor,
   actualizarPlaneacionMotor,
@@ -4998,15 +5001,16 @@ app.post("/cotizaciones/:id/generar-ordenes", async (c) => {
 // RUTAS DEL TABLERO DE PRODUCCIÓN (Bloque 1 de 2: Matriz, Fases y Órdenes Manuales)
 // ══════════════════════════════════════════════════════════
 
-// 1. Matriz completa de producción por línea (solo etapa = 'en_produccion')
+// 1. Matriz completa de producción por línea (solo etapa = 'en_produccion', o salidos si ver_salidos=true)
 app.get("/produccion/matriz", async (c) => {
   try {
     const supabase = c.get("supabase") as any;
     const orgId = c.get("organizacionId") as string;
     const linea = c.req.query("linea") || "plataforma";
+    const verSalidos = c.req.query("ver_salidos") === "true";
     const serviceClient = getServiceClient();
 
-    const data = await obtenerMatrizProduccion(supabase, orgId, linea, serviceClient);
+    const data = await obtenerMatrizProduccion(supabase, orgId, linea, serviceClient, { verSalidos });
     return c.json(data);
   } catch (err: any) {
     const status = typeof err?.status === "number" ? err.status : 400;
@@ -5077,6 +5081,52 @@ app.post("/produccion/ordenes/:id/etapa", async (c) => {
     return c.json(resultado);
   } catch (err: any) {
     const mapped = mapearErrorEtapa(err);
+    return c.json({ error: mapped.message, codigo: mapped.codigo }, mapped.status as any);
+  }
+});
+
+// 1d. Marcar salida de un equipo desde el tablero ("Ya salió")
+app.post("/produccion/ordenes/:id/salida", async (c) => {
+  try {
+    const supabase = c.get("supabase") as any;
+    void supabase;
+    const orgId = c.get("organizacionId") as string;
+    const user = c.get("user") as any;
+    const id = c.req.param("id");
+    const serviceClient = getServiceClient();
+
+    const resultado = await marcarSalidaOrdenMotor(
+      serviceClient,
+      orgId,
+      id,
+      user?.id || null
+    );
+    return c.json(resultado);
+  } catch (err: any) {
+    const mapped = mapearErrorSalida(err);
+    return c.json({ error: mapped.message, codigo: mapped.codigo }, mapped.status as any);
+  }
+});
+
+// 1e. Deshacer salida de un equipo marcado desde el tablero
+app.post("/produccion/ordenes/:id/salida/deshacer", async (c) => {
+  try {
+    const supabase = c.get("supabase") as any;
+    void supabase;
+    const orgId = c.get("organizacionId") as string;
+    const user = c.get("user") as any;
+    const id = c.req.param("id");
+    const serviceClient = getServiceClient();
+
+    const resultado = await deshacerSalidaOrdenMotor(
+      serviceClient,
+      orgId,
+      id,
+      user?.id || null
+    );
+    return c.json(resultado);
+  } catch (err: any) {
+    const mapped = mapearErrorSalida(err);
     return c.json({ error: mapped.message, codigo: mapped.codigo }, mapped.status as any);
   }
 });
