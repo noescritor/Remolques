@@ -392,6 +392,19 @@ Deno.test("Permisos: usuario recibe 403 en alta, restablecer, desactivar y react
   });
 });
 
+Deno.test("Permisos: el rol se revisa ANTES de validar o consultar cuentas (un usuario no puede sondear correos ni ver errores de validación)", async () => {
+  await conMock({}, async (ctx) => {
+    const conCuenta = await llamar("tok-usuario", "POST", "/equipo/alta", altaValida({ email: "admin@leolca.internal" }));
+    assertEquals(conCuenta.status, 403, "no debe revelar que el correo ya tiene cuenta (409)");
+    const invalido = await llamar("tok-usuario", "POST", "/equipo/alta", altaValida({ email: "mal", password_temporal: "x" }));
+    assertEquals(invalido.status, 403, "no debe responder 400 de validación");
+    const sinCuerpo = await llamar("tok-usuario", "POST", "/equipo/alta", {});
+    assertEquals(sinCuerpo.status, 403);
+    assertEquals(ctx.escrituras.length, 0);
+    assertEquals(ctx.llamadasAuth.length, 0);
+  });
+});
+
 Deno.test("Permisos: admin no puede restablecer, desactivar ni reactivar a un propietario → 403", async () => {
   await conMock({}, async (ctx) => {
     const a = await llamar("tok-admin", "POST", "/equipo/00000000-0000-4000-8000-0000000000a0/restablecer-password", { password_temporal: "Temporal-1234" });
