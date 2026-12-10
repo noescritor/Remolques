@@ -352,3 +352,28 @@ Deno.test("cuentas_permisos: eliminarClienteSeguro rechaza 409 si tiene equipos 
   await eliminarClienteSeguro(mock, { orgId: ORG_A, clienteId: "cli-libre-b" });
   assertEquals(clientes.some((c) => c.id === "cli-libre-b"), true);
 });
+
+// ── Alta de cuentas: decisión del middleware según el perfil ─────────────────
+import { decidirAccesoPorPerfil } from "./cuentas_permisos.ts";
+
+Deno.test("decidirAccesoPorPerfil: perfil normal o sin columnas nuevas pasa", () => {
+  assertEquals(decidirAccesoPorPerfil({ activo: true, debe_cambiar_password: false }, "GET", "/equipo"), null);
+  assertEquals(decidirAccesoPorPerfil({}, "GET", "/equipo"), null);
+  assertEquals(decidirAccesoPorPerfil(null, "GET", "/equipo"), null);
+});
+
+Deno.test("decidirAccesoPorPerfil: desactivada bloquea todo, incluso POST /cuenta/password", () => {
+  const r1 = decidirAccesoPorPerfil({ activo: false, debe_cambiar_password: true }, "POST", "/cuenta/password");
+  assertEquals(r1?.codigo, "cuenta_desactivada");
+  assertEquals(r1?.status, 403);
+  assertEquals(decidirAccesoPorPerfil({ activo: false }, "GET", "/health-ok")?.codigo, "cuenta_desactivada");
+});
+
+Deno.test("decidirAccesoPorPerfil: con bandera solo pasa POST /cuenta/password (con o sin prefijo de función)", () => {
+  const p = { activo: true, debe_cambiar_password: true };
+  assertEquals(decidirAccesoPorPerfil(p, "GET", "/equipo")?.codigo, "debe_cambiar_password");
+  assertEquals(decidirAccesoPorPerfil(p, "GET", "/cuenta/password")?.codigo, "debe_cambiar_password");
+  assertEquals(decidirAccesoPorPerfil(p, "POST", "/cuenta/password"), null);
+  assertEquals(decidirAccesoPorPerfil(p, "post", "/make-server-feea4382/cuenta/password"), null);
+  assertEquals(decidirAccesoPorPerfil(p, "POST", "/cuenta/password/otra")?.codigo, "debe_cambiar_password");
+});

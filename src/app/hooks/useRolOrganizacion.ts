@@ -6,6 +6,10 @@ export interface EstadoRolOrganizacion {
   cargandoRol: boolean;
   errorRol: string | null;
   esAdminOPropietario: boolean;
+  /** true si el perfil exige poner contraseña propia antes de usar el sistema */
+  debeCambiarPassword: boolean;
+  /** false si el administrador desactivó la cuenta */
+  cuentaActiva: boolean;
   reintentarRol: () => Promise<void>;
 }
 
@@ -21,6 +25,8 @@ export function useRolOrganizacion(
   const [rolActual, setRolActual] = useState<string>('usuario');
   const [cargandoRol, setCargandoRol] = useState<boolean>(false);
   const [errorRol, setErrorRol] = useState<string | null>(null);
+  const [debeCambiarPassword, setDebeCambiarPassword] = useState<boolean>(false);
+  const [cuentaActiva, setCuentaActiva] = useState<boolean>(true);
 
   const userId = session?.user?.id as string | undefined;
 
@@ -28,6 +34,8 @@ export function useRolOrganizacion(
     if (!userId) {
       setRolActual('usuario');
       setErrorRol(null);
+      setDebeCambiarPassword(false);
+      setCuentaActiva(true);
       setCargandoRol(false);
       return;
     }
@@ -37,7 +45,7 @@ export function useRolOrganizacion(
     try {
       let query = supabase
         .from('perfiles_organizacion')
-        .select('rol, organizacion_id')
+        .select('*')
         .eq('usuario_id', userId);
 
       if (organizacionId) {
@@ -54,6 +62,8 @@ export function useRolOrganizacion(
 
       const rolNormalizado = String(data?.rol || 'usuario').trim().toLowerCase() || 'usuario';
       setRolActual(rolNormalizado);
+      setDebeCambiarPassword(data?.debe_cambiar_password === true);
+      setCuentaActiva(data?.activo !== false);
     } catch (err: any) {
       console.error('[useRolOrganizacion] Excepción leyendo perfiles_organizacion:', err);
       setRolActual('usuario');
@@ -74,6 +84,8 @@ export function useRolOrganizacion(
     cargandoRol,
     errorRol,
     esAdminOPropietario,
+    debeCambiarPassword,
+    cuentaActiva,
     reintentarRol: cargarRol,
   };
 }

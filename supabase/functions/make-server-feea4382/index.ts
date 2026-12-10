@@ -90,6 +90,11 @@ import {
   eliminarInvitacionSegura,
   listarEquipoOrganizacion,
   eliminarClienteSeguro,
+  altaCuentaEquipo,
+  restablecerPasswordMiembro,
+  cambiarEstadoActivoMiembro,
+  cambiarPasswordPropio,
+  decidirAccesoPorPerfil,
 } from "./motor/cuentas_permisos.ts";
 import {
   EquiposGestionError,
@@ -707,7 +712,7 @@ const authMiddleware = async (c: any, next: any) => {
   const adminClient = getServiceClient();
   const { data: orgData } = await adminClient
     .from('perfiles_organizacion')
-    .select('organizacion_id')
+    .select('*')
     .eq('usuario_id', user.id)
     .limit(1)
     .maybeSingle();
@@ -716,6 +721,12 @@ const authMiddleware = async (c: any, next: any) => {
     c.set("organizacionId", orgData.organizacion_id);
   } else {
     return c.json({ error: "El usuario no pertenece a ninguna organización." }, 403);
+  }
+
+  // Cuenta desactivada → 403 en todo; contraseña temporal pendiente → 403 salvo POST /cuenta/password
+  const bloqueo = decidirAccesoPorPerfil(orgData, c.req.method, c.req.path);
+  if (bloqueo) {
+    return c.json({ error: bloqueo.mensaje, codigo: bloqueo.codigo }, bloqueo.status);
   }
 
   c.set("user", user);
@@ -3583,6 +3594,111 @@ app.put("/equipo/:usuarioId/area", async (c) => {
   } catch (error: any) {
     const mapped = mapearErrorAvisos(error);
     return c.json({ error: mapped.message, codigo: mapped.codigo }, mapped.status as any);
+  }
+});
+
+function responderErrorCuentas(c: any, error: any, ruta: string) {
+  if (error instanceof CuentasPermisosError) {
+    return c.json({ error: error.message, codigo: error.codigo }, error.status as any);
+  }
+  // Nunca se registra el cuerpo de la petición ni el error completo (podría traer contraseñas).
+  console.error(`[make-server] ${ruta} falló (código: ${error?.code ?? "n/a"})`);
+  return c.json({ error: "No se pudo completar la operación.", codigo: "error_interno" }, 500);
+}
+
+app.post("/equipo/alta", async (c) => {
+  try {
+    const orgId = c.get("organizacionId") as string;
+    const user = c.get("user") as any;
+    const body = await c.req.json().catch(() => ({}));
+    const resultado = await altaCuentaEquipo(getServiceClient(), {
+      orgId,
+      actorId: user?.id || null,
+      nombre: body?.nombre,
+      email: body?.email,
+      rol: body?.rol,
+      areaOperativa: body?.area_operativa,
+      passwordTemporal: body?.password_temporal,
+    });
+    return c.json(resultado);
+  } catch (error: any) {
+    return responderErrorCuentas(c, error, "POST /equipo/alta");
+  }
+});
+
+app.post("/equipo/:usuarioId/restablecer-password", async (c) => {
+  try {
+    const orgId = c.get("organizacionId") as string;
+    const user = c.get("user") as any;
+    const body = await c.req.json().catch(() => ({}));
+    const resultado = await restablecerPasswordMiembro(getServiceClient(), {
+      orgId,
+      actorId: user?.id || null,
+      usuarioId: c.req.param("usuarioId"),
+      passwordTemporal: body?.password_temporal,
+    });
+    return c.json(resultado);
+  } catch (error: any) {
+    return responderErrorCuentas(c, error, "POST /equipo/:usuarioId/restablecer-password");
+  }
+});
+
+app.post("/equipo/:usuarioId/desactivar", async (c) => {
+  try {
+    const orgId = c.get("organizacionId") as string;
+    const user = c.get("user") as any;
+    const resultado = await cambiarEstadoActivoMiembro(getServiceClient(), {
+      orgId,
+      actorId: user?.id || null,
+      usuarioId: c.req.param("usuarioId"),
+      activo: false,
+    });
+    return c.json(resultado);
+  } catch (error: any) {
+    return responderErrorCuentas(c, error, "POST /equipo/:usuarioId/desactivar");
+  }
+});
+
+app.post("/equipo/:usuarioId/reactivar", async (c) => {
+  try {
+    const orgId = c.get("organizacionId") as string;
+    const user = c.get("user") as any;
+    const resultado = await cambiarEstadoActivoMiembro(getServiceClient(), {
+      orgId,
+      actorId: user?.id || null,
+      usuarioId: c.req.param("usuarioId"),
+      activo: true,
+    });
+    return c.json(resultado);
+  } catch (error: any) {
+    return responderErrorCuentas(c, error, "POST /equipo/:usuarioId/reactivar");
+  }
+});
+
+// Cambio de contraseña propio (cualquier usuario autenticado, también con contraseña temporal pendiente)
+app.post("/cuenta/password", async (c) => {
+  try {
+    const user = c.get("user") as any;
+    const body = await c.req.json().catch(() => ({}));
+    const supabaseUrl = Deno.env.get("SUPABASE_URL") ?? "";
+    const supabaseAnonKey = Deno.env.get("SUPABASE_ANON_KEY") ?? "";
+    const resultado = await cambiarPasswordPropio(getServiceClient(), {
+      usuarioId: user?.id || null,
+      email: user?.email || null,
+      actual: body?.actual,
+      nueva: body?.nueva,
+      // Cliente anónimo aparte: no toca la sesión del usuario ni usa service role
+      verificarActual: async (email: string, password: string) => {
+        const anon = createClient(supabaseUrl, supabaseAnonKey, {
+          auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false },
+        });
+        const { data, error } = await anon.auth.signInWithPassword({ email, password });
+        return !error && Boolean(data?.user);
+      },
+    });
+    return c.json(resultado);
+  } catch (error: any) {
+    return responderErrorCuentas(c, error, "POST /cuenta/password");
   }
 });
 

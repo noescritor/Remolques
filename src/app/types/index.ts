@@ -359,6 +359,8 @@ export interface PerfilOrganizacion {
   area_operativa?: 'Ventas' | 'Compras' | 'Almacén' | 'Gerencia' | 'General';
   created_at: string;
   email?: string; // Provisto por la Edge Function
+  activo?: boolean;
+  debe_cambiar_password?: boolean;
 }
 
 export interface InvitacionEquipo {

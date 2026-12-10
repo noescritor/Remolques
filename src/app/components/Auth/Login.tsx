@@ -1,11 +1,25 @@
 import { useState } from 'react';
+import { AlertCircle } from 'lucide-react';
 import { Auth } from '@supabase/auth-ui-react';
 import { ThemeSupa } from '@supabase/auth-ui-shared';
 import { supabase } from '../../utils/supabase/client';
 import { LogoIdeally } from '../Cotizaciones/LogoIdeally';
+import { CLAVE_AVISO_LOGIN } from '../../utils/cuentaGuardia';
+
+/** Lee (y consume) el aviso que dejó el cierre de sesión forzado, p. ej. cuenta desactivada. */
+function consumirAvisoLogin(): string {
+  try {
+    const aviso = sessionStorage.getItem(CLAVE_AVISO_LOGIN) || '';
+    if (aviso) sessionStorage.removeItem(CLAVE_AVISO_LOGIN);
+    return aviso;
+  } catch {
+    return '';
+  }
+}
 
 export function Login() {
   const [vista, setVista] = useState<'sign_in' | 'forgotten_password'>('sign_in');
+  const [avisoSesion] = useState<string>(consumirAvisoLogin);
 
   return (
     <div className="flex min-h-screen bg-background text-foreground selection:bg-accent-blue/30">
@@ -51,6 +65,16 @@ export function Login() {
                 : 'Ingresa tu correo para recibir instrucciones de recuperación'}
             </p>
           </div>
+
+          {avisoSesion && (
+            <div
+              role="alert"
+              className="flex items-start gap-2 bg-accent-pink/10 text-accent-pink p-3 rounded-md text-sm border border-accent-pink/20"
+            >
+              <AlertCircle className="h-4 w-4 mt-0.5 shrink-0" />
+              <span>{avisoSesion}</span>
+            </div>
+          )}
 
           <div className="mt-8 bg-card/50 border border-border/50 p-8 rounded-2xl shadow-2xl backdrop-blur-sm">
             <Auth
