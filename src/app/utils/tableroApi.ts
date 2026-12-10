@@ -39,6 +39,8 @@ export interface FilaMatriz {
   estado_kanban: string;
   etapa?: 'por_entrar' | 'en_produccion';
   ingresada_el?: string | null;
+  salio_el?: string | null;
+  salio_por?: string | null;
   semaforo: 'en_tiempo' | 'por_vencer' | 'atrasado';
   avance: {
     terminadas: number;
@@ -145,14 +147,19 @@ async function getAuthHeaders(tokenOrClient?: string | any): Promise<Record<stri
 }
 
 /**
- * 1. GET /produccion/matriz?linea=<clave>
+ * 1. GET /produccion/matriz?linea=<clave>[&ver_salidos=true]
  */
 export async function fetchMatrizProduccion(
   lineaClave: string = 'plataforma',
-  tokenOrClient?: string | any
+  tokenOrClient?: string | any,
+  opciones?: { verSalidos?: boolean }
 ): Promise<MatrizRespuesta> {
   const headers = await getAuthHeaders(tokenOrClient);
-  const res = await fetch(`${BASE_URL}/produccion/matriz?linea=${encodeURIComponent(lineaClave)}`, {
+  const qs = new URLSearchParams({ linea: lineaClave });
+  if (opciones?.verSalidos === true) {
+    qs.set('ver_salidos', 'true');
+  }
+  const res = await fetch(`${BASE_URL}/produccion/matriz?${qs.toString()}`, {
     headers,
   });
 
@@ -208,6 +215,60 @@ export async function cambiarEtapaOrden(
   if (!res.ok) {
     const err = await res.json().catch(() => ({}));
     const error = new Error(err.error || `Error ${res.status} al cambiar etapa del equipo`) as Error & {
+      codigo?: string;
+      status?: number;
+    };
+    error.codigo = err.codigo;
+    error.status = res.status;
+    throw error;
+  }
+
+  return res.json();
+}
+
+/**
+ * 1d. POST /produccion/ordenes/:id/salida
+ */
+export async function marcarSalidaOrden(
+  ordenId: string,
+  tokenOrClient?: string | any
+): Promise<{ ok: boolean; orden: any }> {
+  const headers = await getAuthHeaders(tokenOrClient);
+  const res = await fetch(`${BASE_URL}/produccion/ordenes/${encodeURIComponent(ordenId)}/salida`, {
+    method: 'POST',
+    headers,
+  });
+
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({}));
+    const error = new Error(err.error || `Error ${res.status} al marcar la salida del equipo`) as Error & {
+      codigo?: string;
+      status?: number;
+    };
+    error.codigo = err.codigo;
+    error.status = res.status;
+    throw error;
+  }
+
+  return res.json();
+}
+
+/**
+ * 1e. POST /produccion/ordenes/:id/salida/deshacer
+ */
+export async function deshacerSalidaOrden(
+  ordenId: string,
+  tokenOrClient?: string | any
+): Promise<{ ok: boolean; orden: any }> {
+  const headers = await getAuthHeaders(tokenOrClient);
+  const res = await fetch(`${BASE_URL}/produccion/ordenes/${encodeURIComponent(ordenId)}/salida/deshacer`, {
+    method: 'POST',
+    headers,
+  });
+
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({}));
+    const error = new Error(err.error || `Error ${res.status} al deshacer la salida del equipo`) as Error & {
       codigo?: string;
       status?: number;
     };

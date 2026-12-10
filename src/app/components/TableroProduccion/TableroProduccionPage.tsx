@@ -4,6 +4,8 @@ import {
   fetchMatrizProduccion,
   fetchPorEntrarProduccion,
   cambiarEtapaOrden,
+  marcarSalidaOrden,
+  deshacerSalidaOrden,
   actualizarFaseOrden,
   actualizarPlaneacionOrden,
   sembrarTableroProduccion,
@@ -11,6 +13,8 @@ import {
   FilaMatriz,
   OrdenPorEntrar,
 } from '../../utils/tableroApi';
+import { calidadApi } from '../Calidad/calidadApi';
+import { avisosAlLiberar } from '../Calidad/calidadUtils';
 import { notificarAvisosActualizados } from '../Avisos/avisosApi';
 import {
   obtenerHoyMexico,
@@ -30,6 +34,14 @@ import { Button } from '../ui/button';
 import { Input } from '../ui/input';
 import { Badge } from '../ui/badge';
 import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from '../ui/dialog';
+import {
   Search,
   RefreshCw,
   Plus,
@@ -43,6 +55,7 @@ import {
   Inbox,
   Printer,
   Share2,
+  Truck,
 } from 'lucide-react';
 import { toast } from 'sonner';
 import { cn } from '../ui/utils';
@@ -73,9 +86,16 @@ export function TableroProduccionPage({ session, ajustes }: TableroProduccionPag
   const vistaActiva: 'matriz' | 'fase' | 'por_entrar' =
     vistaUrl === 'fase' ? 'fase' : vistaUrl === 'por_entrar' ? 'por_entrar' : 'matriz';
 
-  // Filtro de chips y búsqueda
+  // Filtro de chips, búsqueda e interruptor "Ver salidos" (no se persiste: al recargar vuelve apagado)
   const [filtroChip, setFiltroChip] = useState<FiltroChip>('todos');
   const [busqueda, setBusqueda] = useState<string>('');
+  const [verSalidos, setVerSalidos] = useState<boolean>(false);
+
+  // Diálogos de salida ("Ya salió") y deshacer ("Regresar al tablero")
+  const [avisoCalidadSalida, setAvisoCalidadSalida] = useState<{ fila: FilaMatriz; mensajes: string[] } | null>(null);
+  const [confirmarSalidaFila, setConfirmarSalidaFila] = useState<FilaMatriz | null>(null);
+  const [confirmarRegresarFila, setConfirmarRegresarFila] = useState<FilaMatriz | null>(null);
+  const [procesandoSalida, setProcesandoSalida] = useState<boolean>(false);
 
   // Datos de la matriz
   const [datosMatriz, setDatosMatriz] = useState<MatrizRespuesta | null>(null);
@@ -153,7 +173,7 @@ export function TableroProduccionPage({ session, ajustes }: TableroProduccionPag
         else setRefrescando(true);
         setErrorCarga(null);
 
-        const res = await fetchMatrizProduccion(lineaActiva, session?.access_token);
+        const res = await fetchMatrizProduccion(lineaActiva, session?.access_token, { verSalidos });
         setDatosMatriz(res);
       } catch (err: any) {
         console.error('[TableroProduccionPage] Error al cargar matriz:', err);
@@ -166,7 +186,7 @@ export function TableroProduccionPage({ session, ajustes }: TableroProduccionPag
         setRefrescando(false);
       }
     },
-    [lineaActiva, session?.access_token]
+    [lineaActiva, session?.access_token, verSalidos]
   );
 
   // Carga al montar o cambiar línea
@@ -210,8 +230,97 @@ export function TableroProduccionPage({ session, ajustes }: TableroProduccionPag
     await Promise.all([cargarMatriz(true), cargarPorEntrar(true)]);
   };
 
+  // Flujo "Ya salió": primero consulta avisos de calidad (reutilizando avisosAlLiberar), luego confirmación
+  const handleSolicitarSalida = async (fila: FilaMatriz) => {
+    try {
+      const insps = await calidadApi.listarInspecciones({ orden_trabajo_id: fila.orden_id });
+      const mensajes = avisosAlLiberar(insps || []);
+      if (mensajes.length > 0) {
+        setAvisoCalidadSalida({ fila, mensajes });
+        return;
+      }
+    } catch {
+      // No bloqueante: si la consulta de calidad falla, continuar a confirmación
+    }
+    setConfirmarSalidaFila(fila);
+  };
+
+  const ejecutarDeshacerSalida = async (ordenId: string, etiqueta: string) => {
+    try {
+      await deshacerSalidaOrden(ordenId, session?.access_token);
+      toast.success(`${etiqueta} regresó al tablero`);
+      await cargarMatriz(true);
+    } catch (err: any) {
+      toast.error('No se pudo regresar el equipo al tablero', { description: err?.message });
+    }
+  };
+
+  const handleConfirmarSalida = async () => {
+    if (!confirmarSalidaFila || procesandoSalida) return;
+    const fila = confirmarSalidaFila;
+    setProcesandoSalida(true);
+    try {
+      await marcarSalidaOrden(fila.orden_id, session?.access_token);
+      setConfirmarSalidaFila(null);
+      setDatosMatriz((prev) =>
+        prev
+          ? {
+              ...prev,
+              filas: prev.filas.filter((f) => f.orden_id !== fila.orden_id),
+              resumen: {
+                ...prev.resumen,
+                en_planta: Math.max(0, (prev.resumen?.en_planta ?? prev.filas.length) - 1),
+              },
+            }
+          : null
+      );
+      toast.success(`${fila.etiqueta} marcado como entregado`, {
+        duration: 8000,
+        action: {
+          label: 'Deshacer',
+          onClick: () => {
+            void ejecutarDeshacerSalida(fila.orden_id, fila.etiqueta);
+          },
+        },
+      });
+      void cargarMatriz(true);
+    } catch (err: any) {
+      toast.error('No se pudo marcar la salida', { description: err?.message });
+    } finally {
+      setProcesandoSalida(false);
+    }
+  };
+
+  const handleConfirmarRegresarAlTablero = async () => {
+    if (!confirmarRegresarFila || procesandoSalida) return;
+    const fila = confirmarRegresarFila;
+    setProcesandoSalida(true);
+    try {
+      await deshacerSalidaOrden(fila.orden_id, session?.access_token);
+      setConfirmarRegresarFila(null);
+      setDatosMatriz((prev) =>
+        prev
+          ? {
+              ...prev,
+              filas: prev.filas.filter((f) => f.orden_id !== fila.orden_id),
+              resumen: {
+                ...prev.resumen,
+                en_planta: Math.max(0, (prev.resumen?.en_planta ?? prev.filas.length) - 1),
+              },
+            }
+          : null
+      );
+      toast.success(`${fila.etiqueta} regresó al tablero`);
+      void cargarMatriz(true);
+    } catch (err: any) {
+      toast.error('No se pudo regresar el equipo al tablero', { description: err?.message });
+    } finally {
+      setProcesandoSalida(false);
+    }
+  };
+
   const handleExportarPdf = async (modo: 'descargar' | 'compartir') => {
-    if (!datosMatriz || generandoPdf) return;
+    if (verSalidos || !datosMatriz || generandoPdf) return;
     setGenerandoPdf(true);
     try {
       const lineaObj = LINEAS_TABLERO.find((l) => l.clave === lineaActiva);
@@ -468,32 +577,47 @@ export function TableroProduccionPage({ session, ajustes }: TableroProduccionPag
             />
           </div>
 
-          <Button
-            type="button"
-            variant="outline"
-            size="sm"
-            onClick={() => handleExportarPdf('descargar')}
-            disabled={generandoPdf || cargando || !datosMatriz}
-            data-testid="tablero-pdf-btn"
-            className="h-9 text-xs font-medium"
+          <span
+            title={verSalidos ? 'El PDF solo incluye equipos en producción' : undefined}
+            className="inline-flex"
           >
-            <Printer className="w-4 h-4 mr-1.5" />
-            {generandoPdf ? 'Generando...' : 'Imprimir / PDF'}
-          </Button>
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              onClick={() => handleExportarPdf('descargar')}
+              disabled={verSalidos || generandoPdf || cargando || !datosMatriz}
+              data-testid="tablero-pdf-btn"
+              title={verSalidos ? 'El PDF solo incluye equipos en producción' : 'Descargar PDF del tablero'}
+              className="h-9 text-xs font-medium"
+            >
+              <Printer className="w-4 h-4 mr-1.5" />
+              {generandoPdf ? 'Generando...' : 'Imprimir / PDF'}
+            </Button>
+          </span>
 
-          <Button
-            type="button"
-            variant="outline"
-            size="sm"
-            onClick={() => handleExportarPdf('compartir')}
-            disabled={generandoPdf || cargando || !datosMatriz}
-            data-testid="tablero-compartir-pdf-btn"
-            className="h-9 text-xs font-medium"
-            title="Compartir PDF (o descargar si el navegador no soporta compartir archivos)"
+          <span
+            title={verSalidos ? 'El PDF solo incluye equipos en producción' : undefined}
+            className="inline-flex"
           >
-            <Share2 className="w-4 h-4 mr-1.5" />
-            Compartir
-          </Button>
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              onClick={() => handleExportarPdf('compartir')}
+              disabled={verSalidos || generandoPdf || cargando || !datosMatriz}
+              data-testid="tablero-compartir-pdf-btn"
+              className="h-9 text-xs font-medium"
+              title={
+                verSalidos
+                  ? 'El PDF solo incluye equipos en producción'
+                  : 'Compartir PDF (o descargar si el navegador no soporta compartir archivos)'
+              }
+            >
+              <Share2 className="w-4 h-4 mr-1.5" />
+              Compartir
+            </Button>
+          </span>
 
           <Button
             type="button"
@@ -678,6 +802,33 @@ export function TableroProduccionPage({ session, ajustes }: TableroProduccionPag
               {resumen.con_pausa}
             </Badge>
           </button>
+
+          {/* Interruptor "Ver salidos" (no se guarda: al recargar vuelve apagado) */}
+          <button
+            type="button"
+            role="switch"
+            aria-checked={verSalidos}
+            data-testid="toggle-ver-salidos"
+            onClick={() => {
+              setVerSalidos((v) => !v);
+              setFiltroChip('todos');
+            }}
+            className={cn(
+              'px-2.5 py-1 rounded-full text-xs font-medium border transition-colors flex items-center gap-1.5 cursor-pointer ml-auto sm:ml-1',
+              verSalidos
+                ? 'bg-emerald-600 text-white border-emerald-600 font-semibold shadow-xs'
+                : 'bg-card text-muted-foreground hover:text-foreground border-border/60 hover:bg-muted'
+            )}
+          >
+            <Truck className="w-3 h-3" />
+            Ver salidos
+            <span
+              className={cn(
+                'inline-block w-2 h-2 rounded-full transition-colors',
+                verSalidos ? 'bg-white' : 'bg-muted-foreground/40'
+              )}
+            />
+          </button>
         </div>
       </div>
 
@@ -744,6 +895,9 @@ export function TableroProduccionPage({ session, ajustes }: TableroProduccionPag
           resumen={resumen}
           hoy={hoy}
           calidadRefreshKey={calidadRefreshKey}
+          verSalidos={verSalidos}
+          onMarcarSalida={handleSolicitarSalida}
+          onRegresarAlTablero={(fila) => setConfirmarRegresarFila(fila)}
           onCambiarFase={handleCambiarFase}
           onGuardarPlaneacion={handleGuardarPlaneacion}
           onSeleccionarOrden={(fila) => setOrdenSeleccionada(fila)}
@@ -773,6 +927,134 @@ export function TableroProduccionPage({ session, ajustes }: TableroProduccionPag
         token={session?.access_token}
         onEquipoCreado={handleEquipoCreado}
       />
+
+      {/* Diálogo no bloqueante de avisos de calidad antes de marcar salida */}
+      <Dialog
+        open={!!avisoCalidadSalida}
+        onOpenChange={(open) => {
+          if (!open) setAvisoCalidadSalida(null);
+        }}
+      >
+        <DialogContent className="sm:max-w-md bg-card text-foreground border-border">
+          <DialogHeader>
+            <DialogTitle className="flex items-center gap-2 text-base">
+              <AlertTriangle className="w-4 h-4 text-amber-500 shrink-0" />
+              Avisos de calidad pendientes
+            </DialogTitle>
+            <DialogDescription className="text-xs text-muted-foreground">
+              {avisoCalidadSalida?.fila.etiqueta} tiene observaciones de calidad antes de liberarse:
+            </DialogDescription>
+          </DialogHeader>
+          <ul className="space-y-1.5 text-xs text-foreground list-disc pl-5 py-1">
+            {(avisoCalidadSalida?.mensajes || []).map((m, i) => (
+              <li key={i}>{m}</li>
+            ))}
+          </ul>
+          <DialogFooter className="gap-2">
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              onClick={() => setAvisoCalidadSalida(null)}
+            >
+              Cancelar
+            </Button>
+            <Button
+              type="button"
+              variant="default"
+              size="sm"
+              onClick={() => {
+                const fila = avisoCalidadSalida?.fila || null;
+                setAvisoCalidadSalida(null);
+                if (fila) setConfirmarSalidaFila(fila);
+              }}
+            >
+              Continuar de todos modos
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      {/* Diálogo de confirmación: "Ya salió" */}
+      <Dialog
+        open={!!confirmarSalidaFila}
+        onOpenChange={(open) => {
+          if (!open && !procesandoSalida) setConfirmarSalidaFila(null);
+        }}
+      >
+        <DialogContent className="sm:max-w-md bg-card text-foreground border-border">
+          <DialogHeader>
+            <DialogTitle className="flex items-center gap-2 text-base">
+              <Truck className="w-4 h-4 text-emerald-500 shrink-0" />
+              Confirmar salida del tablero
+            </DialogTitle>
+            <DialogDescription className="text-sm text-foreground pt-2">
+              {confirmarSalidaFila
+                ? `¿Marcar a ${confirmarSalidaFila.etiqueta} como entregado? Dejará de verse en el tablero y en el PDF.`
+                : ''}
+            </DialogDescription>
+          </DialogHeader>
+          <DialogFooter className="gap-2 pt-2">
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              disabled={procesandoSalida}
+              onClick={() => setConfirmarSalidaFila(null)}
+            >
+              Cancelar
+            </Button>
+            <Button
+              type="button"
+              variant="default"
+              size="sm"
+              disabled={procesandoSalida}
+              onClick={handleConfirmarSalida}
+            >
+              {procesandoSalida ? 'Marcando...' : 'Sí, ya salió'}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      {/* Diálogo de confirmación: "Regresar al tablero" (en vista Ver salidos) */}
+      <Dialog
+        open={!!confirmarRegresarFila}
+        onOpenChange={(open) => {
+          if (!open && !procesandoSalida) setConfirmarRegresarFila(null);
+        }}
+      >
+        <DialogContent className="sm:max-w-md bg-card text-foreground border-border">
+          <DialogHeader>
+            <DialogTitle className="text-base">Regresar equipo al tablero</DialogTitle>
+            <DialogDescription className="text-sm text-foreground pt-2">
+              {confirmarRegresarFila
+                ? `¿Regresar a ${confirmarRegresarFila.etiqueta} al tablero de producción? Volverá a aparecer como Terminado.`
+                : ''}
+            </DialogDescription>
+          </DialogHeader>
+          <DialogFooter className="gap-2 pt-2">
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              disabled={procesandoSalida}
+              onClick={() => setConfirmarRegresarFila(null)}
+            >
+              Cancelar
+            </Button>
+            <Button
+              type="button"
+              variant="default"
+              size="sm"
+              disabled={procesandoSalida}
+              onClick={handleConfirmarRegresarAlTablero}
+            >
+              {procesandoSalida ? 'Regresando...' : 'Regresar al tablero'}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
     </div>
   );
 }

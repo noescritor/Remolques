@@ -21,6 +21,8 @@ import {
   ChevronDown,
   Layers,
   Sparkles,
+  Truck,
+  RotateCcw,
 } from 'lucide-react';
 import { cn } from '../ui/utils';
 
@@ -51,6 +53,25 @@ interface MatrizProduccionViewProps {
   ) => Promise<void>;
   onSeleccionarOrden?: (fila: FilaMatriz) => void;
   calidadRefreshKey?: number;
+  verSalidos?: boolean;
+  onMarcarSalida?: (fila: FilaMatriz) => void;
+  onRegresarAlTablero?: (fila: FilaMatriz) => void;
+}
+
+function esFilaListaParaSalida(fila: FilaMatriz): boolean {
+  const totalPrin = fila.avance?.total ?? 0;
+  const termPrin = fila.avance?.terminadas ?? 0;
+  if (totalPrin <= 0 || termPrin < totalPrin) return false;
+  if (fila.tina && fila.tina.total > 0 && fila.tina.terminadas < fila.tina.total) {
+    return false;
+  }
+  return true;
+}
+
+function formatearFechaSalida(iso?: string | null): string {
+  if (!iso) return '—';
+  const fechaSolo = iso.slice(0, 10);
+  return formatearFechaCorta(fechaSolo) || fechaSolo;
 }
 
 export function MatrizProduccionView({
@@ -63,6 +84,9 @@ export function MatrizProduccionView({
   onGuardarPlaneacion,
   onSeleccionarOrden,
   calidadRefreshKey = 0,
+  verSalidos = false,
+  onMarcarSalida,
+  onRegresarAlTablero,
 }: MatrizProduccionViewProps) {
   // Fases principales para las columnas de la matriz
   const fasesPrincipales = useMemo(() => {
@@ -273,7 +297,8 @@ export function MatrizProduccionView({
                 );
               })}
               <td className="px-4 py-2 text-xs text-muted-foreground">
-                Total en planta: <strong className="text-foreground">{resumen?.en_planta ?? filas.length}</strong>
+                {verSalidos ? 'Equipos salidos:' : 'Total en planta:'}{' '}
+                <strong className="text-foreground">{resumen?.en_planta ?? filas.length}</strong>
               </td>
             </tr>
           </thead>
@@ -286,7 +311,9 @@ export function MatrizProduccionView({
                   colSpan={fasesPrincipales.length + 4}
                   className="py-12 text-center text-muted-foreground"
                 >
-                  No hay equipos en planta para los filtros seleccionados.
+                  {verSalidos
+                    ? 'No hay equipos salidos registrados en esta línea.'
+                    : 'No hay equipos en planta para los filtros seleccionados.'}
                 </td>
               </tr>
             ) : (
@@ -361,6 +388,54 @@ export function MatrizProduccionView({
                                 </button>
                               );
                             })()}
+
+                            {/* Acción de salida ("Ya salió") o info de salido ("Regresar al tablero") */}
+                            {verSalidos ? (
+                              <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
+                                <span
+                                  className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] font-medium bg-emerald-500/10 text-emerald-700 dark:text-emerald-300 border border-emerald-500/30"
+                                  data-testid={`fecha-salida-${fila.orden_id}`}
+                                >
+                                  <Truck className="w-3 h-3" />
+                                  Salió: {formatearFechaSalida(fila.salio_el)}
+                                </span>
+                                {onRegresarAlTablero && (
+                                  <button
+                                    type="button"
+                                    onClick={(e) => {
+                                      e.stopPropagation();
+                                      onRegresarAlTablero(fila);
+                                    }}
+                                    data-testid={`btn-regresar-tablero-${fila.orden_id}`}
+                                    className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] font-medium border border-border bg-muted/60 text-foreground hover:bg-muted transition-colors cursor-pointer"
+                                  >
+                                    <RotateCcw className="w-3 h-3" />
+                                    Regresar al tablero
+                                  </button>
+                                )}
+                              </div>
+                            ) : (
+                              esFilaListaParaSalida(fila) && onMarcarSalida && (
+                                <div className="mt-1.5">
+                                  <button
+                                    type="button"
+                                    onClick={(e) => {
+                                      e.stopPropagation();
+                                      onMarcarSalida(fila);
+                                    }}
+                                    data-testid={`btn-ya-salio-${fila.orden_id}`}
+                                    className={cn(
+                                      'inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-semibold border transition-opacity cursor-pointer',
+                                      'bg-emerald-500/10 text-emerald-700 dark:text-emerald-300 border-emerald-500/30 hover:bg-emerald-500/20',
+                                      'opacity-100 lg:opacity-0 lg:group-hover:opacity-100 lg:focus-visible:opacity-100'
+                                    )}
+                                  >
+                                    <Truck className="w-3 h-3" />
+                                    Ya salió
+                                  </button>
+                                </div>
+                              )
+                            )}
                           </div>
                         </div>
                       </td>
