@@ -15,6 +15,8 @@ import { PortalPDF } from './components/Portal/PortalPDF';
 
 import { ProveedoresList } from './components/Proveedores/ProveedoresList';
 import { ComprasProveedorList } from './components/ComprasProveedor/ComprasProveedorList';
+import { SolicitudesProveedorListPage } from './components/SolicitudesProveedor/SolicitudesProveedorListPage';
+import { SolicitudProveedorDetallePage } from './components/SolicitudesProveedor/SolicitudProveedorDetallePage';
 
 import { CuentasPorCobrar } from './components/Finanzas/CuentasPorCobrar';
 import { CuentasPorPagarMain } from './components/Finanzas/CuentasPorPagarMain';
@@ -536,6 +538,7 @@ export default function App() {
 
     if (path.startsWith('/proveedores')) return 'proveedores';
     if (path.startsWith('/compras')) return 'compras';
+    if (path.startsWith('/solicitudes-proveedor')) return 'solicitudes-proveedor';
 
     if (path.startsWith('/cxc')) return 'cxc';
     if (path.startsWith('/cxp')) return 'cxp';
@@ -721,6 +724,9 @@ export default function App() {
             rolActual={rolActual}
           />
         } />
+
+        <Route path="/solicitudes-proveedor" element={<SolicitudesProveedorListPage />} />
+        <Route path="/solicitudes-proveedor/:id" element={<SolicitudProveedorDetallePage proveedores={proveedores} />} />
 
 
         <Route path="/cxc" element={

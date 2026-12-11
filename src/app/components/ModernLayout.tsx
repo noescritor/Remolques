@@ -117,6 +117,7 @@ function ModernSideNav({ currentPage, onNavigate, session, organizacion, loading
     { id: 'catalogo-costos', label: 'Catálogo Costos', icon: DollarSign, isActive: currentPage === 'catalogo-costos' },
     { id: 'proveedores',  label: 'Proveedores',   icon: Users,           isActive: currentPage === 'proveedores' },
     { id: 'compras',      label: 'Compras Prov.', icon: Package,         isActive: currentPage === 'compras' },
+    { id: 'solicitudes-proveedor', label: 'Solicitudes a proveedores', icon: ClipboardList, isActive: currentPage === 'solicitudes-proveedor' },
     { id: 'cxc',          label: 'Cuentas x Cobrar', icon: DollarSign,   isActive: currentPage === 'cxc' },
     { id: 'cxp',          label: 'Cuentas x Pagar',  icon: DollarSign,   isActive: currentPage === 'cxp' },
     { id: 'calculadora',  label: 'Calculadora',   icon: Calculator,      isActive: currentPage === 'calculadora', visible: modulos.calculadora !== false },
