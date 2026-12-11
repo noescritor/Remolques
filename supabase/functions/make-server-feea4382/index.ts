@@ -2367,18 +2367,15 @@ const unwrapItemMetadata = (item: any) => desenvolverMetadata(item);
 const cotizacionConItemsDesenvueltos = (cot: any) =>
   cot ? { ...cot, items: (cot.items || []).map(unwrapItemMetadata) } : cot;
 
-// Get the highest sequential folio number across all non-version cotizaciones
-const getUltimaFolioNumber = async (supabase: SupabaseClient): Promise<number> => {
-  const { data } = await supabase
-    .from('cotizaciones')
-    .select('folio')
-    .not('folio', 'ilike', '%-V%');
-  if (!data || data.length === 0) return 0;
-  return data.reduce((max, c) => {
-    if (!c.folio) return max;
-    const n = parseInt(c.folio.split('-').pop() || '0');
-    return !isNaN(n) && n > max ? n : max;
-  }, 0);
+// Obtiene el siguiente número secuencial de folio de cotización de forma atómica en BD (L6)
+const obtenerSiguienteFolioNumero = async (serviceClient: SupabaseClient, orgId: string): Promise<number> => {
+  const { data, error } = await serviceClient.rpc("siguiente_folio_cotizacion", { p_org: orgId });
+  const num = typeof data === "number" ? data : Number(data);
+  if (error || !Number.isFinite(num) || num <= 0) {
+    console.error("[make-server] Error obteniendo siguiente_folio_cotizacion:", error);
+    throw new Error("No se pudo generar el folio de la cotización.");
+  }
+  return num;
 };
 
 app.get("/cotizaciones", async (c) => {
@@ -2406,28 +2403,28 @@ app.post("/cotizaciones", async (c) => {
     cotizacionData.organizacion_id = c.get("organizacionId");
     delete cotizacionData.items;
 
-    // Get highest sequential folio number (skips version folios like -V2)
-    const ultimaFolio = await getUltimaFolioNumber(supabase);
-
-    const { data: ajustes } = await supabase.from('ajustes').select('data').eq('id', c.get("organizacionId")).single();
+    const orgId = c.get("organizacionId") as string;
+    const { data: ajustes } = await supabase.from('ajustes').select('data').eq('id', orgId).single();
     const prefijo = ajustes?.data?.prefijo_folio || '';
 
     if (cotizacionData.cotizacion_padre_id) {
-      // Es una nueva versión
+      // Es una nueva versión (no consume folio del contador)
       const { data: padre } = await supabase.from('cotizaciones').select('folio').eq('id', cotizacionData.cotizacion_padre_id).single();
       if (padre) {
         const baseFolio = padre.folio.split('-V')[0];
         cotizacionData.folio = `${baseFolio}-V${cotizacionData.version || 2}`;
       } else {
         // Fallback si el padre no existe por alguna razón
+        const siguienteNum = await obtenerSiguienteFolioNumero(getServiceClient(), orgId);
         const año = new Date().getFullYear();
-        const numeroFormateado = (ultimaFolio + 1).toString().padStart(5, '0');
+        const numeroFormateado = siguienteNum.toString().padStart(5, '0');
         cotizacionData.folio = prefijo ? `${prefijo}-${año}-${numeroFormateado}` : `${año}-${numeroFormateado}`;
       }
     } else {
-      // Generación de folio estándar correlativo
+      // Generación de folio estándar correlativo atómico (RPC siguiente_folio_cotizacion)
+      const siguienteNum = await obtenerSiguienteFolioNumero(getServiceClient(), orgId);
       const año = new Date().getFullYear();
-      const numeroFormateado = (ultimaFolio + 1).toString().padStart(5, '0');
+      const numeroFormateado = siguienteNum.toString().padStart(5, '0');
       cotizacionData.folio = prefijo ? `${prefijo}-${año}-${numeroFormateado}` : `${año}-${numeroFormateado}`;
     }
 
@@ -2602,15 +2599,16 @@ app.post("/cotizaciones/:id/duplicate", async (c) => {
       return c.json({ error: 'Cotizacion not found' }, 404);
     }
 
-    // Get highest sequential folio number
-    const ultimaFolio = await getUltimaFolioNumber(supabase);
+    // Obtener siguiente folio atómico vía RPC (L6)
+    const orgId = c.get("organizacionId") as string;
+    const siguienteNum = await obtenerSiguienteFolioNumero(getServiceClient(), orgId);
 
     // Get ajustes
-    const { data: ajustesWrapper } = await supabase.from('ajustes').select('data').eq('id', c.get("organizacionId")).single();
+    const { data: ajustesWrapper } = await supabase.from('ajustes').select('data').eq('id', orgId).single();
     const prefijo = ajustesWrapper?.data?.prefijo_folio || '';
 
     const año = new Date().getFullYear();
-    const numeroFormateado = (ultimaFolio + 1).toString().padStart(5, '0');
+    const numeroFormateado = siguienteNum.toString().padStart(5, '0');
 
     const cotizacionDuplicadaPayload: any = {
       ...cotizacionExistente,
@@ -5013,10 +5011,10 @@ app.get("/produccion/matriz", async (c) => {
     const data = await obtenerMatrizProduccion(supabase, orgId, linea, serviceClient, { verSalidos });
     return c.json(data);
   } catch (err: any) {
-    const status = typeof err?.status === "number" ? err.status : 400;
+    const status = typeof err?.status === "number" ? err.status : 500;
     return c.json(
       {
-        error: status >= 500 ? "Error interno al actualizar la fase." : err.message,
+        error: status >= 500 ? "No se pudo cargar el tablero." : err.message,
         ...(err?.codigo ? { codigo: err.codigo } : {}),
       },
       status,
@@ -5301,7 +5299,7 @@ app.put("/produccion/ordenes/:id/planeacion", async (c) => {
     const status = typeof err?.status === "number" ? err.status : 400;
     return c.json(
       {
-        error: status >= 500 ? "Error interno al actualizar la fase." : err.message,
+        error: status >= 500 ? "No se pudo guardar la planeación." : err.message,
         ...(err?.codigo ? { codigo: err.codigo } : {}),
       },
       status,
@@ -5325,7 +5323,7 @@ app.put("/produccion/ordenes/:id/material", async (c) => {
     const status = typeof err?.status === "number" ? err.status : 400;
     return c.json(
       {
-        error: status >= 500 ? "Error interno al actualizar la fase." : err.message,
+        error: status >= 500 ? "No se pudo actualizar el material faltante." : err.message,
         ...(err?.codigo ? { codigo: err.codigo } : {}),
       },
       status,
@@ -5346,7 +5344,7 @@ app.get("/produccion/ordenes/:id/historial", async (c) => {
     const status = typeof err?.status === "number" ? err.status : 400;
     return c.json(
       {
-        error: status >= 500 ? "Error interno al actualizar la fase." : err.message,
+        error: status >= 500 ? "No se pudo cargar el historial del equipo." : err.message,
         ...(err?.codigo ? { codigo: err.codigo } : {}),
       },
       status,
@@ -5378,7 +5376,7 @@ app.put("/produccion/ordenes/:id/mover", async (c) => {
     const status = typeof err?.status === "number" ? err.status : 400;
     return c.json(
       {
-        error: status >= 500 ? "Error interno al actualizar la fase." : err.message,
+        error: status >= 500 ? "No se pudo mover el equipo de fase." : err.message,
         ...(err?.codigo ? { codigo: err.codigo } : {}),
       },
       status,
@@ -5416,7 +5414,7 @@ app.post("/produccion/sembrar", async (c) => {
     const status = typeof err?.status === "number" ? err.status : 400;
     return c.json(
       {
-        error: status >= 500 ? "Error interno al actualizar la fase." : err.message,
+        error: status >= 500 ? "No se pudo sembrar el tablero de producción." : err.message,
         ...(err?.codigo ? { codigo: err.codigo } : {}),
       },
       status,
