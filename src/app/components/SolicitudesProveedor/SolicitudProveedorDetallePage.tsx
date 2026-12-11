@@ -809,7 +809,7 @@ export function SolicitudProveedorDetallePage({ proveedores }: SolicitudProveedo
                       <tr className="bg-muted/40 border-b border-border text-muted-foreground">
                         <th className="py-2.5 px-3 min-w-[220px]">Partida</th>
                         <th className="py-2.5 px-3 text-center w-20">Cant.</th>
-                        <th className="py-2.5 px-3 text-right min-w-[125px]">Último pagado</th>
+                        <th className="py-2.5 px-3 text-right min-w-[125px]">Último pedido</th>
                         {comparativo.invitados.map((inv) => (
                           <th key={inv.id} className="py-2.5 px-3 text-right min-w-[165px]">
                             <div className="font-semibold text-foreground">{inv.proveedor_nombre}</div>

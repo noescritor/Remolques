@@ -157,7 +157,7 @@ BEGIN
         pol_name := 'rls_' || t || '_select';
         EXECUTE format('DROP POLICY IF EXISTS %I ON public.%I', pol_name, t);
         EXECUTE format(
-            'CREATE POLICY %I ON public.%I FOR SELECT TO authenticated USING (organizacion_id IN (SELECT organizacion_id FROM public.perfiles_organizacion WHERE usuario_id = auth.uid()))',
+            'CREATE POLICY %I ON public.%I FOR SELECT TO authenticated USING (organizacion_id = public.get_current_org_id())',
             pol_name,
             t
         );

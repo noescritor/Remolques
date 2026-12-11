@@ -417,3 +417,91 @@ Deno.test("B3 API: error en sugerencias y en comparativo responden 500 (nunca li
     },
   );
 });
+
+Deno.test("n2 y n3 API: rollback compensatorio al fallar partidas, 409 en Cerrada/Cancelada y 409 al cambiar precio de partida comprada", async () => {
+  let estadoSol = "Cerrada";
+  let deleteSolicitudLlamado = false;
+
+  await conMockHttp(
+    (url, req) => {
+      if (url.pathname === "/rest/v1/rpc/siguiente_folio_solicitud_proveedor") {
+        return jsonRes("SC-00077");
+      }
+      if (url.pathname === "/rest/v1/solicitudes_proveedor") {
+        if (req.method === "POST") {
+          return jsonRes({ id: SOL_1 });
+        }
+        if (req.method === "DELETE") {
+          deleteSolicitudLlamado = true;
+          return jsonRes([]);
+        }
+        return jsonRes({ id: SOL_1, organizacion_id: ORG_1, folio: "SC-00001", estado: estadoSol });
+      }
+      if (url.pathname === "/rest/v1/solicitud_proveedor_partidas") {
+        if (req.method === "POST") {
+          return jsonRes({ message: "insert partidas failed", code: "23514" }, 400);
+        }
+        return jsonRes([
+          { id: PART_COMPRADA, solicitud_id: SOL_1, organizacion_id: ORG_1, descripcion: "Placa acero", compra_id: "comp-999" },
+          { id: PART_LIBRE, solicitud_id: SOL_1, organizacion_id: ORG_1, descripcion: "Eje 30k", compra_id: null },
+        ]);
+      }
+      if (url.pathname === "/rest/v1/solicitud_proveedor_invitados") {
+        return jsonRes({ id: INV_1, solicitud_id: SOL_1, organizacion_id: ORG_1, proveedor_id: PROV_1, estado: "Enviada" });
+      }
+      if (url.pathname === "/rest/v1/solicitud_proveedor_precios") {
+        return jsonRes([{ partida_id: PART_COMPRADA, precio_unitario: 42, no_lo_maneja: false }]);
+      }
+      return jsonRes([]);
+    },
+    async () => {
+      const headers = { Authorization: "Bearer tok", "Content-Type": "application/json" };
+
+      // n2: falla insert de partidas -> borra la solicitud recién creada
+      const rFail = await app.request("/solicitudes-proveedor", {
+        method: "POST",
+        headers,
+        body: JSON.stringify({
+          partidas: [{ descripcion: "Pieza libre", cantidad: 1 }],
+        }),
+      });
+      assertEquals(rFail.status, 500);
+      assertEquals(deleteSolicitudLlamado, true);
+
+      // n3a: Cerrada -> 409 en respuesta, ganadores y no-cotizo
+      estadoSol = "Cerrada";
+      const rRespCerr = await app.request(`/solicitudes-proveedor/${SOL_1}/invitados/${INV_1}/respuesta`, {
+        method: "PUT",
+        headers,
+        body: JSON.stringify({ moneda: "MXN", precios: [{ partida_id: PART_LIBRE, precio_unitario: 50 }] }),
+      });
+      assertEquals(rRespCerr.status, 409);
+      assertEquals((await rRespCerr.json()).codigo, "solicitud_no_editable");
+
+      const rGanCerr = await app.request(`/solicitudes-proveedor/${SOL_1}/ganadores`, {
+        method: "PUT",
+        headers,
+        body: JSON.stringify({ ganadores: [{ partida_id: PART_LIBRE, invitado_id: INV_1 }] }),
+      });
+      assertEquals(rGanCerr.status, 409);
+      assertEquals((await rGanCerr.json()).codigo, "solicitud_no_editable");
+
+      const rNoCotCerr = await app.request(`/solicitudes-proveedor/${SOL_1}/invitados/${INV_1}/no-cotizo`, {
+        method: "POST",
+        headers,
+      });
+      assertEquals(rNoCotCerr.status, 409);
+      assertEquals((await rNoCotCerr.json()).codigo, "solicitud_no_editable");
+
+      // n3b: Enviada pero intentando cambiar precio de partida que ya tiene compra_id -> 409 partida_ya_comprada
+      estadoSol = "Enviada";
+      const rPrecioComp = await app.request(`/solicitudes-proveedor/${SOL_1}/invitados/${INV_1}/respuesta`, {
+        method: "PUT",
+        headers,
+        body: JSON.stringify({ moneda: "MXN", precios: [{ partida_id: PART_COMPRADA, precio_unitario: 999 }] }),
+      });
+      assertEquals(rPrecioComp.status, 409);
+      assertEquals((await rPrecioComp.json()).codigo, "partida_ya_comprada");
+    },
+  );
+});

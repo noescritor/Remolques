@@ -606,27 +606,37 @@ export async function crearSolicitudProveedorMotor(
 
   if (errIns || !creada) throw mapearErrorSolicitud(errIns);
 
-  if (partidasLimpias.length > 0) {
-    const { error: errPart } = await serviceClient.from("solicitud_proveedor_partidas").insert(
-      partidasLimpias.map((p) => ({
-        ...p,
-        organizacion_id: orgId,
-        solicitud_id: creada.id,
-      })),
-    );
-    if (errPart) throw mapearErrorSolicitud(errPart);
-  }
+  try {
+    if (partidasLimpias.length > 0) {
+      const { error: errPart } = await serviceClient.from("solicitud_proveedor_partidas").insert(
+        partidasLimpias.map((p) => ({
+          ...p,
+          organizacion_id: orgId,
+          solicitud_id: creada.id,
+        })),
+      );
+      if (errPart) throw mapearErrorSolicitud(errPart);
+    }
 
-  if (proveedorIdsInput.length > 0) {
-    const { error: errInv } = await serviceClient.from("solicitud_proveedor_invitados").insert(
-      proveedorIdsInput.map((pid) => ({
-        organizacion_id: orgId,
-        solicitud_id: creada.id,
-        proveedor_id: pid,
-        estado: "Por enviar",
-      })),
-    );
-    if (errInv) throw mapearErrorSolicitud(errInv);
+    if (proveedorIdsInput.length > 0) {
+      const { error: errInv } = await serviceClient.from("solicitud_proveedor_invitados").insert(
+        proveedorIdsInput.map((pid) => ({
+          organizacion_id: orgId,
+          solicitud_id: creada.id,
+          proveedor_id: pid,
+          estado: "Por enviar",
+        })),
+      );
+      if (errInv) throw mapearErrorSolicitud(errInv);
+    }
+  } catch (err) {
+    // Limpieza compensatoria: si falla el alta de partidas o invitados, borrar la solicitud huérfana
+    await serviceClient
+      .from("solicitudes_proveedor")
+      .delete()
+      .eq("id", creada.id)
+      .eq("organizacion_id", orgId);
+    throw err;
   }
 
   return await obtenerSolicitudProveedorMotor(serviceClient, orgId, creada.id);
@@ -960,6 +970,18 @@ export async function capturarRespuestaInvitadoMotor(
   invId: string,
   payload: Record<string, unknown>,
 ) {
+  const { data: sol, error: errSol } = await serviceClient
+    .from("solicitudes_proveedor")
+    .select("id, estado")
+    .eq("id", solicitudId)
+    .eq("organizacion_id", orgId)
+    .maybeSingle();
+  if (errSol) throw mapearErrorSolicitud(errSol);
+  if (!sol) throw new SolicitudesProveedorError(404, "solicitud_no_encontrada", "La solicitud no existe o pertenece a otra organización.");
+  if (sol.estado === "Cancelada" || sol.estado === "Cerrada") {
+    throw new SolicitudesProveedorError(409, "solicitud_no_editable", `No se puede capturar respuesta en una solicitud en estado ${sol.estado}.`);
+  }
+
   const { data: inv, error: errInv } = await serviceClient
     .from("solicitud_proveedor_invitados")
     .select("id, proveedor_id, estado")
@@ -990,19 +1012,30 @@ export async function capturarRespuestaInvitadoMotor(
     throw new SolicitudesProveedorError(400, "precios_requeridos", "Captura al menos una partida en la respuesta del proveedor.");
   }
 
-  // Validar que TODAS las partida_id pertenecen a ESTA solicitud
-  const { data: partidasSol, error: errPart } = await serviceClient
-    .from("solicitud_proveedor_partidas")
-    .select("id")
-    .eq("solicitud_id", solicitudId)
-    .eq("organizacion_id", orgId);
+  // Validar que TODAS las partida_id pertenecen a ESTA solicitud y revisar compra_id
+  const [{ data: partidasSol, error: errPart }, { data: preciosPrev, error: errPrev }] = await Promise.all([
+    serviceClient
+      .from("solicitud_proveedor_partidas")
+      .select("id, descripcion, compra_id")
+      .eq("solicitud_id", solicitudId)
+      .eq("organizacion_id", orgId),
+    serviceClient
+      .from("solicitud_proveedor_precios")
+      .select("partida_id, precio_unitario, no_lo_maneja")
+      .eq("invitado_id", invId)
+      .eq("organizacion_id", orgId),
+  ]);
 
   if (errPart) throw mapearErrorSolicitud(errPart);
-  const partidasValidas = new Set((partidasSol || []).map((p: any) => String(p.id)));
+  if (errPrev) throw mapearErrorSolicitud(errPrev);
+  const partidasMap = new Map<string, any>((partidasSol || []).map((p: any) => [String(p.id), p]));
+  const preciosPrevMap = new Map<string, any>((preciosPrev || []).map((pr: any) => [String(pr.partida_id), pr]));
 
-  const filasPrecios = preciosInput.map((raw: any) => {
+  const filasPrecios: Array<Record<string, unknown>> = [];
+  for (const raw of preciosInput as any[]) {
     const partidaId = String(raw?.partida_id || "").trim();
-    if (!partidasValidas.has(partidaId)) {
+    const part = partidasMap.get(partidaId);
+    if (!part) {
       throw new SolicitudesProveedorError(400, "partida_de_otra_solicitud", "Una de las partidas enviadas no pertenece a esta solicitud.");
     }
     const noLoManeja = raw?.no_lo_maneja === true;
@@ -1010,15 +1043,30 @@ export async function capturarRespuestaInvitadoMotor(
     if (!noLoManeja && (precioUnit === null || !Number.isFinite(precioUnit) || precioUnit < 0)) {
       throw new SolicitudesProveedorError(400, "precio_invalido", "Cada partida cotizada debe tener un precio unitario válido mayor o igual a cero.");
     }
-    return {
+    if (part.compra_id) {
+      const prev = preciosPrevMap.get(partidaId);
+      const mismoPrecio =
+        prev &&
+        Boolean(prev.no_lo_maneja) === noLoManeja &&
+        (noLoManeja || (prev.precio_unitario !== null && Math.abs(Number(prev.precio_unitario) - Number(precioUnit)) < 1e-6));
+      if (!mismoPrecio) {
+        throw new SolicitudesProveedorError(
+          409,
+          "partida_ya_comprada",
+          `La partida "${part.descripcion}" ya tiene orden de compra generada y no se puede cambiar su precio.`,
+        );
+      }
+      continue;
+    }
+    filasPrecios.push({
       organizacion_id: orgId,
       invitado_id: invId,
       partida_id: partidaId,
       precio_unitario: precioUnit,
       no_lo_maneja: noLoManeja,
       clave_proveedor: raw?.clave_proveedor ? String(raw.clave_proveedor).trim() : null,
-    };
-  });
+    });
+  }
 
   const ahora = new Date().toISOString();
   const { error: errUpdInv } = await serviceClient
@@ -1040,11 +1088,13 @@ export async function capturarRespuestaInvitadoMotor(
 
   if (errUpdInv) throw mapearErrorSolicitud(errUpdInv);
 
-  const { error: errPrecios } = await serviceClient
-    .from("solicitud_proveedor_precios")
-    .upsert(filasPrecios, { onConflict: "invitado_id,partida_id" });
+  if (filasPrecios.length > 0) {
+    const { error: errPrecios } = await serviceClient
+      .from("solicitud_proveedor_precios")
+      .upsert(filasPrecios, { onConflict: "invitado_id,partida_id" });
 
-  if (errPrecios) throw mapearErrorSolicitud(errPrecios);
+    if (errPrecios) throw mapearErrorSolicitud(errPrecios);
+  }
 
   await serviceClient
     .from("solicitudes_proveedor")
@@ -1062,6 +1112,18 @@ export async function marcarInvitadoNoCotizoMotor(
   solicitudId: string,
   invId: string,
 ) {
+  const { data: sol, error: errSol } = await serviceClient
+    .from("solicitudes_proveedor")
+    .select("id, estado")
+    .eq("id", solicitudId)
+    .eq("organizacion_id", orgId)
+    .maybeSingle();
+  if (errSol) throw mapearErrorSolicitud(errSol);
+  if (!sol) throw new SolicitudesProveedorError(404, "solicitud_no_encontrada", "La solicitud no existe o pertenece a otra organización.");
+  if (sol.estado === "Cancelada" || sol.estado === "Cerrada") {
+    throw new SolicitudesProveedorError(409, "solicitud_no_editable", `No se puede marcar "No cotizó" en una solicitud en estado ${sol.estado}.`);
+  }
+
   const { data: inv, error } = await serviceClient
     .from("solicitud_proveedor_invitados")
     .select("id")
@@ -1090,6 +1152,18 @@ export async function guardarGanadoresSolicitudMotor(
 ) {
   if (!Array.isArray(ganadoresRaw) || ganadoresRaw.length === 0) {
     throw new SolicitudesProveedorError(400, "ganadores_requeridos", "Envía al menos una asignación de ganador.");
+  }
+
+  const { data: sol, error: errSol } = await serviceClient
+    .from("solicitudes_proveedor")
+    .select("id, estado")
+    .eq("id", solicitudId)
+    .eq("organizacion_id", orgId)
+    .maybeSingle();
+  if (errSol) throw mapearErrorSolicitud(errSol);
+  if (!sol) throw new SolicitudesProveedorError(404, "solicitud_no_encontrada", "La solicitud no existe o pertenece a otra organización.");
+  if (sol.estado === "Cancelada" || sol.estado === "Cerrada") {
+    throw new SolicitudesProveedorError(409, "solicitud_no_editable", `No se pueden guardar ganadores en una solicitud en estado ${sol.estado}.`);
   }
 
   const [{ data: partidas, error: errP }, { data: invitados, error: errI }] = await Promise.all([
