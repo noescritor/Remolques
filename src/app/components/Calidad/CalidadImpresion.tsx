@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useEffect, useRef } from 'react';
 import { createPortal } from 'react-dom';
 import { Printer, X } from 'lucide-react';
 import { Button } from '../ui/button';
@@ -64,8 +64,48 @@ export function CalidadImpresion({
   const folioTexto = enBlanco ? '' : (inspeccion?.folio || '');
   const nivTexto = enBlanco ? '' : (orden?.niv || '');
 
+  // La vista se abre encima de un Dialog de Radix (inspección / editor, y a veces la hoja del
+  // equipo). Mientras ese Dialog está abierto, Radix pone `pointer-events: none` en <body>,
+  // bloquea el scroll con rueda/touch fuera de su contenido y cierra el Dialog con un clic
+  // "afuera" o con Escape. Como esta vista vive en un portal fuera del Dialog, sin esto los
+  // botones (Imprimir / Cerrar) no reciben clics, no se puede desplazar la hoja y un clic
+  // aquí cerraría la inspección de abajo.
+  const overlayRef = useRef<HTMLDivElement>(null);
+  const onCerrarRef = useRef(onCerrar);
+  onCerrarRef.current = onCerrar;
+  useEffect(() => {
+    const el = overlayRef.current;
+    if (!el) return;
+    const detener = (e: Event) => e.stopPropagation();
+    el.addEventListener('wheel', detener);
+    el.addEventListener('touchmove', detener);
+    // Radix escucha pointerdown en document para cerrar el Dialog: que no le llegue.
+    el.addEventListener('pointerdown', detener);
+    const alTeclear = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        e.stopPropagation();
+        onCerrarRef.current();
+      }
+    };
+    // Radix escucha Escape en document (captura); window en captura va antes, así que
+    // Escape cierra solo esta vista y no la inspección de abajo.
+    window.addEventListener('keydown', alTeclear, true);
+    return () => {
+      el.removeEventListener('wheel', detener);
+      el.removeEventListener('touchmove', detener);
+      el.removeEventListener('pointerdown', detener);
+      window.removeEventListener('keydown', alTeclear, true);
+    };
+  }, []);
+
   return createPortal(
-    <div id="calidad-print-overlay" className="fixed inset-0 z-[100] bg-black/80 overflow-y-auto p-4 sm:p-6">
+    <div
+      id="calidad-print-overlay"
+      ref={overlayRef}
+      style={{ pointerEvents: 'auto' }}
+      className="fixed inset-0 z-[100] bg-black/80 overflow-y-auto p-4 sm:p-6"
+    >
       <EstilosImpresion />
       <style>{`
         #calidad-print-sheet { max-width: 900px; margin: 0 auto; padding: 24px; }

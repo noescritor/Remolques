@@ -499,7 +499,7 @@ export async function listarFacturas(
       id, organizacion_id, proveedor_id, compra_id, sucursal, folio, nota,
       fecha_emision, dias_credito, fecha_vencimiento, moneda, importe,
       tipo_cambio_emision, concepto, estado, pagado, saldo, fecha_ultimo_pago,
-      created_at, updated_at,
+      created_at, updated_at, uuid_fiscal, tipo_documento, nota_remision_id,
       proveedor:proveedores(id, nombre, razon_social, rfc)
     `,
       { count: "exact" }
@@ -2161,6 +2161,24 @@ export async function guardarFacturaConPartidasMotor(
   // Validar tipo_documento antes de llamar al RPC
   const tipoDocRpc = validarTipoDocumentoEditable((payload as any).tipo_documento, Boolean(facturaId));
 
+  // Al editar sin mandar UUID, conservar el UUID fiscal que ya tiene la factura.
+  // El RPC guarda p_uuid_fiscal tal cual: si llega NULL, la factura con XML perdía su UUID.
+  let uuidFiscalRpc: string | null = payload.uuid_fiscal ? String(payload.uuid_fiscal).trim() : null;
+  if (facturaId && !uuidFiscalRpc && typeof serviceClient?.from === "function") {
+    const { data: filasActual, error: errUuid } = await serviceClient
+      .from("facturas_proveedor")
+      .select("uuid_fiscal")
+      .eq("id", facturaId)
+      .eq("organizacion_id", orgId);
+    const actual = Array.isArray(filasActual) ? filasActual[0] : filasActual;
+    if (errUuid) {
+      const err: any = new Error("No se pudo leer la factura a editar");
+      err.status = 500;
+      throw err;
+    }
+    uuidFiscalRpc = actual?.uuid_fiscal ? String(actual.uuid_fiscal) : null;
+  }
+
   // Invocar RPC atómica en Postgres
   const { data, error } = await serviceClient.rpc("guardar_factura_con_partidas", {
     p_organizacion_id: orgId,
@@ -2175,7 +2193,7 @@ export async function guardarFacturaConPartidasMotor(
     p_importe: importe,
     p_tipo_cambio_emision: payload.tipo_cambio_emision ? Number(payload.tipo_cambio_emision) : null,
     p_concepto: payload.concepto ? payload.concepto.trim() : null,
-    p_uuid_fiscal: payload.uuid_fiscal ? payload.uuid_fiscal.trim() : null,
+    p_uuid_fiscal: uuidFiscalRpc,
     p_subtotal: payload.subtotal ? Number(payload.subtotal) : null,
     p_descuento: payload.descuento ? Number(payload.descuento) : 0,
     p_impuestos_trasladados: payload.impuestos_trasladados ? Number(payload.impuestos_trasladados) : 0,
