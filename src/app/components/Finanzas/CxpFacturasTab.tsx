@@ -538,7 +538,7 @@ export function CxpFacturasTab({
     recalcularTotalPartidas(resultado);
   };
 
-  const abrirNuevaFactura = () => {
+  const abrirNuevaFactura = (tipoDocumento: 'factura' | 'nota_remision' = 'factura') => {
     const emision = fechaLocalISO();
     const vencimiento = handleEmisionOrDiasChange(emision, 30);
     setFacturaEditando(null);
@@ -548,7 +548,7 @@ export function CxpFacturasTab({
       sucursal: '',
       folio: '',
       nota: '',
-      tipo_documento: 'factura',
+      tipo_documento: tipoDocumento,
       fecha_emision: emision,
       dias_credito: 30,
       fecha_vencimiento: vencimiento,
@@ -1087,7 +1087,16 @@ export function CxpFacturasTab({
               )}
               <Button
                 type="button"
-                onClick={abrirNuevaFactura}
+                variant="outline"
+                onClick={() => abrirNuevaFactura('nota_remision')}
+                className="h-9 text-xs gap-1.5 shrink-0"
+              >
+                <Plus className="w-4 h-4" />
+                Nueva Nota de remisión
+              </Button>
+              <Button
+                type="button"
+                onClick={() => abrirNuevaFactura('factura')}
                 className="h-9 text-xs gap-1.5 bg-primary text-primary-foreground hover:bg-primary/90 shrink-0"
               >
                 <Plus className="w-4 h-4" />
@@ -1564,7 +1573,9 @@ export function CxpFacturasTab({
         <DialogContent className="sm:max-w-3xl max-h-[90vh] overflow-y-auto bg-card text-foreground border-border">
           <DialogHeader>
             <DialogTitle className="text-base font-semibold">
-              {facturaEditando ? 'Editar Factura de Proveedor' : 'Registrar Nueva Factura'}
+              {facturaEditando
+                ? (formFactura.tipo_documento === 'nota_remision' ? 'Editar Nota de remisión' : 'Editar Factura de Proveedor')
+                : (formFactura.tipo_documento === 'nota_remision' ? 'Registrar Nota de remisión' : 'Registrar Nueva Factura')}
             </DialogTitle>
             <DialogDescription className="text-xs text-muted-foreground">
               {facturaEditando
