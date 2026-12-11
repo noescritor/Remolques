@@ -465,12 +465,17 @@ export async function listarReparaciones(
     trabajosPorRep.set(rid, arr);
   }
 
-  // Cotización vigente = última no cancelada por numero DESC
+  // L8: Cotización vigente en lista = última no cancelada y no borrador; si no hay vigente, el borrador más reciente
   const cotVigentePorRep = new Map<string, Record<string, unknown>>();
+  const cotBorradorPorRep = new Map<string, Record<string, unknown>>();
   for (const c of cots) {
     if (c.estado === "cancelada") continue;
     const rid = String(c.reparacion_id);
-    if (!cotVigentePorRep.has(rid)) {
+    if (c.estado === "borrador") {
+      if (!cotBorradorPorRep.has(rid)) {
+        cotBorradorPorRep.set(rid, c);
+      }
+    } else if (!cotVigentePorRep.has(rid)) {
       cotVigentePorRep.set(rid, c);
     }
   }
@@ -486,7 +491,7 @@ export async function listarReparaciones(
         unidadesUnicas.set(String(eq.id), eq);
       }
     }
-    const cotVig = cotVigentePorRep.get(rid) || null;
+    const cotVig = cotVigentePorRep.get(rid) || cotBorradorPorRep.get(rid) || null;
     return {
       ...r,
       cliente_nombre: cli?.nombre_razon_social || "Cliente sin nombre",

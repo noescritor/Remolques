@@ -2283,7 +2283,15 @@ export async function obtenerConciliacionGeneralMotor(
     return b;
   };
 
-  // Acumuladores por mes + moneda
+  // Acumuladores por mes + moneda (L7: usa el mismo filtro de búsqueda que la tabla de proveedores)
+  const coincideBusquedaBucket = (b: { proveedor_nombre: string; razon_social: string; rfc: string }) => {
+    if (!busquedaNorm) return true;
+    return (
+      normalizarTextoClave(b.proveedor_nombre).includes(busquedaNorm) ||
+      normalizarTextoClave(b.razon_social).includes(busquedaNorm) ||
+      normalizarTextoClave(b.rfc).includes(busquedaNorm)
+    );
+  };
   const porMesMoneda = new Map<string, { mes: string; moneda: string; facturado: number; pagado: number; notas_credito: number }>();
   const asegurarMes = (fecha: string, moneda: string) => {
     const mes = String(fecha || "").slice(0, 7);
@@ -2339,8 +2347,10 @@ export async function obtenerConciliacionGeneralMotor(
     if (f.alerta_pagada_sin_rep) b.alertas_pagada_sin_rep++;
     if (f.alerta_diferencia_rep) b.alertas_diferencia_rep++;
 
-    const bm = asegurarMes(f.fecha_emision, f.moneda);
-    bm.facturado = redondear2(bm.facturado + f.importe);
+    if (coincideBusquedaBucket(b)) {
+      const bm = asegurarMes(f.fecha_emision, f.moneda);
+      bm.facturado = redondear2(bm.facturado + f.importe);
+    }
   }
 
   // Contar facturas canceladas del periodo aparte (nunca cuentan como compradas)
@@ -2363,8 +2373,10 @@ export async function obtenerConciliacionGeneralMotor(
     b.saldo_a_favor = redondear2(b.saldo_a_favor + saldoFavor);
     if (pp.es_anticipo) b.anticipos_count = (b.anticipos_count || 0) + 1;
 
-    const bm = asegurarMes(pp.fecha_pago, pp.moneda);
-    bm.pagado = redondear2(bm.pagado + monto);
+    if (coincideBusquedaBucket(b)) {
+      const bm = asegurarMes(pp.fecha_pago, pp.moneda);
+      bm.pagado = redondear2(bm.pagado + monto);
+    }
   }
 
   // Sumar pagos directos antiguos (pagos_factura con pago_proveedor_id IS NULL)
@@ -2373,8 +2385,10 @@ export async function obtenerConciliacionGeneralMotor(
     b.num_pagos++;
     b.total_pagado = redondear2(b.total_pagado + pd.monto);
 
-    const bm = asegurarMes(pd.fecha_pago, pd.moneda);
-    bm.pagado = redondear2(bm.pagado + pd.monto);
+    if (coincideBusquedaBucket(b)) {
+      const bm = asegurarMes(pd.fecha_pago, pd.moneda);
+      bm.pagado = redondear2(bm.pagado + pd.monto);
+    }
   }
 
   // Sumar notas de crédito vigentes en el rango
@@ -2386,8 +2400,10 @@ export async function obtenerConciliacionGeneralMotor(
     b.num_notas_credito++;
     b.total_notas_credito = redondear2(b.total_notas_credito + monto);
 
-    const bm = asegurarMes(nc.fecha, mon);
-    bm.notas_credito = redondear2(bm.notas_credito + monto);
+    if (coincideBusquedaBucket(b)) {
+      const bm = asegurarMes(nc.fecha, mon);
+      bm.notas_credito = redondear2(bm.notas_credito + monto);
+    }
   }
 
   // Contar pedidos (órdenes de compra) del periodo por proveedor (sin duplicar entre MXN/USD)
