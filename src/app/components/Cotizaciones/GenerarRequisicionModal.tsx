@@ -1,4 +1,5 @@
 import { useState, useEffect } from 'react';
+import { useNavigate } from 'react-router-dom';
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } from '../ui/dialog';
 import { Button } from '../ui/button';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '../ui/select';
@@ -6,10 +7,11 @@ import { Input } from '../ui/input';
 import { Label } from '../ui/label';
 import { Alert, AlertDescription } from '../ui/alert';
 import { Cotizacion, Producto, Proveedor } from '../../types';
-import { Loader2, Plus, Trash2, AlertTriangle } from 'lucide-react';
+import { Loader2, Plus, Trash2, AlertTriangle, FileSpreadsheet } from 'lucide-react';
 import { toast } from 'sonner';
 import { supabase as supa } from '../../utils/supabase/client';
 import { BASE_URL } from '../../utils/api';
+import { solicitudesProveedorApi } from '../../utils/solicitudesProveedorApi';
 
 interface GenerarRequisicionModalProps {
   cotizacion: Cotizacion;
@@ -28,9 +30,11 @@ export function GenerarRequisicionModal({
   onClose,
   onGenerar
 }: GenerarRequisicionModalProps) {
+  const navigate = useNavigate();
   const [proveedorId, setProveedorId] = useState<string>('');
   const [items, setItems] = useState<{ material_id: string; cantidad: number; costo_unitario: number }[]>([]);
   const [loading, setLoading] = useState(false);
+  const [creandoSolicitud, setCreandoSolicitud] = useState(false);
   const [loadingReq, setLoadingReq] = useState(false);
   const [unconfiguredError, setUnconfiguredError] = useState<string | null>(null);
 
@@ -117,6 +121,37 @@ export function GenerarRequisicionModal({
       toast.error('Error al generar orden de compra');
     } finally {
       setLoading(false);
+    }
+  };
+
+  const handlePedirCotizacionProveedores = async () => {
+    const validos = items.filter((i) => i.material_id && Number(i.cantidad) > 0);
+    if (validos.length === 0) {
+      toast.error('Agrega al menos un material con cantidad mayor a cero');
+      return;
+    }
+    setCreandoSolicitud(true);
+    try {
+      const creada = await solicitudesProveedorApi.crear({
+        cotizacion_id: cotizacion.id,
+        notas: `Requisición desde cotización ${cotizacion.folio}`,
+        partidas: validos.map((it) => {
+          const prod = productos.find((p) => p.id === it.material_id);
+          return {
+            producto_id: it.material_id,
+            descripcion: prod?.nombre || it.material_id,
+            cantidad: Number(it.cantidad),
+            unidad: prod?.unidad || 'pza',
+          };
+        }),
+      });
+      toast.success(`Solicitud ${creada.folio} creada en Borrador`);
+      onClose();
+      navigate(`/solicitudes-proveedor/${creada.id}`);
+    } catch (err: any) {
+      toast.error('No se pudo crear la solicitud', { description: err?.message });
+    } finally {
+      setCreandoSolicitud(false);
     }
   };
 
@@ -208,9 +243,18 @@ export function GenerarRequisicionModal({
           </div>
         </div>
 
-        <div className="flex justify-end gap-2 pt-4 border-t border-border">
-          <Button variant="ghost" onClick={onClose} disabled={loading}>Cancelar</Button>
-          <Button onClick={handleSubmit} disabled={loading || items.length === 0 || !proveedorId || !!unconfiguredError} className="bg-accent-blue text-white hover:bg-accent-blue/90">
+        <div className="flex flex-wrap justify-end gap-2 pt-4 border-t border-border">
+          <Button variant="ghost" onClick={onClose} disabled={loading || creandoSolicitud}>Cancelar</Button>
+          <Button
+            type="button"
+            variant="outline"
+            onClick={handlePedirCotizacionProveedores}
+            disabled={loading || creandoSolicitud || items.length === 0 || !!unconfiguredError}
+          >
+            {creandoSolicitud ? <Loader2 className="w-4 h-4 mr-2 animate-spin" /> : <FileSpreadsheet className="w-4 h-4 mr-2" />}
+            Pedir cotización a proveedores
+          </Button>
+          <Button onClick={handleSubmit} disabled={loading || creandoSolicitud || items.length === 0 || !proveedorId || !!unconfiguredError} className="bg-accent-blue text-white hover:bg-accent-blue/90">
             {loading && <Loader2 className="w-4 h-4 mr-2 animate-spin" />}
             Confirmar Compra
           </Button>
