@@ -157,7 +157,7 @@ export function validarPartidasCompraNueva(items: unknown): PartidaCompraInput[]
   });
 }
 
-async function validarProyectoYEquipoCompra(
+export async function validarProyectoYEquipoCompra(
   client: SupabaseClient,
   orgId: string,
   opts: {

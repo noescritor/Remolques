@@ -85,6 +85,12 @@ Deno.test("API: PUT partida comprada da 409, invitado duplicado da 409, respuest
           { id: PART_LIBRE, solicitud_id: SOL_1, organizacion_id: ORG_1, producto_id: "prod-2", descripcion: "Eje 30k", cantidad: 2, unidad: "pza", compra_id: null },
         ]);
       }
+      if (url.pathname === "/rest/v1/productos") {
+        return jsonRes([
+          { id: "prod-1", organizacion_id: ORG_1, nombre: "Placa acero" },
+          { id: "prod-2", organizacion_id: ORG_1, nombre: "Eje 30k" },
+        ]);
+      }
       if (url.pathname === "/rest/v1/proveedores") {
         return jsonRes([{ id: PROV_1, organizacion_id: ORG_1, nombre: "Aceros del Bajío" }]);
       }
@@ -291,4 +297,65 @@ Deno.test("PDF Solicitud de cotización: jamás expone costos de Leolca, precios
   assertNotMatch(serializado, /cot-888/);
   assertEquals(datos.partidas[0].clave, "AC-316");
   assertEquals(datos.proveedor_nombre, "Aceros del Bajío");
+});
+
+Deno.test("B2 API: POST y PUT con producto ajeno o proyecto ajeno responden 400", async () => {
+  const PROY_AJENO = "e9000001-0000-4000-8000-000000000009";
+  await conMockHttp(
+    (url) => {
+      if (url.pathname === "/rest/v1/solicitudes_proveedor") {
+        return jsonRes({ id: SOL_1, organizacion_id: ORG_1, folio: "SC-00001", estado: "Borrador" });
+      }
+      if (url.pathname === "/rest/v1/productos") {
+        // Solo existe prod-propio en ORG_1; prod-org-2 no pertenece a ORG_1
+        const inParam = url.searchParams.get("id") || "";
+        const rows = inParam.includes("prod-propio")
+          ? [{ id: "prod-propio", organizacion_id: ORG_1 }]
+          : [];
+        return jsonRes(rows);
+      }
+      if (url.pathname === "/rest/v1/proyectos_pedido") {
+        // PROY_AJENO no pertenece a ORG_1 -> maybeSingle devuelve null (406/null o [] -> null)
+        return jsonRes(null);
+      }
+      return jsonRes([]);
+    },
+    async () => {
+      const headers = { Authorization: "Bearer tok", "Content-Type": "application/json" };
+
+      // 1. POST con producto ajeno -> 400 producto_no_encontrado
+      const rPostProd = await app.request("/solicitudes-proveedor", {
+        method: "POST",
+        headers,
+        body: JSON.stringify({
+          partidas: [{ producto_id: "prod-org-2", descripcion: "Pieza ajena", cantidad: 5 }],
+        }),
+      });
+      assertEquals(rPostProd.status, 400);
+      assertEquals((await rPostProd.json()).codigo, "producto_no_encontrado");
+
+      // 2. PUT con producto ajeno -> 400 producto_no_encontrado
+      const rPutProd = await app.request(`/solicitudes-proveedor/${SOL_1}`, {
+        method: "PUT",
+        headers,
+        body: JSON.stringify({
+          partidas: [{ producto_id: "prod-org-2", descripcion: "Pieza ajena", cantidad: 5 }],
+        }),
+      });
+      assertEquals(rPutProd.status, 400);
+      assertEquals((await rPutProd.json()).codigo, "producto_no_encontrado");
+
+      // 3. POST con proyecto_id ajeno -> 400 proyecto_no_encontrado
+      const rPostProy = await app.request("/solicitudes-proveedor", {
+        method: "POST",
+        headers,
+        body: JSON.stringify({
+          proyecto_id: PROY_AJENO,
+          partidas: [{ producto_id: "prod-propio", descripcion: "Placa A36", cantidad: 2 }],
+        }),
+      });
+      assertEquals(rPostProy.status, 400);
+      assertEquals((await rPostProy.json()).codigo, "proyecto_no_encontrado");
+    },
+  );
 });

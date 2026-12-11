@@ -254,6 +254,7 @@ DECLARE
     r_precio RECORD;
     r_grupo RECORD;
     v_sin_prod TEXT[] := ARRAY[]::TEXT[];
+    v_prods_ajenos TEXT[] := ARRAY[]::TEXT[];
     v_pendientes_generar INTEGER := 0;
     v_next_oc INTEGER := 1;
     v_folio_oc TEXT;
@@ -310,6 +311,24 @@ BEGIN
         RAISE EXCEPTION 'partida_sin_producto: Las siguientes partidas no están ligadas a un producto del catálogo: %',
             array_to_string(v_sin_prod, ', ')
             USING DETAIL = to_jsonb(v_sin_prod)::text;
+    END IF;
+
+    -- Validar que todo producto_id ganador pertenezca a p_org (todo-o-nada)
+    SELECT ARRAY_AGG(p.producto_id ORDER BY p.orden, p.created_at)
+    INTO v_prods_ajenos
+    FROM public.solicitud_proveedor_partidas p
+    LEFT JOIN public.productos pr
+      ON pr.id = p.producto_id
+     AND pr.organizacion_id = p_org
+    WHERE p.solicitud_id = p_solicitud
+      AND p.organizacion_id = p_org
+      AND p.ganador_invitado_id IS NOT NULL
+      AND p.compra_id IS NULL
+      AND pr.id IS NULL;
+
+    IF v_prods_ajenos IS NOT NULL AND array_length(v_prods_ajenos, 1) > 0 THEN
+        RAISE EXCEPTION 'producto_invalido: Uno o más productos no existen o pertenecen a otra organización: %',
+            array_to_string(v_prods_ajenos, ', ');
     END IF;
 
     FOR r_part IN

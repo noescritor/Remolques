@@ -1,4 +1,5 @@
 import type { SupabaseClient } from "npm:@supabase/supabase-js";
+import { ComprasRecepcionError, validarProyectoYEquipoCompra } from "./compras_recepcion.ts";
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const MONEDAS_VALIDAS = new Set(["MXN", "USD"]);
@@ -62,6 +63,13 @@ export function mapearErrorSolicitud(err: unknown): SolicitudesProveedorError {
   }
   if (msg.includes("ganador_invalido")) {
     return new SolicitudesProveedorError(400, "ganador_invalido", "El proveedor ganador seleccionado no pertenece a esta solicitud.");
+  }
+  if (msg.includes("producto_invalido")) {
+    return new SolicitudesProveedorError(
+      400,
+      "producto_invalido",
+      "Uno o más productos de las partidas no existen o pertenecen a otra organización.",
+    );
   }
   if (pgCode === "23505") {
     return new SolicitudesProveedorError(409, "registro_duplicado", "Ya existe un registro duplicado en la solicitud.");
@@ -432,6 +440,79 @@ export async function obtenerSolicitudProveedorMotor(client: SupabaseClient, org
   };
 }
 
+async function validarProductosOrganizacion(
+  client: SupabaseClient,
+  orgId: string,
+  productoIds: Array<string | null | undefined>,
+): Promise<void> {
+  const unicos = Array.from(new Set(productoIds.map((id) => String(id || "").trim()).filter(Boolean)));
+  if (unicos.length === 0) return;
+
+  const { data: prods, error } = await client
+    .from("productos")
+    .select("id")
+    .eq("organizacion_id", orgId)
+    .in("id", unicos);
+  if (error) {
+    throw new SolicitudesProveedorError(500, "error_consulta_productos", "No se pudieron validar los productos de la solicitud.");
+  }
+  const encontrados = new Set((prods || []).map((p: any) => String(p.id)));
+  const faltante = unicos.find((id) => !encontrados.has(id));
+  if (faltante) {
+    throw new SolicitudesProveedorError(
+      400,
+      "producto_no_encontrado",
+      `El producto "${faltante}" no existe o pertenece a otra organización.`,
+    );
+  }
+}
+
+async function validarReferenciasSolicitud(
+  client: SupabaseClient,
+  orgId: string,
+  opts: { proyecto_id?: string | null; orden_trabajo_id?: string | null; cotizacion_id?: string | null },
+): Promise<{ proyecto_id: string | null; orden_trabajo_id: string | null; cotizacion_id: string | null }> {
+  const cotId = opts.cotizacion_id ? String(opts.cotizacion_id).trim() : null;
+
+  if (cotId) {
+    const { data: cot, error: errCot } = await client
+      .from("cotizaciones")
+      .select("id")
+      .eq("id", cotId)
+      .eq("organizacion_id", orgId)
+      .maybeSingle();
+    if (errCot) {
+      throw new SolicitudesProveedorError(500, "error_consulta_cotizacion", "No se pudo validar la cotización de la solicitud.");
+    }
+    if (!cot) {
+      throw new SolicitudesProveedorError(
+        400,
+        "cotizacion_no_encontrada",
+        "La cotización seleccionada no existe o pertenece a otra organización.",
+      );
+    }
+  }
+
+  try {
+    const res = await validarProyectoYEquipoCompra(client, orgId, {
+      proyecto_id: opts.proyecto_id ?? null,
+      orden_trabajo_id: opts.orden_trabajo_id ?? null,
+      cotizacion_id: cotId,
+    });
+    return {
+      proyecto_id: res.proyecto_id,
+      orden_trabajo_id: res.orden_trabajo_id,
+      cotizacion_id: cotId,
+    };
+  } catch (err) {
+    if (err instanceof ComprasRecepcionError) {
+      const status = err.codigo === "proyecto_no_encontrado" ? 400 : err.status;
+      throw new SolicitudesProveedorError(status, err.codigo, err.message);
+    }
+    throw err;
+  }
+}
+
 export async function crearSolicitudProveedorMotor(
   serviceClient: SupabaseClient,
   orgId: string,
@@ -470,6 +551,20 @@ export async function crearSolicitudProveedorMotor(
     };
   });
 
+  // Validar que los productos de las partidas pertenezcan a la organización
+  await validarProductosOrganizacion(
+    serviceClient,
+    orgId,
+    partidasLimpias.map((p) => p.producto_id),
+  );
+
+  // Validar proyecto, equipo y cotización contra la organización
+  const refs = await validarReferenciasSolicitud(serviceClient, orgId, {
+    proyecto_id: payload?.proyecto_id ? String(payload.proyecto_id).trim() : null,
+    orden_trabajo_id: payload?.orden_trabajo_id ? String(payload.orden_trabajo_id).trim() : null,
+    cotizacion_id: payload?.cotizacion_id ? String(payload.cotizacion_id).trim() : null,
+  });
+
   // Validar proveedores pertenecen a la org
   if (proveedorIdsInput.length > 0) {
     const { data: provs, error: errProv } = await serviceClient
@@ -500,9 +595,9 @@ export async function crearSolicitudProveedorMotor(
       estado: "Borrador",
       fecha,
       fecha_limite: fechaLimite,
-      proyecto_id: payload?.proyecto_id ? String(payload.proyecto_id).trim() : null,
-      orden_trabajo_id: payload?.orden_trabajo_id ? String(payload.orden_trabajo_id).trim() : null,
-      cotizacion_id: payload?.cotizacion_id ? String(payload.cotizacion_id).trim() : null,
+      proyecto_id: refs.proyecto_id,
+      orden_trabajo_id: refs.orden_trabajo_id,
+      cotizacion_id: refs.cotizacion_id,
       notas: payload?.notas ? String(payload.notas).trim() : null,
       creado_por: userId,
     })
@@ -562,8 +657,23 @@ export async function actualizarSolicitudProveedorMotor(
     throw new SolicitudesProveedorError(409, "solicitud_no_editable", `No se puede editar una solicitud en estado ${actual.estado}.`);
   }
 
-  // Si vienen partidas, validar que ninguna partida ya comprada se edite o borre
+  // Validar referencias de proyecto, equipo y cotización antes de modificar nada
+  const refsEdit =
+    payload?.proyecto_id !== undefined || payload?.orden_trabajo_id !== undefined || payload?.cotizacion_id !== undefined
+      ? await validarReferenciasSolicitud(serviceClient, orgId, {
+          proyecto_id: payload?.proyecto_id ? String(payload.proyecto_id).trim() : null,
+          orden_trabajo_id: payload?.orden_trabajo_id ? String(payload.orden_trabajo_id).trim() : null,
+          cotizacion_id: payload?.cotizacion_id ? String(payload.cotizacion_id).trim() : null,
+        })
+      : null;
+
+  // Si vienen partidas, validar que los producto_id pertenezcan a la org y que ninguna partida ya comprada se edite o borre
   if (Array.isArray(payload?.partidas)) {
+    await validarProductosOrganizacion(
+      serviceClient,
+      orgId,
+      (payload.partidas as any[]).map((p) => p?.producto_id),
+    );
     const { data: existentes, error: errEx } = await serviceClient
       .from("solicitud_proveedor_partidas")
       .select("id, producto_id, descripcion, cantidad, unidad, nota, compra_id")
@@ -657,8 +767,9 @@ export async function actualizarSolicitudProveedorMotor(
   if (typeof payload?.fecha === "string" && /^\d{4}-\d{2}-\d{2}$/.test(payload.fecha)) updCab.fecha = payload.fecha;
   if (payload?.fecha_limite === null) updCab.fecha_limite = null;
   else if (typeof payload?.fecha_limite === "string" && /^\d{4}-\d{2}-\d{2}$/.test(payload.fecha_limite)) updCab.fecha_limite = payload.fecha_limite;
-  if (payload?.proyecto_id !== undefined) updCab.proyecto_id = payload.proyecto_id ? String(payload.proyecto_id).trim() : null;
-  if (payload?.orden_trabajo_id !== undefined) updCab.orden_trabajo_id = payload.orden_trabajo_id ? String(payload.orden_trabajo_id).trim() : null;
+  if (payload?.proyecto_id !== undefined) updCab.proyecto_id = refsEdit?.proyecto_id ?? null;
+  if (payload?.orden_trabajo_id !== undefined) updCab.orden_trabajo_id = refsEdit?.orden_trabajo_id ?? null;
+  if (payload?.cotizacion_id !== undefined) updCab.cotizacion_id = refsEdit?.cotizacion_id ?? null;
   if (payload?.notas !== undefined) updCab.notas = payload.notas ? String(payload.notas).trim() : null;
 
   const { error: errCab } = await serviceClient
