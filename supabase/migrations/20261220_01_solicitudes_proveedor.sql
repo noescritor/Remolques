@@ -255,7 +255,6 @@ DECLARE
     r_grupo RECORD;
     v_sin_prod TEXT[] := ARRAY[]::TEXT[];
     v_pendientes_generar INTEGER := 0;
-    v_ultimo_folio TEXT;
     v_next_oc INTEGER := 1;
     v_folio_oc TEXT;
     v_compra_id UUID;
@@ -352,20 +351,20 @@ BEGIN
         END IF;
     END LOOP;
 
-    -- Candado de folio OC por organización (misma regla que crearCompraProveedorMotor)
+    -- Candado de folio OC por organización: máximo sufijo numérico (1..9 dígitos) + 1
     PERFORM pg_advisory_xact_lock(hashtext('oc_folio:' || p_org::text));
 
-    SELECT cp.folio INTO v_ultimo_folio
+    SELECT COALESCE(MAX(
+        CASE
+            WHEN substring(cp.folio FROM '([0-9]+)$') ~ '^[0-9]{1,9}$'
+            THEN substring(cp.folio FROM '([0-9]+)$')::integer
+            ELSE 0
+        END
+    ), 0) + 1
+    INTO v_next_oc
     FROM public.compras_proveedor cp
     WHERE cp.organizacion_id = p_org
-    ORDER BY cp.created_at DESC
-    LIMIT 1;
-
-    IF v_ultimo_folio IS NOT NULL AND substring(v_ultimo_folio FROM '([0-9]+)$') ~ '^[0-9]{1,9}$' THEN
-        v_next_oc := substring(v_ultimo_folio FROM '([0-9]+)$')::integer + 1;
-    ELSE
-        v_next_oc := 1;
-    END IF;
+      AND cp.folio IS NOT NULL;
 
     -- Crear una compra Pendiente por cada proveedor ganador
     FOR r_grupo IN
@@ -389,6 +388,7 @@ BEGIN
             proveedor_id,
             estado,
             fecha,
+            created_at,
             proyecto_id,
             orden_trabajo_id,
             cotizacion_id
@@ -398,6 +398,7 @@ BEGIN
             r_grupo.proveedor_id,
             'Pendiente',
             v_ahora,
+            clock_timestamp(),
             r_sol.proyecto_id,
             r_sol.orden_trabajo_id,
             r_sol.cotizacion_id
