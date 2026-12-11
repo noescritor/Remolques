@@ -2169,8 +2169,7 @@ export async function guardarFacturaConPartidasMotor(
       .from("facturas_proveedor")
       .select("uuid_fiscal")
       .eq("id", facturaId)
-      .eq("organizacion_id", orgId)
-      .limit(1);
+      .eq("organizacion_id", orgId);
     const actual = Array.isArray(filasActual) ? filasActual[0] : filasActual;
     if (errUuid) {
       const err: any = new Error("No se pudo leer la factura a editar");
