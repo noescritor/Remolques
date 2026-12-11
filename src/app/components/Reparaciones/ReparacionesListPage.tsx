@@ -284,11 +284,20 @@ export function ReparacionesListPage() {
                       </Badge>
                     </td>
                     <td className="py-2.5 px-3 font-mono font-semibold text-right text-foreground whitespace-nowrap">
-                      {r.sin_cobro
-                        ? 'Sin cobro'
-                        : r.total_vigente !== null
-                          ? formatearMoneda(r.total_vigente)
-                          : 'Sin cotizar'}
+                      {r.sin_cobro ? (
+                        'Sin cobro'
+                      ) : r.total_vigente !== null ? (
+                        <span className="inline-flex items-center justify-end gap-1.5">
+                          <span>{formatearMoneda(r.total_vigente)}</span>
+                          {r.cotizacion_vigente?.estado === 'borrador' && (
+                            <Badge variant="outline" className="text-[10px] font-sans px-1.5 py-0">
+                              Borrador
+                            </Badge>
+                          )}
+                        </span>
+                      ) : (
+                        'Sin cotizar'
+                      )}
                     </td>
                   </tr>
                 ))}
@@ -323,12 +332,21 @@ export function ReparacionesListPage() {
                     Ent: {r.fecha_entrada}
                     {r.fecha_salida ? ` · Sal: ${r.fecha_salida}` : ''}
                   </span>
-                  <span className="font-mono font-semibold text-foreground">
-                    {r.sin_cobro
-                      ? 'Sin cobro'
-                      : r.total_vigente !== null
-                        ? formatearMoneda(r.total_vigente)
-                        : 'Sin cotizar'}
+                  <span className="font-mono font-semibold text-foreground inline-flex items-center gap-1.5">
+                    {r.sin_cobro ? (
+                      'Sin cobro'
+                    ) : r.total_vigente !== null ? (
+                      <>
+                        <span>{formatearMoneda(r.total_vigente)}</span>
+                        {r.cotizacion_vigente?.estado === 'borrador' && (
+                          <Badge variant="outline" className="text-[10px] font-sans px-1.5 py-0">
+                            Borrador
+                          </Badge>
+                        )}
+                      </>
+                    ) : (
+                      'Sin cotizar'
+                    )}
                   </span>
                 </div>
               </button>
