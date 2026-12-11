@@ -321,6 +321,23 @@ import {
   obtenerCatalogoCotizador,
 } from "./motor/catalogo_productos.ts";
 import {
+  listarSolicitudesProveedorMotor,
+  crearSolicitudProveedorMotor,
+  obtenerSolicitudProveedorMotor,
+  actualizarSolicitudProveedorMotor,
+  cancelarSolicitudProveedorMotor,
+  agregarInvitadosSolicitudMotor,
+  eliminarInvitadoSolicitudMotor,
+  marcarInvitadoEnviadaMotor,
+  capturarRespuestaInvitadoMotor,
+  marcarInvitadoNoCotizoMotor,
+  guardarGanadoresSolicitudMotor,
+  generarComprasDesdeSolicitudMotor,
+  obtenerComparativoSolicitudMotor,
+  sugerirProveedoresMotor,
+  mapearErrorSolicitud,
+} from "./motor/solicitudes_proveedor.ts";
+import {
   ComprasRecepcionError,
   crearCompraProveedorMotor,
   actualizarCompraProveedorMotor,
@@ -7351,6 +7368,234 @@ app.post("/avisos/leer-todos", async (c) => {
   } catch (error: any) {
     const mapped = mapearErrorAvisos(error);
     return c.json({ error: mapped.message, codigo: mapped.codigo }, mapped.status as any);
+  }
+});
+
+// ══════════════════════════════════════════════════════════
+// SOLICITUDES DE COTIZACIÓN A PROVEEDORES
+// ══════════════════════════════════════════════════════════
+
+const responderErrorSolicitud = (c: any, error: unknown) => {
+  const mapped = mapearErrorSolicitud(error);
+  if (mapped.status >= 500) {
+    console.error("[solicitudes-proveedor] Error interno:", error);
+  }
+  return c.json(
+    { error: mapped.message, codigo: mapped.codigo, ...(mapped.detalles || {}) },
+    mapped.status as any,
+  );
+};
+
+// Sugerencias (registrada antes de /:id)
+app.get("/solicitudes-proveedor/sugerencias", async (c) => {
+  try {
+    const supabase = c.get("supabase") as any;
+    void supabase;
+    const orgId = c.get("organizacionId") as string;
+    const serviceClient = getServiceClient();
+    const producto_id = c.req.query("producto_id") || null;
+    const texto = c.req.query("texto") || null;
+    const sugerencias = await sugerirProveedoresMotor(serviceClient, orgId, { producto_id, texto });
+    return c.json({ sugerencias });
+  } catch (error: any) {
+    return responderErrorSolicitud(c, error);
+  }
+});
+
+app.get("/solicitudes-proveedor", async (c) => {
+  try {
+    const supabase = c.get("supabase") as any;
+    void supabase;
+    const orgId = c.get("organizacionId") as string;
+    const serviceClient = getServiceClient();
+    const solicitudes = await listarSolicitudesProveedorMotor(serviceClient, orgId);
+    return c.json({ solicitudes });
+  } catch (error: any) {
+    return responderErrorSolicitud(c, error);
+  }
+});
+
+app.post("/solicitudes-proveedor", async (c) => {
+  try {
+    const supabase = c.get("supabase") as any;
+    void supabase;
+    const orgId = c.get("organizacionId") as string;
+    const user = c.get("user") as any;
+    const body = await c.req.json().catch(() => ({}));
+    const serviceClient = getServiceClient();
+    const solicitud = await crearSolicitudProveedorMotor(serviceClient, orgId, user?.id || null, body);
+    return c.json(solicitud, 201);
+  } catch (error: any) {
+    return responderErrorSolicitud(c, error);
+  }
+});
+
+app.get("/solicitudes-proveedor/:id/comparativo", async (c) => {
+  try {
+    const supabase = c.get("supabase") as any;
+    void supabase;
+    const orgId = c.get("organizacionId") as string;
+    const id = c.req.param("id");
+    const serviceClient = getServiceClient();
+    const comparativo = await obtenerComparativoSolicitudMotor(serviceClient, orgId, id);
+    return c.json(comparativo);
+  } catch (error: any) {
+    return responderErrorSolicitud(c, error);
+  }
+});
+
+app.get("/solicitudes-proveedor/:id", async (c) => {
+  try {
+    const supabase = c.get("supabase") as any;
+    void supabase;
+    const orgId = c.get("organizacionId") as string;
+    const id = c.req.param("id");
+    const serviceClient = getServiceClient();
+    const solicitud = await obtenerSolicitudProveedorMotor(serviceClient, orgId, id);
+    return c.json(solicitud);
+  } catch (error: any) {
+    return responderErrorSolicitud(c, error);
+  }
+});
+
+app.put("/solicitudes-proveedor/:id", async (c) => {
+  try {
+    const supabase = c.get("supabase") as any;
+    void supabase;
+    const orgId = c.get("organizacionId") as string;
+    const id = c.req.param("id");
+    const body = await c.req.json().catch(() => ({}));
+    const serviceClient = getServiceClient();
+    const solicitud = await actualizarSolicitudProveedorMotor(serviceClient, orgId, id, body);
+    return c.json(solicitud);
+  } catch (error: any) {
+    return responderErrorSolicitud(c, error);
+  }
+});
+
+app.post("/solicitudes-proveedor/:id/cancelar", async (c) => {
+  try {
+    const supabase = c.get("supabase") as any;
+    void supabase;
+    const orgId = c.get("organizacionId") as string;
+    const id = c.req.param("id");
+    const serviceClient = getServiceClient();
+    const res = await cancelarSolicitudProveedorMotor(serviceClient, orgId, id);
+    return c.json(res);
+  } catch (error: any) {
+    return responderErrorSolicitud(c, error);
+  }
+});
+
+app.post("/solicitudes-proveedor/:id/invitados", async (c) => {
+  try {
+    const supabase = c.get("supabase") as any;
+    void supabase;
+    const orgId = c.get("organizacionId") as string;
+    const id = c.req.param("id");
+    const body = await c.req.json().catch(() => ({}));
+    const serviceClient = getServiceClient();
+    const res = await agregarInvitadosSolicitudMotor(serviceClient, orgId, id, body?.proveedor_ids);
+    return c.json(res, 201);
+  } catch (error: any) {
+    return responderErrorSolicitud(c, error);
+  }
+});
+
+app.delete("/solicitudes-proveedor/:id/invitados/:invId", async (c) => {
+  try {
+    const supabase = c.get("supabase") as any;
+    void supabase;
+    const orgId = c.get("organizacionId") as string;
+    const id = c.req.param("id");
+    const invId = c.req.param("invId");
+    const serviceClient = getServiceClient();
+    const res = await eliminarInvitadoSolicitudMotor(serviceClient, orgId, id, invId);
+    return c.json(res);
+  } catch (error: any) {
+    return responderErrorSolicitud(c, error);
+  }
+});
+
+app.post("/solicitudes-proveedor/:id/invitados/:invId/enviada", async (c) => {
+  try {
+    const supabase = c.get("supabase") as any;
+    void supabase;
+    const orgId = c.get("organizacionId") as string;
+    const id = c.req.param("id");
+    const invId = c.req.param("invId");
+    const serviceClient = getServiceClient();
+    const res = await marcarInvitadoEnviadaMotor(serviceClient, orgId, id, invId);
+    return c.json(res);
+  } catch (error: any) {
+    return responderErrorSolicitud(c, error);
+  }
+});
+
+app.put("/solicitudes-proveedor/:id/invitados/:invId/respuesta", async (c) => {
+  try {
+    const supabase = c.get("supabase") as any;
+    void supabase;
+    const orgId = c.get("organizacionId") as string;
+    const id = c.req.param("id");
+    const invId = c.req.param("invId");
+    const body = await c.req.json().catch(() => ({}));
+    const serviceClient = getServiceClient();
+    const res = await capturarRespuestaInvitadoMotor(serviceClient, orgId, id, invId, body);
+    return c.json(res);
+  } catch (error: any) {
+    return responderErrorSolicitud(c, error);
+  }
+});
+
+app.post("/solicitudes-proveedor/:id/invitados/:invId/no-cotizo", async (c) => {
+  try {
+    const supabase = c.get("supabase") as any;
+    void supabase;
+    const orgId = c.get("organizacionId") as string;
+    const id = c.req.param("id");
+    const invId = c.req.param("invId");
+    const serviceClient = getServiceClient();
+    const res = await marcarInvitadoNoCotizoMotor(serviceClient, orgId, id, invId);
+    return c.json(res);
+  } catch (error: any) {
+    return responderErrorSolicitud(c, error);
+  }
+});
+
+app.put("/solicitudes-proveedor/:id/ganadores", async (c) => {
+  try {
+    const supabase = c.get("supabase") as any;
+    void supabase;
+    const orgId = c.get("organizacionId") as string;
+    const id = c.req.param("id");
+    const body = await c.req.json().catch(() => ({}));
+    const serviceClient = getServiceClient();
+    const res = await guardarGanadoresSolicitudMotor(serviceClient, orgId, id, body?.ganadores);
+    return c.json(res);
+  } catch (error: any) {
+    return responderErrorSolicitud(c, error);
+  }
+});
+
+app.post("/solicitudes-proveedor/:id/generar-compras", async (c) => {
+  try {
+    const supabase = c.get("supabase") as any;
+    void supabase;
+    const orgId = c.get("organizacionId") as string;
+    const user = c.get("user") as any;
+    const id = c.req.param("id");
+    const serviceClient = getServiceClient();
+    const res = await generarComprasDesdeSolicitudMotor(
+      serviceClient,
+      orgId,
+      id,
+      user?.id || null,
+      registrarEvento,
+    );
+    return c.json(res);
+  } catch (error: any) {
+    return responderErrorSolicitud(c, error);
   }
 });
 

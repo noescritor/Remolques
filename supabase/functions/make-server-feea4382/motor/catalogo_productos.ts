@@ -55,7 +55,7 @@ function aplicarFiltrosComunes(query: any, orgId?: string, filtros: FiltrosProdu
   if (textoBusqueda && textoBusqueda.trim()) {
     const qSanitized = sanitizarBusquedaPostgrest(textoBusqueda);
     if (qSanitized) {
-      query = query.or(`nombre.ilike.%${qSanitized}%,id.ilike.%${qSanitized}%`);
+      query = query.or(`nombre.ilike.%${qSanitized}%,id.ilike.%${qSanitized}%,clave_contpaqi.ilike.%${qSanitized}%`);
     }
   }
 
