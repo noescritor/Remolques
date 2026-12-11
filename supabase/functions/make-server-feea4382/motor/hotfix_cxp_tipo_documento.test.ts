@@ -15,7 +15,7 @@ function cadena(resultado: any, registro: any) {
     order() { return q; }, limit() { return q; }, range() { return q; },
     maybeSingle() { return Promise.resolve({ data: resultado.unico, error: resultado.error || null }); },
     single() { return Promise.resolve({ data: resultado.unico, error: resultado.error || null }); },
-    then(ok: any, ko: any) { return Promise.resolve({ data: resultado.lista || [], error: null, count: (resultado.lista || []).length }).then(ok, ko); },
+    then(ok: any, ko: any) { return Promise.resolve({ data: resultado.lista || [], error: resultado.error || null, count: (resultado.lista || []).length }).then(ok, ko); },
   };
   return q;
 }
@@ -53,7 +53,7 @@ Deno.test("hotfix CxP - la lista de facturas trae uuid_fiscal, tipo_documento y 
 Deno.test("hotfix CxP - editar sin mandar UUID conserva el UUID que ya tenía la factura", async () => {
   const reg: any = { selects: [], rpc: [] };
   const fake = cliente({
-    facturas_proveedor: { unico: { uuid_fiscal: "AAAAAAAA-BBBB-CCCC-DDDD-EEEEEEEEEEEE" } },
+    facturas_proveedor: { lista: [{ uuid_fiscal: "AAAAAAAA-BBBB-CCCC-DDDD-EEEEEEEEEEEE" }] },
     almacen_recepciones: { lista: [] },
   }, reg);
   await guardarFacturaConPartidasMotor(fake, ORG, "fac-1", { ...basePayload });
@@ -63,7 +63,7 @@ Deno.test("hotfix CxP - editar sin mandar UUID conserva el UUID que ya tenía la
 
 Deno.test("hotfix CxP - editar una factura sin XML deja el UUID en null", async () => {
   const reg: any = { selects: [], rpc: [] };
-  const fake = cliente({ facturas_proveedor: { unico: { uuid_fiscal: null } }, almacen_recepciones: { lista: [] } }, reg);
+  const fake = cliente({ facturas_proveedor: { lista: [{ uuid_fiscal: null }] }, almacen_recepciones: { lista: [] } }, reg);
   await guardarFacturaConPartidasMotor(fake, ORG, "fac-1", { ...basePayload, tipo_documento: "nota_remision" });
   const llamada = reg.rpc.find((r: any) => r.fn === "guardar_factura_con_partidas");
   assertEquals(llamada.args.p_uuid_fiscal, null);
@@ -72,7 +72,7 @@ Deno.test("hotfix CxP - editar una factura sin XML deja el UUID en null", async 
 
 Deno.test("hotfix CxP - alta nueva no consulta UUID previo y respeta el que viene", async () => {
   const reg: any = { selects: [], rpc: [] };
-  const fake = cliente({ facturas_proveedor: { unico: { uuid_fiscal: "NO-DEBE-USARSE" }, lista: [] } }, reg);
+  const fake = cliente({ facturas_proveedor: { lista: [{ uuid_fiscal: "NO-DEBE-USARSE" }] } }, reg);
   await guardarFacturaConPartidasMotor(fake, ORG, null, { ...basePayload, uuid_fiscal: " nuevo-uuid ", confirmo_duplicado: true });
   const llamada = reg.rpc.find((r: any) => r.fn === "guardar_factura_con_partidas");
   assertEquals(llamada.args.p_uuid_fiscal, "nuevo-uuid");
@@ -80,7 +80,7 @@ Deno.test("hotfix CxP - alta nueva no consulta UUID previo y respeta el que vien
 
 Deno.test("hotfix CxP - si no se puede leer la factura a editar, no se llama al RPC", async () => {
   const reg: any = { selects: [], rpc: [] };
-  const fake = cliente({ facturas_proveedor: { unico: null, error: { message: "boom" } }, almacen_recepciones: { lista: [] } }, reg);
+  const fake = cliente({ facturas_proveedor: { lista: [], error: { message: "boom" } }, almacen_recepciones: { lista: [] } }, reg);
   let status = 0;
   try { await guardarFacturaConPartidasMotor(fake, ORG, "fac-1", { ...basePayload }); } catch (e: any) { status = e.status; }
   assertEquals(status, 500);

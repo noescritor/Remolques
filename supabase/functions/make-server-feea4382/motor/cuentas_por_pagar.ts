@@ -2165,12 +2165,13 @@ export async function guardarFacturaConPartidasMotor(
   // El RPC guarda p_uuid_fiscal tal cual: si llega NULL, la factura con XML perdía su UUID.
   let uuidFiscalRpc: string | null = payload.uuid_fiscal ? String(payload.uuid_fiscal).trim() : null;
   if (facturaId && !uuidFiscalRpc && typeof serviceClient?.from === "function") {
-    const { data: actual, error: errUuid } = await serviceClient
+    const { data: filasActual, error: errUuid } = await serviceClient
       .from("facturas_proveedor")
       .select("uuid_fiscal")
       .eq("id", facturaId)
       .eq("organizacion_id", orgId)
-      .maybeSingle();
+      .limit(1);
+    const actual = Array.isArray(filasActual) ? filasActual[0] : filasActual;
     if (errUuid) {
       const err: any = new Error("No se pudo leer la factura a editar");
       err.status = 500;
