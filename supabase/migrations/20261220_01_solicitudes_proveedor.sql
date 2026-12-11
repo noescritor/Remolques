@@ -514,4 +514,184 @@ $$;
 REVOKE ALL ON FUNCTION public.generar_compras_desde_solicitud(UUID, UUID, UUID) FROM PUBLIC, anon, authenticated;
 GRANT EXECUTE ON FUNCTION public.generar_compras_desde_solicitud(UUID, UUID, UUID) TO service_role;
 
+-- ============================================================================
+-- 6. RPC de solo lectura: sugerir_proveedores_historial(p_org, p_producto, p_palabras, p_min)
+-- ============================================================================
+CREATE OR REPLACE FUNCTION public.sugerir_proveedores_historial(
+    p_org UUID,
+    p_producto TEXT DEFAULT NULL,
+    p_palabras TEXT[] DEFAULT ARRAY[]::TEXT[],
+    p_min INTEGER DEFAULT 1
+)
+RETURNS TABLE (
+    proveedor_id UUID,
+    proveedor_nombre TEXT,
+    contacto TEXT,
+    telefono TEXT,
+    tipo TEXT,
+    origen TEXT,
+    precio NUMERIC,
+    moneda TEXT,
+    fecha DATE,
+    descripcion_encontrada TEXT,
+    coincidencias INTEGER
+)
+LANGUAGE plpgsql
+STABLE
+SECURITY DEFINER
+SET search_path = public, pg_temp
+AS $$
+DECLARE
+    v_prod TEXT := NULLIF(trim(COALESCE(p_producto, '')), '');
+    v_min INTEGER := GREATEST(COALESCE(p_min, 1), 1);
+    v_palabras TEXT[];
+BEGIN
+    IF p_org IS NULL THEN
+        RAISE EXCEPTION 'parametro_invalido: La organización es obligatoria.'
+            USING ERRCODE = '22023';
+    END IF;
+
+    -- Normalizar palabras de búsqueda (sin acentos, minúsculas, solo alfanumérico)
+    SELECT COALESCE(ARRAY_AGG(DISTINCT w), ARRAY[]::TEXT[])
+    INTO v_palabras
+    FROM (
+        SELECT regexp_replace(
+            lower(translate(COALESCE(raw_w, ''), 'ÁÉÍÓÚÜÑáéíóúüñ', 'AEIOUUNaeiouun')),
+            '[^a-z0-9]',
+            '',
+            'g'
+        ) AS w
+        FROM unnest(COALESCE(p_palabras, ARRAY[]::TEXT[])) AS raw_w
+    ) sub
+    WHERE length(sub.w) > 0;
+
+    RETURN QUERY
+    WITH exactos_raw AS (
+        -- Compras previas no canceladas del producto
+        SELECT
+            cp.proveedor_id,
+            'compra'::TEXT AS origen,
+            ci.costo_unitario::NUMERIC AS precio,
+            'MXN'::TEXT AS moneda,
+            COALESCE(cp.fecha::DATE, cp.created_at::DATE) AS fecha,
+            cp.created_at AS sort_ts
+        FROM public.compra_items ci
+        JOIN public.compras_proveedor cp
+          ON cp.id = ci.compra_id
+        WHERE v_prod IS NOT NULL
+          AND cp.organizacion_id = p_org
+          AND COALESCE(cp.estado, '') <> 'Cancelada'
+          AND cp.proveedor_id IS NOT NULL
+          AND ci.material_id = v_prod
+
+        UNION ALL
+
+        -- Relación producto_proveedor de la organización
+        SELECT
+            pp.proveedor_id,
+            COALESCE(pp.origen, 'solicitud')::TEXT AS origen,
+            pp.ultimo_precio::NUMERIC AS precio,
+            COALESCE(pp.moneda, 'MXN')::TEXT AS moneda,
+            pp.fecha_ultimo_precio AS fecha,
+            pp.updated_at AS sort_ts
+        FROM public.producto_proveedor pp
+        WHERE v_prod IS NOT NULL
+          AND pp.organizacion_id = p_org
+          AND pp.producto_id = v_prod
+    ),
+    exactos_por_prov AS (
+        SELECT DISTINCT ON (er.proveedor_id)
+            er.proveedor_id,
+            p.nombre AS proveedor_nombre,
+            p.contacto,
+            p.telefono,
+            'exacto'::TEXT AS tipo,
+            er.origen,
+            er.precio,
+            er.moneda,
+            er.fecha,
+            NULL::TEXT AS descripcion_encontrada,
+            NULL::INTEGER AS coincidencias
+        FROM exactos_raw er
+        JOIN public.proveedores p
+          ON p.id = er.proveedor_id
+         AND p.organizacion_id = p_org
+        ORDER BY er.proveedor_id, er.fecha DESC NULLS LAST, er.sort_ts DESC NULLS LAST
+    ),
+    parecidos_eval AS (
+        SELECT
+            fp.proveedor_id,
+            fpp.descripcion,
+            fpp.precio_unitario::NUMERIC AS precio,
+            COALESCE(fp.moneda, 'MXN')::TEXT AS moneda,
+            fp.fecha_emision AS fecha,
+            (
+                SELECT COUNT(*)::INTEGER
+                FROM unnest(v_palabras) AS kw
+                WHERE lower(translate(COALESCE(fpp.descripcion, ''), 'ÁÉÍÓÚÜÑáéíóúüñ', 'AEIOUUNaeiouun'))
+                      ~ ('\m' || kw || '\M')
+            ) AS matches
+        FROM public.factura_proveedor_partidas fpp
+        JOIN public.facturas_proveedor fp
+          ON fp.id = fpp.factura_id
+        WHERE array_length(v_palabras, 1) > 0
+          AND fpp.organizacion_id = p_org
+          AND fp.organizacion_id = p_org
+          AND fpp.tipo = 'concepto'
+          AND COALESCE(fp.estado, '') <> 'cancelada'
+          AND fp.proveedor_id IS NOT NULL
+          AND NOT EXISTS (
+              SELECT 1 FROM exactos_por_prov ep WHERE ep.proveedor_id = fp.proveedor_id
+          )
+    ),
+    parecidos_por_prov AS (
+        SELECT DISTINCT ON (pe.proveedor_id)
+            pe.proveedor_id,
+            p.nombre AS proveedor_nombre,
+            p.contacto,
+            p.telefono,
+            'parecido'::TEXT AS tipo,
+            'factura_cxp'::TEXT AS origen,
+            pe.precio,
+            pe.moneda,
+            pe.fecha,
+            pe.descripcion AS descripcion_encontrada,
+            pe.matches AS coincidencias
+        FROM parecidos_eval pe
+        JOIN public.proveedores p
+          ON p.id = pe.proveedor_id
+         AND p.organizacion_id = p_org
+        WHERE pe.matches >= v_min
+        ORDER BY pe.proveedor_id, pe.matches DESC, pe.fecha DESC NULLS LAST
+    ),
+    combinado AS (
+        SELECT 1 AS prio, ep.* FROM exactos_por_prov ep
+        UNION ALL
+        SELECT 2 AS prio, pp.* FROM parecidos_por_prov pp
+    )
+    SELECT
+        c.proveedor_id,
+        c.proveedor_nombre,
+        c.contacto,
+        c.telefono,
+        c.tipo,
+        c.origen,
+        c.precio,
+        c.moneda,
+        c.fecha,
+        c.descripcion_encontrada,
+        c.coincidencias
+    FROM combinado c
+    ORDER BY
+        c.prio ASC,
+        COALESCE(c.coincidencias, 0) DESC,
+        c.fecha DESC NULLS LAST,
+        c.proveedor_nombre ASC
+    LIMIT 10;
+END;
+$$;
+
+REVOKE ALL ON FUNCTION public.sugerir_proveedores_historial(UUID, TEXT, TEXT[], INTEGER) FROM PUBLIC, anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.sugerir_proveedores_historial(UUID, TEXT, TEXT[], INTEGER) TO service_role;
+
 COMMIT;

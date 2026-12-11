@@ -60,12 +60,21 @@ WITH checks AS (
               AND p.prosecdef = true
         ) AS fn_generar_ok,
         (
+            SELECT COUNT(*) = 1 FROM pg_proc p
+            JOIN pg_namespace n ON n.oid = p.pronamespace
+            WHERE n.nspname = 'public' AND p.proname = 'sugerir_proveedores_historial'
+              AND p.prosecdef = true
+        ) AS fn_sugerir_ok,
+        (
             NOT has_function_privilege('anon', 'public.siguiente_folio_solicitud_proveedor(uuid)', 'EXECUTE')
             AND NOT has_function_privilege('authenticated', 'public.siguiente_folio_solicitud_proveedor(uuid)', 'EXECUTE')
             AND has_function_privilege('service_role', 'public.siguiente_folio_solicitud_proveedor(uuid)', 'EXECUTE')
             AND NOT has_function_privilege('anon', 'public.generar_compras_desde_solicitud(uuid,uuid,uuid)', 'EXECUTE')
             AND NOT has_function_privilege('authenticated', 'public.generar_compras_desde_solicitud(uuid,uuid,uuid)', 'EXECUTE')
             AND has_function_privilege('service_role', 'public.generar_compras_desde_solicitud(uuid,uuid,uuid)', 'EXECUTE')
+            AND NOT has_function_privilege('anon', 'public.sugerir_proveedores_historial(uuid,text,text[],integer)', 'EXECUTE')
+            AND NOT has_function_privilege('authenticated', 'public.sugerir_proveedores_historial(uuid,text,text[],integer)', 'EXECUTE')
+            AND has_function_privilege('service_role', 'public.sugerir_proveedores_historial(uuid,text,text[],integer)', 'EXECUTE')
         ) AS permisos_rpc_solo_service
 )
 SELECT
@@ -76,6 +85,7 @@ SELECT
              AND permisos_tablas_ok
              AND fn_folio_ok
              AND fn_generar_ok
+             AND fn_sugerir_ok
              AND permisos_rpc_solo_service
         THEN 'OK'
         ELSE 'ERROR'
@@ -86,5 +96,6 @@ SELECT
     permisos_tablas_ok,
     fn_folio_ok,
     fn_generar_ok,
+    fn_sugerir_ok,
     permisos_rpc_solo_service
 FROM checks;

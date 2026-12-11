@@ -169,75 +169,76 @@ Deno.test("Comparativo: ignora monedas distintas al marcar el más bajo", () => 
   assertEquals(fila.precios["inv-usd-1"].es_mas_bajo, true);
 });
 
-Deno.test("Sugerencias: filtran por organizacion_id y distinguen exacto de parecido", async () => {
-  const mkQ = (rows: any[]) => {
-    const q: any = {
-      _rows: [...rows],
-      select() { return q; },
-      eq(col: string, val: any) {
-        q._rows = q._rows.filter((r: any) => r[col] === val);
-        return q;
-      },
-      neq(col: string, val: any) {
-        q._rows = q._rows.filter((r: any) => r[col] !== val);
-        return q;
-      },
-      in(col: string, vals: any[]) {
-        q._rows = q._rows.filter((r: any) => vals.includes(r[col]));
-        return q;
-      },
-      maybeSingle() {
-        return Promise.resolve({ data: q._rows[0] ?? null, error: null });
-      },
-      then(resolve: any) {
-        return Promise.resolve({ data: q._rows, error: null }).then(resolve);
-      },
-    };
-    return q;
-  };
-
+Deno.test("Sugerencias: invoca RPC sugerir_proveedores_historial con orgId y palabras normalizadas", async () => {
+  let rpcArgs: Record<string, unknown> | null = null;
   const fakeSupa: any = {
     from(table: string) {
       if (table === "productos") {
-        return mkQ([{ id: "prod-1", organizacion_id: ORG_1, nombre: "Suspensión neumática 30k" }]);
+        return {
+          select() { return this; },
+          eq() { return this; },
+          maybeSingle() {
+            return Promise.resolve({
+              data: { id: "prod-1", organizacion_id: ORG_1, nombre: "Suspensión neumática 30k" },
+              error: null,
+            });
+          },
+        };
       }
-      if (table === "proveedores") {
-        return mkQ([
-          { id: "prov-exacto", organizacion_id: ORG_1, nombre: "Ejes y Suspensiones MX", activo: true },
-          { id: "prov-parecido", organizacion_id: ORG_1, nombre: "Refacciones del Centro", activo: true },
-          { id: "prov-otra-org", organizacion_id: ORG_2, nombre: "Proveedor Secreto Otra Org", activo: true },
-        ]);
-      }
-      if (table === "producto_proveedor") {
-        return mkQ([
-          { organizacion_id: ORG_1, producto_id: "prod-1", proveedor_id: "prov-exacto", ultimo_precio: 8400, moneda: "MXN", fecha_ultimo_precio: "2026-12-01", origen: "compra" },
-          { organizacion_id: ORG_2, producto_id: "prod-1", proveedor_id: "prov-otra-org", ultimo_precio: 5000, moneda: "MXN", fecha_ultimo_precio: "2026-12-09", origen: "compra" },
-        ]);
-      }
-      if (table === "facturas_proveedor") {
-        return mkQ([
-          { id: "fac-1", organizacion_id: ORG_1, proveedor_id: "prov-parecido", fecha_emision: "2026-11-20", moneda: "MXN", estado: "abierta" },
-          { id: "fac-otra", organizacion_id: ORG_2, proveedor_id: "prov-otra-org", fecha_emision: "2026-12-05", moneda: "MXN", estado: "abierta" },
-        ]);
-      }
-      if (table === "factura_proveedor_partidas") {
-        return mkQ([
-          { organizacion_id: ORG_1, factura_id: "fac-1", tipo: "concepto", descripcion: "KIT SUSPENSION NEUMATICA 30K REFORZADA", precio_unitario: 8650 },
-          { organizacion_id: ORG_2, factura_id: "fac-otra", tipo: "concepto", descripcion: "SUSPENSION NEUMATICA 30K", precio_unitario: 4000 },
-        ]);
-      }
-      return mkQ([]);
+      return {
+        select() { return this; },
+        eq() { return this; },
+        maybeSingle() { return Promise.resolve({ data: null, error: null }); },
+      };
+    },
+    rpc(fn: string, args: Record<string, unknown>) {
+      assertEquals(fn, "sugerir_proveedores_historial");
+      rpcArgs = args;
+      return Promise.resolve({
+        data: [
+          {
+            proveedor_id: "prov-exacto",
+            proveedor_nombre: "Ejes y Suspensiones MX",
+            contacto: null,
+            telefono: null,
+            tipo: "exacto",
+            origen: "compra",
+            precio: 8400,
+            moneda: "MXN",
+            fecha: "2026-12-01",
+            descripcion_encontrada: null,
+            coincidencias: null,
+          },
+          {
+            proveedor_id: "prov-parecido",
+            proveedor_nombre: "Refacciones del Centro",
+            contacto: null,
+            telefono: null,
+            tipo: "parecido",
+            origen: "factura_cxp",
+            precio: 8650,
+            moneda: "MXN",
+            fecha: "2026-11-20",
+            descripcion_encontrada: "KIT SUSPENSION NEUMATICA 30K REFORZADA",
+            coincidencias: 3,
+          },
+        ],
+        error: null,
+      });
     },
   };
 
   const sugs = await sugerirProveedoresMotor(fakeSupa, ORG_1, { producto_id: "prod-1" });
+  assertEquals(rpcArgs?.p_org, ORG_1);
+  assertEquals(rpcArgs?.p_producto, "prod-1");
+  assertEquals(rpcArgs?.p_palabras, ["suspension", "neumatica", "30k"]);
+  assertEquals(rpcArgs?.p_min, 2);
   assertEquals(sugs.length, 2);
   assertEquals(sugs[0].proveedor_id, "prov-exacto");
   assertEquals(sugs[0].tipo, "exacto");
   assertEquals(sugs[1].proveedor_id, "prov-parecido");
   assertEquals(sugs[1].tipo, "parecido");
   assertEquals(sugs[1].descripcion_encontrada, "KIT SUSPENSION NEUMATICA 30K REFORZADA");
-  assertFalse(sugs.some((s) => s.proveedor_id === "prov-otra-org"));
 });
 
 Deno.test("WhatsApp: normaliza teléfonos mexicanos y rechaza 7 dígitos", () => {
@@ -356,6 +357,63 @@ Deno.test("B2 API: POST y PUT con producto ajeno o proyecto ajeno responden 400"
       });
       assertEquals(rPostProy.status, 400);
       assertEquals((await rPostProy.json()).codigo, "proyecto_no_encontrado");
+    },
+  );
+});
+
+Deno.test("B3 API: error en sugerencias y en comparativo responden 500 (nunca lista vacía)", async () => {
+  await conMockHttp(
+    (url) => {
+      if (url.pathname === "/rest/v1/rpc/sugerir_proveedores_historial") {
+        return jsonRes({ message: "db connection failed", code: "08006" }, 500);
+      }
+      if (url.pathname === "/rest/v1/solicitudes_proveedor") {
+        return jsonRes({ id: SOL_1, organizacion_id: ORG_1, folio: "SC-00001", estado: "Enviada" });
+      }
+      if (url.pathname === "/rest/v1/solicitud_proveedor_partidas") {
+        return jsonRes([
+          { id: PART_LIBRE, solicitud_id: SOL_1, organizacion_id: ORG_1, producto_id: "prod-1", descripcion: "Placa", cantidad: 10, unidad: "kg", compra_id: null },
+        ]);
+      }
+      if (url.pathname === "/rest/v1/solicitud_proveedor_invitados") {
+        return jsonRes([
+          { id: INV_1, solicitud_id: SOL_1, organizacion_id: ORG_1, proveedor_id: PROV_1, estado: "Respondió", moneda: "MXN" },
+        ]);
+      }
+      if (url.pathname === "/rest/v1/productos") {
+        return jsonRes([{ id: "prod-1", organizacion_id: ORG_1, nombre: "Placa" }]);
+      }
+      if (url.pathname === "/rest/v1/proveedores") {
+        return jsonRes([{ id: PROV_1, organizacion_id: ORG_1, nombre: "Aceros del Bajío" }]);
+      }
+      if (url.pathname === "/rest/v1/solicitud_proveedor_precios") {
+        return jsonRes([{ id: "pr-1", invitado_id: INV_1, partida_id: PART_LIBRE, precio_unitario: 42, no_lo_maneja: false, clave_proveedor: null }]);
+      }
+      if (url.pathname === "/rest/v1/compra_items") {
+        return jsonRes({ message: "timeout on compra_items", code: "57014" }, 500);
+      }
+      return jsonRes([]);
+    },
+    async () => {
+      const headers = { Authorization: "Bearer tok" };
+
+      const rSug = await app.request("/solicitudes-proveedor/sugerencias?texto=winche+deslizable", {
+        method: "GET",
+        headers,
+      });
+      assertEquals(rSug.status, 500);
+      const bodySug = await rSug.json();
+      assertEquals(bodySug.codigo, "error_interno");
+      assertFalse(String(bodySug.error || "").includes("db connection failed"));
+
+      const rComp = await app.request(`/solicitudes-proveedor/${SOL_1}/comparativo`, {
+        method: "GET",
+        headers,
+      });
+      assertEquals(rComp.status, 500);
+      const bodyComp = await rComp.json();
+      assertEquals(bodyComp.codigo, "error_interno");
+      assertFalse(String(bodyComp.error || "").includes("timeout on compra_items"));
     },
   );
 });

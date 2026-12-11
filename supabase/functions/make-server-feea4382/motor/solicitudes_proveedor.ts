@@ -1197,49 +1197,53 @@ export async function generarComprasDesdeSolicitudMotor(
 export async function obtenerComparativoSolicitudMotor(client: SupabaseClient, orgId: string, solicitudId: string) {
   const detalle = await obtenerSolicitudProveedorMotor(client, orgId, solicitudId);
   const prodIds = Array.from(new Set(detalle.partidas.map((p: any) => p.producto_id).filter(Boolean))) as string[];
+  const comprasPropias = new Set(
+    detalle.partidas.map((p: any) => (p.compra_id ? String(p.compra_id) : "")).filter(Boolean),
+  );
 
   const ultimoPagadoPorProducto = new Map<string, ComparativoUltimoPagado>();
 
   if (prodIds.length > 0) {
-    // 1. Compras previas no canceladas
-    const { data: comprasOrg } = await client
-      .from("compras_proveedor")
-      .select("id, fecha, created_at, estado")
-      .eq("organizacion_id", orgId)
-      .neq("estado", "Cancelada");
+    // 1. Una sola consulta filtrada en la base: compra_items + compras_proveedor!inner
+    const { data: itemsPrev, error: errItems } = await client
+      .from("compra_items")
+      .select(
+        "compra_id, material_id, costo_unitario, created_at, compras_proveedor!inner(id, organizacion_id, estado, fecha, created_at)",
+      )
+      .eq("compras_proveedor.organizacion_id", orgId)
+      .neq("compras_proveedor.estado", "Cancelada")
+      .in("material_id", prodIds)
+      .order("created_at", { ascending: false })
+      .limit(500);
 
-    const compraFechaMap = new Map<string, string>();
-    for (const c of comprasOrg || []) {
-      compraFechaMap.set(String(c.id), String(c.fecha || c.created_at || "").slice(0, 10));
-    }
-    const compraIds = Array.from(compraFechaMap.keys());
+    if (errItems) throw mapearErrorSolicitud(errItems);
 
-    if (compraIds.length > 0) {
-      const { data: itemsPrev } = await client
-        .from("compra_items")
-        .select("compra_id, material_id, costo_unitario, created_at")
-        .in("compra_id", compraIds)
-        .in("material_id", prodIds);
-
-      for (const it of itemsPrev || []) {
-        const pid = String(it.material_id);
-        const fecha = compraFechaMap.get(String(it.compra_id)) || String(it.created_at || "").slice(0, 10);
-        const precio = Number(it.costo_unitario);
-        if (!Number.isFinite(precio)) continue;
-        const prev = ultimoPagadoPorProducto.get(pid);
-        if (!prev || (fecha && (!prev.fecha || fecha > prev.fecha))) {
-          ultimoPagadoPorProducto.set(pid, { precio, fecha, origen: "compra" });
-        }
+    for (const it of itemsPrev || []) {
+      const compraId = String(it.compra_id || "");
+      if (comprasPropias.has(compraId)) continue;
+      const pid = String(it.material_id || "");
+      if (!pid) continue;
+      const cp = Array.isArray((it as any).compras_proveedor)
+        ? (it as any).compras_proveedor[0]
+        : (it as any).compras_proveedor;
+      const fecha = String(cp?.fecha || cp?.created_at || it.created_at || "").slice(0, 10);
+      const precio = Number(it.costo_unitario);
+      if (!Number.isFinite(precio)) continue;
+      const prev = ultimoPagadoPorProducto.get(pid);
+      if (!prev || (fecha && (!prev.fecha || fecha > prev.fecha))) {
+        ultimoPagadoPorProducto.set(pid, { precio, fecha: fecha || null, origen: "compra" });
       }
     }
 
     // 2. producto_proveedor de origen 'compra'
-    const { data: ppCompra } = await client
+    const { data: ppCompra, error: errPp } = await client
       .from("producto_proveedor")
       .select("producto_id, ultimo_precio, fecha_ultimo_precio, origen")
       .eq("organizacion_id", orgId)
       .eq("origen", "compra")
       .in("producto_id", prodIds);
+
+    if (errPp) throw mapearErrorSolicitud(errPp);
 
     for (const pp of ppCompra || []) {
       const pid = String(pp.producto_id);
@@ -1270,183 +1274,43 @@ export async function sugerirProveedoresMotor(
   let textoBase = opts.texto ? String(opts.texto).trim() : "";
 
   if (productoId && !textoBase) {
-    const { data: prod } = await client
+    const { data: prod, error: errProd } = await client
       .from("productos")
       .select("nombre")
       .eq("organizacion_id", orgId)
       .eq("id", productoId)
       .maybeSingle();
+    if (errProd) throw mapearErrorSolicitud(errProd);
     if (prod?.nombre) textoBase = String(prod.nombre);
   }
 
-  const { data: provsOrg, error: errProvs } = await client
-    .from("proveedores")
-    .select("id, nombre, contacto, telefono, activo")
-    .eq("organizacion_id", orgId);
-
-  if (errProvs) throw mapearErrorSolicitud(errProvs);
-  const provMap = new Map<string, any>((provsOrg || []).map((p: any) => [String(p.id), p]));
-
-  type Sugerencia = {
-    proveedor_id: string;
-    proveedor_nombre: string;
-    contacto: string | null;
-    telefono: string | null;
-    tipo: "exacto" | "parecido";
-    origen: string;
-    precio: number | null;
-    moneda: string;
-    fecha: string | null;
-    descripcion_encontrada?: string | null;
-    coincidencias?: number;
-  };
-
-  const exactosMap = new Map<string, Sugerencia>();
-
-  // 1. Exactos: producto_proveedor + compras previas de ese producto (siempre por organizacion_id)
-  if (productoId) {
-    const { data: ppRows } = await client
-      .from("producto_proveedor")
-      .select("proveedor_id, ultimo_precio, moneda, fecha_ultimo_precio, origen")
-      .eq("organizacion_id", orgId)
-      .eq("producto_id", productoId);
-
-    for (const pp of ppRows || []) {
-      const pid = String(pp.proveedor_id);
-      const prov = provMap.get(pid);
-      if (!prov) continue;
-      exactosMap.set(pid, {
-        proveedor_id: pid,
-        proveedor_nombre: prov.nombre,
-        contacto: prov.contacto || null,
-        telefono: prov.telefono || null,
-        tipo: "exacto",
-        origen: pp.origen || "solicitud",
-        precio: pp.ultimo_precio !== null ? Number(pp.ultimo_precio) : null,
-        moneda: pp.moneda || "MXN",
-        fecha: pp.fecha_ultimo_precio || null,
-      });
-    }
-
-    const { data: comprasOrg } = await client
-      .from("compras_proveedor")
-      .select("id, proveedor_id, fecha, created_at, estado")
-      .eq("organizacion_id", orgId)
-      .neq("estado", "Cancelada");
-
-    const compraInfo = new Map<string, { proveedor_id: string; fecha: string }>();
-    for (const c of comprasOrg || []) {
-      if (c.proveedor_id) {
-        compraInfo.set(String(c.id), {
-          proveedor_id: String(c.proveedor_id),
-          fecha: String(c.fecha || c.created_at || "").slice(0, 10),
-        });
-      }
-    }
-    const cIds = Array.from(compraInfo.keys());
-    if (cIds.length > 0) {
-      const { data: items } = await client
-        .from("compra_items")
-        .select("compra_id, costo_unitario")
-        .in("compra_id", cIds)
-        .eq("material_id", productoId);
-
-      for (const it of items || []) {
-        const info = compraInfo.get(String(it.compra_id));
-        if (!info) continue;
-        const prov = provMap.get(info.proveedor_id);
-        if (!prov) continue;
-        const prev = exactosMap.get(info.proveedor_id);
-        if (!prev || (info.fecha && (!prev.fecha || info.fecha > prev.fecha))) {
-          exactosMap.set(info.proveedor_id, {
-            proveedor_id: info.proveedor_id,
-            proveedor_nombre: prov.nombre,
-            contacto: prov.contacto || null,
-            telefono: prov.telefono || null,
-            tipo: "exacto",
-            origen: "compra",
-            precio: Number(it.costo_unitario),
-            moneda: "MXN",
-            fecha: info.fecha,
-          });
-        }
-      }
-    }
-  }
-
-  // 2. Parecidos en factura_proveedor_partidas (tipo concepto) filtrados por organizacion_id
-  const parecidosMap = new Map<string, Sugerencia>();
   const palabras = extraerPalabrasSignificativas(textoBase);
   const minMatches = palabras.length <= 1 ? 1 : 2;
 
-  if (palabras.length > 0) {
-    const { data: facturasOrg } = await client
-      .from("facturas_proveedor")
-      .select("id, proveedor_id, fecha_emision, moneda, estado")
-      .eq("organizacion_id", orgId)
-      .neq("estado", "cancelada");
-
-    const facMap = new Map<string, { proveedor_id: string; fecha: string; moneda: string }>();
-    for (const f of facturasOrg || []) {
-      if (f.proveedor_id) {
-        facMap.set(String(f.id), {
-          proveedor_id: String(f.proveedor_id),
-          fecha: String(f.fecha_emision || ""),
-          moneda: f.moneda || "MXN",
-        });
-      }
-    }
-
-    const { data: partidasFac } = await client
-      .from("factura_proveedor_partidas")
-      .select("factura_id, descripcion, precio_unitario, tipo")
-      .eq("organizacion_id", orgId)
-      .eq("tipo", "concepto");
-
-    for (const pf of partidasFac || []) {
-      const fInfo = facMap.get(String(pf.factura_id));
-      if (!fInfo) continue;
-      if (exactosMap.has(fInfo.proveedor_id)) continue;
-      const prov = provMap.get(fInfo.proveedor_id);
-      if (!prov) continue;
-
-      const palabrasDesc = new Set(extraerPalabrasSignificativas(String(pf.descripcion || "")));
-      let matches = 0;
-      for (const w of palabras) {
-        if (palabrasDesc.has(w)) matches += 1;
-      }
-      if (matches < minMatches) continue;
-
-      const prev = parecidosMap.get(fInfo.proveedor_id);
-      if (
-        !prev ||
-        matches > (prev.coincidencias || 0) ||
-        (matches === (prev.coincidencias || 0) && fInfo.fecha > (prev.fecha || ""))
-      ) {
-        parecidosMap.set(fInfo.proveedor_id, {
-          proveedor_id: fInfo.proveedor_id,
-          proveedor_nombre: prov.nombre,
-          contacto: prov.contacto || null,
-          telefono: prov.telefono || null,
-          tipo: "parecido",
-          origen: "factura_cxp",
-          precio: pf.precio_unitario !== null ? Number(pf.precio_unitario) : null,
-          moneda: fInfo.moneda,
-          fecha: fInfo.fecha || null,
-          descripcion_encontrada: String(pf.descripcion || ""),
-          coincidencias: matches,
-        });
-      }
-    }
+  if (!productoId && palabras.length === 0) {
+    return [];
   }
 
-  const exactos = Array.from(exactosMap.values()).sort((a, b) => (b.fecha || "").localeCompare(a.fecha || ""));
-  const parecidos = Array.from(parecidosMap.values()).sort((a, b) => {
-    if ((b.coincidencias || 0) !== (a.coincidencias || 0)) {
-      return (b.coincidencias || 0) - (a.coincidencias || 0);
-    }
-    return (b.fecha || "").localeCompare(a.fecha || "");
+  const { data: rows, error: errRpc } = await client.rpc("sugerir_proveedores_historial", {
+    p_org: orgId,
+    p_producto: productoId,
+    p_palabras: palabras,
+    p_min: minMatches,
   });
 
-  return [...exactos, ...parecidos].slice(0, 10);
+  if (errRpc) throw mapearErrorSolicitud(errRpc);
+
+  return (Array.isArray(rows) ? rows : []).map((r: any) => ({
+    proveedor_id: String(r.proveedor_id),
+    proveedor_nombre: String(r.proveedor_nombre || "Proveedor"),
+    contacto: r.contacto ?? null,
+    telefono: r.telefono ?? null,
+    tipo: r.tipo === "exacto" ? "exacto" : "parecido",
+    origen: String(r.origen || (r.tipo === "exacto" ? "compra" : "factura_cxp")),
+    precio: r.precio !== null && r.precio !== undefined ? Number(r.precio) : null,
+    moneda: String(r.moneda || "MXN"),
+    fecha: r.fecha ? String(r.fecha).slice(0, 10) : null,
+    descripcion_encontrada: r.descripcion_encontrada ?? null,
+    coincidencias: r.coincidencias !== null && r.coincidencias !== undefined ? Number(r.coincidencias) : undefined,
+  }));
 }
